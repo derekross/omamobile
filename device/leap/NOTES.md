@@ -1,0 +1,117 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Motorola razr ultra 2025 / razr 60 ultra (leap, XT2551)
+
+Status (2026-11-14): Arch Linux ARM / Omarchy Mobile runs on one XT2551-1
+(`retus`, SM8750) from the `userdata` partition, with the kernel started from
+RAM by `fastboot boot` on every boot. Nothing is written to a boot partition.
+The inner display (through the bootloader's buffer), touch, UFS, USB
+networking and SSH work. There is no GPU, Wi-Fi, sound, modem, cover screen,
+camera or suspend support, and no untethered boot.
+
+Kernel: [`mrlund/linux-omarchy-mobile` tag `dodge-v3-20261101`][dodge] (the
+OnePlus 13 SM8750 series) plus `arch/arm64/boot/dts/qcom/sm8750-motorola-leap.dts`
+on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap`.
+
+[dodge]: https://github.com/mrlund/linux-omarchy-mobile/tree/dodge-v3-20261101
+
+## Feature matrix (phone-verified 2026-11-14)
+
+| Block | Status | Notes |
+| --- | --- | --- |
+| Boot | WIP | RAM-only `fastboot boot` of the kexec chain image (`chainload/pack`); no slot-B install |
+| Storage | testing | UFS, 6 LUNs, 121 partitions; guard leaves only `userdata` (sde36) writable |
+| Display | WIP | simpledrm on the bootloader's buffer, 1224x2992, inner panel only; no DPMS, brightness or cover screen |
+| GPU | no | llvmpipe; the desktop is slow |
+| Touch | testing | Goodix GT9916P on SPI4, mainline `goodix,gt9916`; lock-screen PIN pad and home screen used by hand |
+| Buttons | testing | power and volume-down through the PMK8550 PON; volume-up not wired |
+| USB net | testing | CDC NCM + ACM, USB 2.0 device mode only; SSH at 172.16.42.1 |
+| Reboot to bootloader | testing | `reboot-to bootloader` through the PMK8550 SDAM reboot reason |
+| Wi-Fi, Bluetooth, sound, sensors, modem, cameras, NFC, fingerprint, suspend | no | |
+
+## Phone facts
+
+- XT2551-1, `ro.carrier` retus, bootloader `MBM-3.0-leap`, Android 16
+  (`W1VLS36H.59-55-5-10-6`) at the time of the port. Bootloader unlocked
+  through Motorola's unlock-code portal.
+- Stock base DTB `Sun ... v2`, `dtbo_idx` 2 (board-id `<0x41 0xc100>`, pvt1).
+  The only public firmware for RETUS was Android 15 (`V2VL35.42-148-2-5-1`);
+  its `vendor_boot` and `dtbo` gave the stock device tree used here. It is
+  older than the installed build, so it is a reference and not a restore image.
+- Panels: both CSOT NT37707, DSC command mode. Inner 1224x2992 on DSI-1,
+  cover 1080x1272 on DSI-2.
+- Touch: Goodix GT9916P (inner), FocalTech FTS (cover, not started).
+- Wi-Fi/Bluetooth WCN7860 ("peach"), NFC ST21, fingerprint FPC1020.
+- UFS layout: `userdata` and `super` on LUN `sde` together with `persist`,
+  `modemst1/2`, `fsc`, `devinfo`, `utags` and `cid`; slot A boot chain on
+  `sdd`, slot B on `sdf`; `xbl` on `sdb`/`sdc`; `hw` and `ddr` on `sda`.
+
+## Boot chain
+
+`fastboot boot` accepts a kernel-only header-v4 image, as on the OnePlus 13,
+and starts it on the stock DTB. `chainload/pack` therefore builds the same
+two-stage kexec chain as `tools/dodge-chain`, with one difference: there is
+no rooted capture of this phone, so stage 1 (`chainload/init`) copies the
+memory map the bootloader wrote into the running FDT into stage 2's DTB with
+`fdtput` at boot, instead of comparing against a pack-time copy.
+
+`bin/omamobile images` is not used: its qcom-abl path needs `LIVE_DTB`.
+
+## What had to differ from other SM8750 boards
+
+- **Reserved GPIOs.** Stock reserves tlmm 36-43 and 74; the reference boards
+  reserve 36-39. The board file carries the stock list.
+- **Regulators.** Only the rails this DTS uses are defined, each with the
+  stock range: L2D, L3G, L5B, L15B (USB), L1J, L17B, L1D (UFS), L4B, L14B
+  (touch). L11B, L14B, L16B, L1I and the PM8010 rails differ from the QRD and
+  the OnePlus 13 (L14B is 2.96-3.008 V here, 3.2 V on the QRD and 2.8 V on
+  the OnePlus 13): never copy a rail from another board.
+- **Reserved memory.** Stock has regions `sm8750.dtsi` lacks (`lost_reg_mem`,
+  `lost_reg_mem2`, `mmi_annotate`, `ramoops`, the tail of the Gunyah region)
+  and a larger `adspslpi`.
+- **userdata is not on sda.** The shared init looked for `userdata` on `sda`
+  only; `boot_arch` now searches the LUNs the guard treats as holding
+  allowlisted partitions (`sda` and the descriptor's `UFS_RW_LUNS`).
+  `tests/initramfs-root-policy.py` covers both cases.
+- **The bootloader's fastboot refuses `userdata`** ("flash permission
+  denied"). `fastbootd` (`fastboot reboot fastboot`) writes it.
+
+## Display on the bootloader's buffer
+
+The panel shows whatever is in the splash buffer at `0xfc800000`
+(`a8r8g8b8`, stride 4896). Three things break it, all seen on this phone:
+
+1. `msm` binding the display subsystem. With no panel nodes, dpu's probe
+   dereferenced an empty component match and oopsed; the hung deferred probe
+   then made `reboot` block in `wait_for_device_probe`. The controller node
+   is disabled in the DTS and `msm` is blacklisted by the device package.
+2. `dispcc_sm8750` loading. The picture goes black once it takes over the
+   display clocks. Blacklisted by the device package.
+3. Hyprland's Aquamarine refusing a display-only DRM device ("no matching
+   devices found"). `bringup/build-aquamarine` builds 0.16.0 with bluejay's
+   `aquamarine-simpledrm-no-aux-renderer.patch`; the device package's
+   `90-omamobile-leap-graphics` selects it and llvmpipe.
+
+The SMMU logs a few context faults for the display stream at boot, before
+the identity map for the splash region is installed. They stop there.
+
+## Known gaps and open questions
+
+- Idle turns the display off in the compositor only; the panel stays lit
+  with a black frame.
+- `bringup/build-aquamarine` records the steps that produced the library on
+  the phone on 2026-11-14 (a full container build for the generated sources,
+  then the compile on the phone). The script itself has not been run end to
+  end.
+- After a power cycle the phone starts stock Android, which finds a foreign
+  `userdata`. What it does then (prompt or silent factory reset) has not been
+  tried.
+- The USB link through a hub was lossy (about 4.5 MB/s, dropped SSH
+  sessions). Fastboot transfers were unaffected.
+- No `CONTRIBUTING.md` §3.1 entry exists for this phone: no boot partition
+  may be written until one is agreed.
+
+## Backups
+
+A read-only copy of every partition except `userdata` and `super`, checked
+against SHA-256 sums taken on the phone, is kept outside the repository. It
+holds this phone's identity and calibration data and is never committed.

@@ -89,18 +89,20 @@ with tempfile.TemporaryDirectory() as tmp:
         assert ('handover' in result.stdout) == calls_arch, (value, result)
     print('ok - absent mode preserves boot; rescue and malformed modes cannot hand over')
 
-    block = p / 'block/sda27'
+    block = p / 'block/sda/sda27'
     block.mkdir(parents=True)
     (block / 'uevent').write_text('PARTNAME=userdata\n')
     (block / 'ro').write_text('0\n')
     (p / 'cmdline').write_text('console=null\n')
-    script = function('boot_arch').replace('/sys/block/sda', str(p / 'block'))
+    script = function('boot_arch').replace('/sys/block', str(p / 'block'))
     script = script.replace('/proc/cmdline', str(p / 'cmdline'))
     script = script.replace('/etc/omamobile-root-label', str(p / 'absent-label'))
     script = script.replace('/etc/omamobile-root-mode', str(p / 'absent-mode'))
     # A legacy unlabelled root retains repair/growth/mount ordering, even if
     # repair returns 4. Tightening that policy requires the descriptor opt-in.
     spies = '''
+UFS_RW_LUNS="${UFS_RW_LUNS-}"
+ufs_rw_disk() { case " sda $UFS_RW_LUNS " in *" $1 "*) true ;; *) false ;; esac; }
 say() { :; }
 dumpe2fs() { echo UNEXPECTED_HEADER; return 1; }
 mkdir() { :; }
@@ -114,3 +116,19 @@ mount() { echo mount >> "$LOG"; return 1; }
     assert result.returncode == 1 and not result.stdout
     assert log.read_text().splitlines() == ['fsck', 'grow', 'mount']
     print('ok - unlabelled legacy roots retain their existing handover path')
+
+    # userdata on another LUN (leap: sde) is used only when the descriptor's
+    # UFS_RW_LUNS names that LUN; otherwise the phone has no root to hand to.
+    shutil.rmtree(p / 'block/sda')
+    other = p / 'block/sde/sde36'
+    other.mkdir(parents=True)
+    (other / 'uevent').write_text('PARTNAME=userdata\n')
+    (other / 'ro').write_text('0\n')
+    for luns, expected in (('', []), ('sde', ['fsck', 'grow', 'mount'])):
+        log.unlink(missing_ok=True)
+        result = subprocess.run(['/bin/sh', '-c', spies + script + 'boot_arch'],
+                                env={**os.environ, 'LOG': str(log), 'UFS_RW_LUNS': luns},
+                                capture_output=True, text=True)
+        assert result.returncode == 1, result
+        assert (log.read_text().splitlines() if log.exists() else []) == expected, (luns, result)
+    print('ok - userdata on another LUN is used only when UFS_RW_LUNS names it')

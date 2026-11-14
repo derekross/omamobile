@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# leap: display-only simpledrm, no GPU driver yet. Software rendering through
+# Mesa llvmpipe, and Aquamarine patched (device/bluejay/patches) to skip its
+# auxiliary EGL-device probe on simpledrm.
+export AQ_DRM_DEVICES=/dev/dri/card0
+export AQ_SIMPLEDRM_NO_AUX_RENDERER=1
+export LIBGL_ALWAYS_SOFTWARE=1
+export GALLIUM_DRIVER=llvmpipe
+export QT_QUICK_BACKEND=software
+export LD_LIBRARY_PATH=/usr/local/lib/leap${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
