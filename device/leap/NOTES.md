@@ -21,7 +21,7 @@ on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap
 | Boot | WIP | RAM-only `fastboot boot` of the kexec chain image (`chainload/pack`); no slot-B install |
 | Storage | testing | UFS, 6 LUNs, 121 partitions; guard leaves only `userdata` (sde36) writable |
 | Display | WIP | simpledrm on the bootloader's buffer, 1224x2992, inner panel only; no DPMS, brightness or cover screen |
-| GPU | no | llvmpipe; the desktop is slow |
+| GPU | WIP | Adreno 830 binds and loads its firmware; rendering through it is broken (below), so the session stays on llvmpipe |
 | Touch | testing | Goodix GT9916P on SPI4, mainline `goodix,gt9916`; lock-screen PIN pad and home screen used by hand |
 | Buttons | testing | power and volume-down through the PMK8550 PON; volume-up not wired |
 | USB net | testing | CDC NCM + ACM, USB 2.0 device mode only; SSH at 172.16.42.1 |
@@ -93,6 +93,35 @@ The panel shows whatever is in the splash buffer at `0xfc800000`
 
 The SMMU logs a few context faults for the display stream at boot, before
 the identity map for the splash region is installed. They stop there.
+
+## GPU (not working yet)
+
+With `separate_gpu_kms=1` and the display subsystem disabled, msm binds the
+Adreno 830 as a DRM device of its own (`card1`, `renderD128`), loads
+`gen80000_sqe.fw`, `gen80000_gmu.bin` and `gen80000_aqe.fw` and reports GMU
+firmware v5.1.25. The four firmware files, the Motorola-signed
+`gen80000_zap.mbn` among them, are in the phone's `modem_a` partition under
+`image/`, not in `vendor`.
+
+The splash buffer's identity map hangs off the simple-framebuffer node
+(`iommus` and `memory-region`), since `arm-smmu` preserves no boot mappings
+after the kexec and the display stream faults without one.
+
+Two things are still wrong:
+
+- The `[omamobile]` Mesa is built with `gallium-drivers=panfrost,llvmpipe,
+  softpipe,zink`: no Freedreno. Hyprland aborted in `initEGL`. Arch Linux
+  ARM's `extra/mesa` 26.2.7 (with `vulkan-freedreno`) was installed on the
+  phone by hand over a SOCKS tunnel through the laptop.
+- With that Mesa, Hyprland started on the GPU and the kernel then logged
+  thousands of `WARNING: drivers/iommu/io-pgtable-arm.c:673` from
+  `msm_gem_close -> put_iova_spaces -> msm_gem_vma_unmap ->
+  msm_iommu_pagetable_unmap` (unmapping an IOVA with no PTE in a
+  kernel-managed VM); Hyprland hung in the kernel with a kworker at 100%.
+  No frame was confirmed on the panel. Not diagnosed.
+
+The device package therefore blacklists `msm` again and keeps llvmpipe
+unless `/etc/omamobile/leap-gpu.enable` exists.
 
 ## Known gaps and open questions
 

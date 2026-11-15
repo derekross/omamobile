@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: MIT
-# leap: display-only simpledrm, no GPU driver yet. Software rendering through
-# Mesa llvmpipe, and Aquamarine patched (device/bluejay/patches) to skip its
-# auxiliary EGL-device probe on simpledrm.
+# leap: the display is simpledrm on the bootloader's buffer. Aquamarine is
+# patched (device/bluejay/patches, built by device/leap/bringup/build-aquamarine)
+# to accept that display-only device. Rendering is llvmpipe unless the GPU is
+# opted in (/etc/omamobile/leap-gpu.enable) and msm has brought it up.
 export AQ_DRM_DEVICES=/dev/dri/card0
 export AQ_SIMPLEDRM_NO_AUX_RENDERER=1
-export LIBGL_ALWAYS_SOFTWARE=1
-export GALLIUM_DRIVER=llvmpipe
-export QT_QUICK_BACKEND=software
+if [ -e /etc/omamobile/leap-gpu.enable ] && [ -c /dev/dri/renderD128 ]; then
+  export LIBGL_ALWAYS_SOFTWARE=0
+else
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export GALLIUM_DRIVER=llvmpipe
+  export QT_QUICK_BACKEND=software
+fi
 export LD_LIBRARY_PATH=/usr/local/lib/leap${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
