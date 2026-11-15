@@ -37,6 +37,11 @@ package() {
   # (device/leap/NOTES.md; needs the patched Aquamarine in /usr/local/lib/leap)
   install -Dm644 "$startdir/90-omamobile-leap-graphics" \
     "$pkgdir/usr/share/uwsm/env.d/90-omamobile-leap-graphics"
+  # Battery and temperature guard: the bring-up kernel has neither
+  install -Dm755 "$startdir/omamobile-leap-guard" \
+    "$pkgdir/usr/lib/omamobile/omamobile-leap-guard"
+  install -Dm644 "$startdir/omamobile-leap-guard.service" \
+    "$pkgdir/usr/lib/systemd/system/omamobile-leap-guard.service"
   install -Dm644 "$startdir/omamobile-mirrorlist" \
     "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
   install -Dm644 "$startdir/LICENSE" \
@@ -46,4 +51,5 @@ package() {
   install -d "$wants"
   ln -s ../systemd-networkd.service "$wants/systemd-networkd.service"
   ln -s ../sshd.service "$wants/sshd.service"
+  ln -s ../omamobile-leap-guard.service "$wants/omamobile-leap-guard.service"
 }

@@ -94,6 +94,33 @@ The panel shows whatever is in the splash buffer at `0xfc800000`
 The SMMU logs a few context faults for the display stream at boot, before
 the identity map for the splash region is installed. They stop there.
 
+## Battery, charging and heat (read before a long session)
+
+The bring-up kernel did not charge the battery and has no thermal
+throttling below the SoC's 125 C critical trips. On 2026-11-14 one day's
+session took the battery from 3.79 V to 3.03 V. Powered off on a wall
+charger the phone then got very hot, and later it was hot with a blank
+screen in stock recovery on a computer's USB port. The likely cause is
+stock's charge mode and recovery spinning on a `userdata` they cannot read
+while charging an empty battery; this was not confirmed.
+
+What exists now, none of it run on the phone yet:
+
+- `bringup/boot` reads `battery-voltage` in fastboot and refuses to boot
+  the chain image below 3.7 V.
+- The board DTS enables the ADSP (firmware from the phone's `modem_a`,
+  installed by `bringup/install-firmware`) and a `pmic-glink` node, so
+  `qcom_battmgr` can read the gauge and the ADSP's `charger_pd` can charge.
+  Whether Motorola's charger domain charges without its own Android-side
+  driver (`mmi_glink_charger`) is unknown.
+- `omamobile-leap-guard` (device package) caps the CPU frequency at 90 C,
+  powers off at 105 C, at a battery temperature of 50 C, below 3.45 V or at
+  3 %, and after two hours when there is no gauge at all.
+
+Until charging is confirmed: do not leave the phone powered off on a
+charger with Omarchy on `userdata`; charge it under stock Android with a
+clean `userdata`.
+
 ## GPU (not working yet)
 
 With `separate_gpu_kms=1` and the display subsystem disabled, msm binds the
@@ -118,7 +145,18 @@ Two things are still wrong:
   `msm_gem_close -> put_iova_spaces -> msm_gem_vma_unmap ->
   msm_iommu_pagetable_unmap` (unmapping an IOVA with no PTE in a
   kernel-managed VM); Hyprland hung in the kernel with a kworker at 100%.
-  No frame was confirmed on the panel. Not diagnosed.
+  No frame was confirmed on the panel.
+
+Narrowed since, with two small EGL programs on the phone: rendering into
+textures and into GBM buffers the GPU allocated itself works (correct pixels
+at 1224x2992, no faults). Rendering into a buffer allocated through the
+display device (`gbm` on `card0`, a simpledrm dumb buffer imported into msm,
+which is what the compositor's output swapchain is) faults on every write,
+and closing that buffer produces the unmap warnings, one backtrace per page:
+that flood is what hangs the phone. Why the imported buffer has no PTEs is
+not known yet. Next: an msm build with prints in the page-table map path,
+and Aquamarine with the GPU as its primary device so the GPU allocates and
+simpledrm imports.
 
 The device package therefore blacklists `msm` again and keeps llvmpipe
 unless `/etc/omamobile/leap-gpu.enable` exists.

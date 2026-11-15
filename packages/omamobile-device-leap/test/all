@@ -7,3 +7,5 @@ cmp reboot ../../device/dodge/reboot
 sh -n reboot
 echo ok wrapper
 echo ok sources
+bash -n omamobile-leap-guard
+echo ok guard

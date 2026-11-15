@@ -1,0 +1,81 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Battery and temperature guard for leap bring-up.
+#
+# The bring-up kernel has no thermal throttling below the SoC's 125 C
+# critical trips, and until the ADSP's charger domain runs it does not charge
+# either: on 2026-11-14 a session drained the battery to 3.03 V. This loop
+# keeps the phone inside limits with the only tools it has: capping the CPU
+# frequency and powering off.
+#
+#   SoC  >= 90 C   cap every CPU policy to its lowest frequency (lifted at 75 C)
+#   SoC  >= 105 C  power off
+#   battery temperature >= 50 C               power off
+#   battery < 3.45 V or <= 3 %, not charging   power off
+#   no battery gauge at all                    power off after 2 hours
+#     (touch /etc/omamobile/leap-guard.no-limit to waive that last rule)
+#
+# Read-only on sysfs except scaling_max_freq.
+set -u
+INTERVAL=${INTERVAL:-10}
+CAP_AT=90000 UNCAP_AT=75000 OFF_AT=105000
+BAT_TEMP_OFF=500        # tenths of a degree C
+BAT_UV_OFF=3450000
+NO_GAUGE_LIMIT=7200
+capped=0 warned=0
+
+log() { echo "omamobile-leap-guard: $*"; }
+
+# Only ever on this phone: the last rule would power off any machine
+# without a battery.
+board=$([[ -r /proc/device-tree/compatible ]] && tr '\0' '\n' < /proc/device-tree/compatible | head -n 1)
+[[ $board == motorola,leap ]] || { log "board is ${board:-unknown}, not motorola,leap: not running"; exit 0; }
+off() { log "POWER OFF: $*"; wall "omamobile-leap-guard: powering off: $*" 2>/dev/null; sync; systemctl poweroff; sleep 60; }
+
+soc_max() {
+  local t max=0 f
+  for f in /sys/class/thermal/thermal_zone*/temp; do
+    t=$(cat "$f" 2>/dev/null) || continue
+    [[ $t =~ ^[0-9]+$ ]] && ((t > max)) && max=$t
+  done
+  echo "$max"
+}
+battery_dir() {
+  local d
+  for d in /sys/class/power_supply/*; do
+    [[ $(cat "$d/type" 2>/dev/null) == Battery ]] && { echo "$d"; return; }
+  done
+}
+cap() {
+  local p
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do
+    cat "$p/cpuinfo_${1}_freq" > "$p/scaling_max_freq" 2>/dev/null
+  done
+}
+
+while :; do
+  t=$(soc_max)
+  if ((t >= OFF_AT)); then off "SoC at $((t / 1000)) C"; fi
+  if ((t >= CAP_AT && !capped)); then cap min; capped=1; log "SoC at $((t / 1000)) C: CPU frequency capped"; fi
+  if ((t <= UNCAP_AT && capped)); then cap max; capped=0; log "SoC at $((t / 1000)) C: cap lifted"; fi
+
+  b=$(battery_dir)
+  if [[ -n $b ]]; then
+    uv=$(cat "$b/voltage_now" 2>/dev/null || echo 0)
+    bt=$(cat "$b/temp" 2>/dev/null || echo 0)
+    pct=$(cat "$b/capacity" 2>/dev/null || echo 100)
+    st=$(cat "$b/status" 2>/dev/null || echo Unknown)
+    [[ $bt =~ ^-?[0-9]+$ ]] && ((bt >= BAT_TEMP_OFF)) && off "battery at $((bt / 10)) C"
+    if [[ $st != Charging && $st != Full ]]; then
+      [[ $uv =~ ^[0-9]+$ ]] && ((uv > 0 && uv < BAT_UV_OFF)) && off "battery at $((uv / 1000)) mV, $st"
+      [[ $pct =~ ^[0-9]+$ ]] && ((pct <= 3)) && off "battery at $pct %, $st"
+    fi
+  else
+    up=$(cut -d. -f1 /proc/uptime)
+    if ((!warned)); then log "no battery gauge: the battery level is unknown and it is probably not charging"; warned=1; fi
+    if ((up >= NO_GAUGE_LIMIT)) && [[ ! -e /etc/omamobile/leap-guard.no-limit ]]; then
+      off "no battery gauge after $((up / 60)) minutes"
+    fi
+  fi
+  sleep "$INTERVAL"
+done
