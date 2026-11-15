@@ -21,7 +21,7 @@ on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap
 | Boot | WIP | RAM-only `fastboot boot` of the kexec chain image (`chainload/pack`); no slot-B install |
 | Storage | testing | UFS, 6 LUNs, 121 partitions; guard leaves only `userdata` (sde36) writable |
 | Display | WIP | simpledrm on the bootloader's buffer, 1224x2992, inner panel only; no DPMS, brightness or cover screen |
-| GPU | WIP | Adreno 830 binds and loads its firmware; rendering through it is broken (below), so the session stays on llvmpipe |
+| GPU | testing | Adreno 830 (Freedreno, GLES 3.2) as a separate DRM device beside simpledrm; Hyprland renders on it; needs a Mesa with Freedreno; Vulkan untested |
 | Touch | testing | Goodix GT9916P on SPI4, mainline `goodix,gt9916`; lock-screen PIN pad and home screen used by hand |
 | Buttons | testing | power and volume-down through the PMK8550 PON; volume-up not wired |
 | USB net | testing | CDC NCM + ACM, USB 2.0 device mode only; SSH at 172.16.42.1 |
@@ -137,7 +137,19 @@ Until charging is confirmed: do not leave the phone powered off on a
 charger with Omarchy on `userdata`; charge it under stock Android with a
 clean `userdata`.
 
-## GPU (not working yet)
+## GPU
+
+Working since 2026-11-15. The cause of the faults described below was
+`CONFIG_DMABUF_DEBUG` (default y with `DEBUG_KERNEL`): it hands dma-buf
+importers an sg table without pages, and msm maps imported buffers by their
+pages. A simpledrm dumb buffer imported for scanout therefore got no GPU
+mapping (`mapped=0` of 0xe10000 in a debug build, with the call returning
+success). `device/leap/kernel.config` turns the option off. After that the
+buffer tests pass through `card0` and `renderD128` with no faults, and
+Hyprland runs on the GPU.
+
+What follows is the record of how it failed before that.
+
 
 With `separate_gpu_kms=1` and the display subsystem disabled, msm binds the
 Adreno 830 as a DRM device of its own (`card1`, `renderD128`), loads
@@ -174,8 +186,9 @@ not known yet. Next: an msm build with prints in the page-table map path,
 and Aquamarine with the GPU as its primary device so the GPU allocates and
 simpledrm imports.
 
-The device package therefore blacklists `msm` again and keeps llvmpipe
-unless `/etc/omamobile/leap-gpu.enable` exists.
+The device package no longer blacklists `msm`; the session uses the GPU when
+`renderD128` and Mesa's `msm_dri.so` exist, and llvmpipe otherwise
+(`/etc/omamobile/leap-gpu.disable` forces llvmpipe).
 
 ## Known gaps and open questions
 
