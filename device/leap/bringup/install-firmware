@@ -12,6 +12,14 @@
 #   qcom/sm8750/motorola/leap/gen80000_zap.mbn        its zap shader
 #   qcom/sm8750/motorola/leap/adsp.mdt, adsp.bNN,
 #     adsp_dtb.mdt, adsp_dtb.bNN                      ADSP (charger, gauge)
+#   ath12k/WCN7860/hw2.0/                             Wi-Fi (image/peach/):
+#     amss.bin          <- amss20.bin (the chip refuses linux-firmware's image)
+#     aux_ucode.bin     <- aux_ucode20.elf
+#     phy_ucode20.elf (ath12k loads it as the m3 image on this chip),
+#     tmel_peach_20.elf, qdss_trace_config_v2.cfg, Data20.msc
+#     board.bin         <- bdwlan.elf (the chip reports board id 0xff)
+#     regdb.bin
+#   ath12k stops without an interface if qdss_trace_config_v2.cfg is missing.
 set -euo pipefail
 img=${1:?usage: install-firmware MODEM_IMAGE}
 [[ -f $img ]] || { echo "no such file: $img" >&2; exit 1; }
@@ -31,5 +39,21 @@ for f in $names; do
   n=$((n + 1))
 done
 ((n >= 60)) || { echo "only $n firmware files found in $img: not a leap modem image?" >&2; exit 1; }
-tar -C "$tmp" -cf - qcom | "${ssh[@]}" 'tar -C /usr/lib/firmware --no-same-owner -xf - && sync'
+
+# Wi-Fi: image/peach/ and image/tmel_peach_20.elf, under the names ath12k asks for
+w=$tmp/ath12k/WCN7860/hw2.0
+mkdir -p "$w"
+wifi() {  # wifi SOURCE-IN-IMAGE NAME-FOR-ATH12K
+  debugfs -R "dump /image/$1 $w/$2" "$img" >/dev/null 2>&1
+  [[ -s $w/$2 ]] || { echo "could not read image/$1" >&2; exit 1; }
+}
+wifi peach/amss20.bin amss.bin
+wifi peach/phy_ucode20.elf phy_ucode20.elf
+wifi peach/aux_ucode20.elf aux_ucode.bin
+wifi peach/Data20.msc Data20.msc
+wifi peach/qdss_trace_config_v2.cfg qdss_trace_config_v2.cfg
+wifi peach/bdwlan.elf board.bin
+wifi peach/regdb.bin regdb.bin
+wifi tmel_peach_20.elf tmel_peach_20.elf
+tar -C "$tmp" -cf - qcom ath12k | "${ssh[@]}" 'rm -f /usr/lib/firmware/ath12k/WCN7860/hw2.0 2>/dev/null; tar -C /usr/lib/firmware --no-same-owner -xf - && sync'
 echo "installed $n files under /usr/lib/firmware/qcom on the phone"

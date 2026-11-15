@@ -26,7 +26,10 @@ on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap
 | Buttons | testing | power and volume-down through the PMK8550 PON; volume-up not wired |
 | USB net | testing | CDC NCM + ACM, USB 2.0 device mode only; SSH at 172.16.42.1 |
 | Reboot to bootloader | testing | `reboot-to bootloader` through the PMK8550 SDAM reboot reason |
-| Wi-Fi, Bluetooth, sound, sensors, modem, cameras, NFC, fingerprint, suspend | no | |
+| Wi-Fi | testing | WCN7860 ("peach") on PCIe 0, ath12k; `wlp1s0` scans 2.4 and 5 GHz; association not tried yet |
+| Battery | testing | gauge and charging through the ADSP (`qcom_battmgr`); 3.2 A on a wall charger |
+| Thermal | testing | passive trips at 70 and 90 C on every CPU and GPU sensor; an 8-thread load holds at 68-71 C |
+| Bluetooth, sound, sensors, modem, cameras, NFC, fingerprint, suspend | no | |
 
 ## Phone facts
 
@@ -136,6 +139,31 @@ What exists:
 Until charging is confirmed: do not leave the phone powered off on a
 charger with Omarchy on `userdata`; charge it under stock Android with a
 clean `userdata`.
+
+## Wi-Fi
+
+The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
+from the OnePlus 13:
+
+- It refuses linux-firmware's `ath12k/WCN7850/hw2.0/amss.bin` ("Image
+  transfer failed", `ERROR_CODE 0xef0e0002`). The phone's own `amss20.bin`
+  from `modem_a` (`image/peach/`) loads. `bringup/install-firmware` lays the
+  phone's files out under `ath12k/WCN7860/hw2.0/` with the names ath12k
+  asks for.
+- The TME-Lite request is answered with error 83 using the phone's
+  `tmel_peach_20.elf`. ath12k carries on, and the interface came up anyway.
+- With `qdss_trace_config_v2.cfg` missing the driver logged "qdss config
+  missing" and no interface ever appeared; with the file present `wlp1s0`
+  is there about 0.3 s later.
+
+The chip reports board id 0xff, so `board.bin` is the phone's generic
+`bdwlan.elf`. The image also holds `bdwlan.elf.leap.epa` and
+`regdb.bin.leap`; which of the two the stock software uses on this unit is
+not known, and the wrong board data would mean wrong transmit calibration.
+
+Reloading ath12k after a failed start leaves stale MHI devices
+(`cannot create duplicate filename .../mhi0_IPCR`): test changes with a
+reboot. Motorola's `vdd-wlan-ant-share` LDO (L6K) is kept on in the DTS.
 
 ## GPU
 
