@@ -6,7 +6,7 @@
 # LD_LIBRARY_PATH (90-omamobile-leap-graphics) finds it. Hyprland cannot
 # render on leap's display-only simpledrm without it.
 #
-#   device/leap/bringup/build-aquamarine        phone at root@172.16.42.1
+#   device/leap/bringup/build-aquamarine        phone at root@${LEAP_SSH_HOST:-172.16.42.1}
 #
 # The protocol sources are generated in the Arch Linux ARM build container
 # (hyprwayland-scanner is not on the phone); the C++ is compiled on the
@@ -17,7 +17,7 @@ VER=0.16.0
 SUM=${AQUAMARINE_SHA256:-}
 WORK=${WORK:-$HOME/android/work-leap/aq}
 IMAGE=${ALARM_IMAGE:-$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 '^omamobile-alarm-build:')}
-ssh=(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o LogLevel=ERROR root@172.16.42.1)
+ssh=(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o LogLevel=ERROR root@${LEAP_SSH_HOST:-172.16.42.1})
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 [[ -n $IMAGE ]] || die "no omamobile-alarm-build image: run tools/build-packages once"
 

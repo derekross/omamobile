@@ -7,7 +7,7 @@
 #   device/leap/bringup/install-firmware MODEM_IMAGE
 #
 # MODEM_IMAGE is the ext2 image of modem_a (or modem_b) from the partition
-# backup. Installs under /usr/lib/firmware on root@172.16.42.1:
+# backup. Installs under /usr/lib/firmware on root@${LEAP_SSH_HOST:-172.16.42.1}:
 #   qcom/gen80000_{sqe.fw,gmu.bin,aqe.fw}             Adreno 830
 #   qcom/sm8750/motorola/leap/gen80000_zap.mbn        its zap shader
 #   qcom/sm8750/motorola/leap/adsp.mdt, adsp.bNN,
@@ -23,7 +23,7 @@
 set -euo pipefail
 img=${1:?usage: install-firmware MODEM_IMAGE}
 [[ -f $img ]] || { echo "no such file: $img" >&2; exit 1; }
-ssh=(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o LogLevel=ERROR root@172.16.42.1)
+ssh=(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o LogLevel=ERROR root@${LEAP_SSH_HOST:-172.16.42.1})
 tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/qcom/sm8750/motorola/leap"
 names=$(debugfs -R "ls -p /image" "$img" 2>/dev/null | awk -F/ '{print $6}')

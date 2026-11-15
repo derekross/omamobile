@@ -12,7 +12,8 @@
 #                  80 C (the kernel's own passive trips are at 85 C)
 #   SoC  >= 105 C  power off
 #   battery temperature >= 50 C               power off
-#   battery < 3.45 V or <= 3 %, not charging   power off
+#   battery < 3.45 V or <= 3 % while its current is negative   power off
+#   battery < 3.30 V                           power off, whatever the gauge says
 #   no battery gauge at all                    power off after 2 hours
 #     (touch /etc/omamobile/leap-guard.no-limit to waive that last rule)
 #
@@ -26,8 +27,9 @@ STANDING_PCT=${STANDING_PCT:-100}
 CAP_AT=${CAP_AT:-95000} UNCAP_AT=${UNCAP_AT:-80000} OFF_AT=${OFF_AT:-105000}
 BAT_TEMP_OFF=500        # tenths of a degree C
 BAT_UV_OFF=3450000
+BAT_UV_HARD=3300000
 NO_GAUGE_LIMIT=7200
-capped=0 warned=0 last_status=-60
+capped=0 warned=0 last_status=-60 last_weak=-600
 
 log() { echo "omamobile-leap-guard: $*"; }
 
@@ -90,9 +92,24 @@ while :; do
       log "status: $st $pct % $((uv / 1000)) mV battery $((ua / 1000)) mA $((bt / 10)) C, usb in $((in_uv / 1000)) mV $((in_ua / 1000)) mA, SoC $((t / 1000)) C"
     fi
     [[ $bt =~ ^-?[0-9]+$ ]] && ((bt >= BAT_TEMP_OFF)) && off "battery at $((bt / 10)) C"
-    if [[ $st != Charging && $st != Full ]]; then
-      [[ $uv =~ ^[0-9]+$ ]] && ((uv > 0 && uv < BAT_UV_OFF)) && off "battery at $((uv / 1000)) mV, $st"
-      [[ $pct =~ ^[0-9]+$ ]] && ((pct <= 3)) && off "battery at $pct %, $st"
+    # The gauge says "Charging" whenever a cable is in, also on a port too
+    # weak to keep up (2026-11-15: "Charging" at -0.8 A all the way to a
+    # hard cutoff). So go by the current's sign, not the status word; and
+    # below BAT_UV_HARD power off whatever anything says.
+    ua=$(cat "$b/current_now" 2>/dev/null || echo 0)
+    [[ $ua =~ ^-?[0-9]+$ ]] || ua=0
+    [[ $uv =~ ^[0-9]+$ ]] || uv=0
+    ((uv > 0 && uv < BAT_UV_HARD)) && off "battery at $((uv / 1000)) mV"
+    if ((ua < 0)); then
+      ((uv > 0 && uv < BAT_UV_OFF)) && off "battery at $((uv / 1000)) mV and falling ($((ua / 1000)) mA)"
+      [[ $pct =~ ^[0-9]+$ ]] && ((pct <= 3)) && off "battery at $pct % and falling ($((ua / 1000)) mA)"
+      # Falling on external power: say so, once every ten minutes
+      in_ua=$(cat /sys/class/power_supply/qcom-battmgr-usb/current_now 2>/dev/null || echo 0)
+      if [[ $st == Charging ]] && ((SECONDS - last_weak >= 600)); then
+        last_weak=$SECONDS
+        log "WARNING: plugged in but the battery is falling ($((ua / 1000)) mA, input $((in_ua / 1000)) mA): this port or charger cannot keep up"
+        wall "Battery at $pct % and falling although plugged in: use a stronger charger" 2>/dev/null
+      fi
     fi
   else
     up=$(cut -d. -f1 /proc/uptime)
