@@ -140,6 +140,24 @@ Until charging is confirmed: do not leave the phone powered off on a
 charger with Omarchy on `userdata`; charge it under stock Android with a
 clean `userdata`.
 
+## Displays and power
+
+- The cover panel (CSOT NT37707 1080x1272 on DSI-2; stock
+  `qcom,platform-sec-reset-gpio` tlmm 73, `sec-vdd-enable-gpio` tlmm 60,
+  VDDIO L10B, VCI L16B) kept the bootloader's last frame lit. A GPIO hog
+  holds its reset line low: about 110 mA less at the battery. Remove the hog
+  with a cover panel driver.
+- The inner panel's reset is tlmm 98, TE tlmm 86, VDDIO L12B, VCI L13B; both
+  panels share VDD L11B. Blanking it (compositor DPMS off writes black; the
+  OLED then emits nothing) saves another 60-90 mA on the lock screen. The
+  panel controller itself stays powered: there is no real display-off.
+- Idle with both dark is still about 4 W (0.52 A from the battery plus 2 W
+  from a computer's USB port), with the CPUs in `cpu-sleep-0` almost all the
+  time. `clk_ignore_unused pd_ignore_unused`, Wi-Fi without power save and
+  the always-on panel controller are the suspects; not broken down yet.
+- simpledrm needs the panel's size (67 x 164 mm) or it assumes 96 dpi and
+  squeekboard, which sizes itself in millimetres, draws a tiny keyboard.
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
