@@ -8,7 +8,9 @@
 # keeps the phone inside limits with the only tools it has: capping the CPU
 # frequency and powering off.
 #
-#   SoC  >= 90 C   cap every CPU policy to its lowest frequency (lifted at 75 C)
+#   always         CPU policies limited to STANDING_PCT % of their maximum
+#   SoC  >= 80 C   cap every CPU policy to its lowest frequency (back to the
+#                  standing limit at 65 C)
 #   SoC  >= 105 C  power off
 #   battery temperature >= 50 C               power off
 #   battery < 3.45 V or <= 3 %, not charging   power off
@@ -17,12 +19,15 @@
 #
 # Read-only on sysfs except scaling_max_freq.
 set -u
-INTERVAL=${INTERVAL:-10}
-CAP_AT=90000 UNCAP_AT=75000 OFF_AT=105000
+# First boot on 2026-11-15: 99 C within one 10 s interval at full speed, so
+# poll faster and never allow full speed until the kernel can throttle.
+INTERVAL=${INTERVAL:-1}
+STANDING_PCT=${STANDING_PCT:-50}
+CAP_AT=80000 UNCAP_AT=65000 OFF_AT=105000
 BAT_TEMP_OFF=500        # tenths of a degree C
 BAT_UV_OFF=3450000
 NO_GAUGE_LIMIT=7200
-capped=0 warned=0
+capped=0 warned=0 last_status=-60
 
 log() { echo "omamobile-leap-guard: $*"; }
 
@@ -32,13 +37,17 @@ board=$([[ -r /proc/device-tree/compatible ]] && tr '\0' '\n' < /proc/device-tre
 [[ $board == motorola,leap ]] || { log "board is ${board:-unknown}, not motorola,leap: not running"; exit 0; }
 off() { log "POWER OFF: $*"; wall "omamobile-leap-guard: powering off: $*" 2>/dev/null; sync; systemctl poweroff; sleep 60; }
 
+# Sets t (millidegrees) and hot_zone (the hottest zone's type)
 soc_max() {
-  local t max=0 f
+  local v f
+  t=0 hot_zone=""
   for f in /sys/class/thermal/thermal_zone*/temp; do
-    t=$(cat "$f" 2>/dev/null) || continue
-    [[ $t =~ ^[0-9]+$ ]] && ((t > max)) && max=$t
+    v=$(cat "$f" 2>/dev/null) || continue
+    if [[ $v =~ ^[0-9]+$ ]] && ((v > t)); then
+      t=$v
+      hot_zone=$(cat "${f%/temp}/type" 2>/dev/null)
+    fi
   done
-  echo "$max"
 }
 battery_dir() {
   local d
@@ -47,17 +56,24 @@ battery_dir() {
   done
 }
 cap() {
-  local p
+  local p max
   for p in /sys/devices/system/cpu/cpufreq/policy*; do
-    cat "$p/cpuinfo_${1}_freq" > "$p/scaling_max_freq" 2>/dev/null
+    if [[ $1 == min ]]; then
+      cat "$p/cpuinfo_min_freq" > "$p/scaling_max_freq" 2>/dev/null
+    else
+      max=$(cat "$p/cpuinfo_max_freq" 2>/dev/null) || continue
+      echo $((max * STANDING_PCT / 100)) > "$p/scaling_max_freq" 2>/dev/null
+    fi
   done
 }
+cap standing
+log "CPU frequency limited to $STANDING_PCT % (no kernel thermal throttling on this phone yet)"
 
 while :; do
-  t=$(soc_max)
-  if ((t >= OFF_AT)); then off "SoC at $((t / 1000)) C"; fi
-  if ((t >= CAP_AT && !capped)); then cap min; capped=1; log "SoC at $((t / 1000)) C: CPU frequency capped"; fi
-  if ((t <= UNCAP_AT && capped)); then cap max; capped=0; log "SoC at $((t / 1000)) C: cap lifted"; fi
+  soc_max
+  if ((t >= OFF_AT)); then off "SoC at $((t / 1000)) C ($hot_zone)"; fi
+  if ((t >= CAP_AT && !capped)); then cap min; capped=1; log "SoC at $((t / 1000)) C ($hot_zone): CPU frequency capped"; fi
+  if ((t <= UNCAP_AT && capped)); then cap standing; capped=0; log "SoC at $((t / 1000)) C: cap lifted"; fi
 
   b=$(battery_dir)
   if [[ -n $b ]]; then
@@ -65,6 +81,14 @@ while :; do
     bt=$(cat "$b/temp" 2>/dev/null || echo 0)
     pct=$(cat "$b/capacity" 2>/dev/null || echo 100)
     st=$(cat "$b/status" 2>/dev/null || echo Unknown)
+    # One line a minute, so a spell on a wall charger (no SSH) can be read back
+    if ((SECONDS - last_status >= 60)); then
+      last_status=$SECONDS
+      ua=$(cat "$b/current_now" 2>/dev/null || echo 0)
+      in_ua=$(cat /sys/class/power_supply/qcom-battmgr-usb/current_now 2>/dev/null || echo 0)
+      in_uv=$(cat /sys/class/power_supply/qcom-battmgr-usb/voltage_now 2>/dev/null || echo 0)
+      log "status: $st $pct % $((uv / 1000)) mV battery $((ua / 1000)) mA $((bt / 10)) C, usb in $((in_uv / 1000)) mV $((in_ua / 1000)) mA, SoC $((t / 1000)) C"
+    fi
     [[ $bt =~ ^-?[0-9]+$ ]] && ((bt >= BAT_TEMP_OFF)) && off "battery at $((bt / 10)) C"
     if [[ $st != Charging && $st != Full ]]; then
       [[ $uv =~ ^[0-9]+$ ]] && ((uv > 0 && uv < BAT_UV_OFF)) && off "battery at $((uv / 1000)) mV, $st"

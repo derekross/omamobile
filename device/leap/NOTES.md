@@ -104,7 +104,23 @@ screen in stock recovery on a computer's USB port. The likely cause is
 stock's charge mode and recovery spinning on a `userdata` they cannot read
 while charging an empty battery; this was not confirmed.
 
-What exists now, none of it run on the phone yet:
+Results on the phone, 2026-11-15, after stock Android was given a clean
+`userdata`, charged the battery to 55 % and Omarchy was flashed again:
+
+- The ADSP starts with the phone's firmware; `charger_pd` and `audio_pd`
+  come up; `qcom-battmgr-bat`, `-usb` and `-wls` appear.
+- On a wall charger under this kernel the battery took about 3.2 A (input
+  about 8.6 V, 1 A) and went from 42 % to 57 % in 14 minutes at 25-27 C.
+  On a computer's USB port the input is about 5 V, 0.4 A, less than the
+  desktop draws on llvmpipe: the battery falls about 0.6 A there.
+- First boot ran the SoC to 99 C before the guard's first 10 s poll; a later
+  spike reached 102 C. The guard now polls every second, holds the CPUs at
+  half speed and caps them at 80 C. This is a stopgap for missing kernel
+  thermal throttling (the SoC dtsi has no cooling maps).
+- Stock Android booted and charged normally, cool, as soon as `userdata`
+  and `metadata` were erased, which supports the explanation above.
+
+What exists:
 
 - `bringup/boot` reads `battery-voltage` in fastboot and refuses to boot
   the chain image below 3.7 V.
@@ -113,7 +129,7 @@ What exists now, none of it run on the phone yet:
   `qcom_battmgr` can read the gauge and the ADSP's `charger_pd` can charge.
   Whether Motorola's charger domain charges without its own Android-side
   driver (`mmi_glink_charger`) is unknown.
-- `omamobile-leap-guard` (device package) caps the CPU frequency at 90 C,
+- `omamobile-leap-guard` (device package) holds the CPUs at half speed, caps them at 80 C,
   powers off at 105 C, at a battery temperature of 50 C, below 3.45 V or at
   3 %, and after two hours when there is no gauge at all.
 
