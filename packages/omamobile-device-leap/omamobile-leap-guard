@@ -8,9 +8,8 @@
 # keeps the phone inside limits with the only tools it has: capping the CPU
 # frequency and powering off.
 #
-#   always         CPU policies limited to STANDING_PCT % of their maximum
-#   SoC  >= 80 C   cap every CPU policy to its lowest frequency (back to the
-#                  standing limit at 65 C)
+#   SoC  >= 95 C   cap every CPU policy to its lowest frequency, lifted at
+#                  80 C (the kernel's own passive trips are at 85 C)
 #   SoC  >= 105 C  power off
 #   battery temperature >= 50 C               power off
 #   battery < 3.45 V or <= 3 %, not charging   power off
@@ -19,11 +18,12 @@
 #
 # Read-only on sysfs except scaling_max_freq.
 set -u
-# First boot on 2026-11-15: 99 C within one 10 s interval at full speed, so
-# poll faster and never allow full speed until the kernel can throttle.
+# The kernel throttles at 85 C (sm8750-motorola-leap-thermal.dtsi). This is
+# the backstop above that: before the kernel had cooling maps a first boot
+# reached 99 C within one 10 s poll, so poll every second.
 INTERVAL=${INTERVAL:-1}
-STANDING_PCT=${STANDING_PCT:-50}
-CAP_AT=80000 UNCAP_AT=65000 OFF_AT=105000
+STANDING_PCT=${STANDING_PCT:-100}
+CAP_AT=${CAP_AT:-95000} UNCAP_AT=${UNCAP_AT:-80000} OFF_AT=${OFF_AT:-105000}
 BAT_TEMP_OFF=500        # tenths of a degree C
 BAT_UV_OFF=3450000
 NO_GAUGE_LIMIT=7200
@@ -67,7 +67,7 @@ cap() {
   done
 }
 cap standing
-log "CPU frequency limited to $STANDING_PCT % (no kernel thermal throttling on this phone yet)"
+((STANDING_PCT < 100)) && log "CPU frequency limited to $STANDING_PCT %"
 
 while :; do
   soc_max
