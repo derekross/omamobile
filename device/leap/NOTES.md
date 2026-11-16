@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Motorola razr ultra 2025 / razr 60 ultra (leap, XT2551)
 
-Status (2026-11-14): Arch Linux ARM / Omarchy Mobile runs on one XT2551-1
+Status (2026-11-15): Arch Linux ARM / Omarchy Mobile runs on one XT2551-1
 (`retus`, SM8750) from the `userdata` partition, with the kernel started from
 RAM by `fastboot boot` on every boot. Nothing is written to a boot partition.
 The inner display (through the bootloader's buffer), touch, UFS, USB
-networking and SSH work. There is no GPU, Wi-Fi, sound, modem, cover screen,
-camera or suspend support, and no untethered boot.
+networking and SSH work. GPU rendering, Wi-Fi association, battery monitoring,
+charging and thermal throttling have been tested. Bluetooth, sound, modem,
+cover screen, cameras, suspend and untethered boot remain unsupported.
 
 Kernel: [`mrlund/linux-omarchy-mobile` tag `dodge-v3-20261101`][dodge] (the
 OnePlus 13 SM8750 series) plus `arch/arm64/boot/dts/qcom/sm8750-motorola-leap.dts`
@@ -14,7 +15,7 @@ on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap
 
 [dodge]: https://github.com/mrlund/linux-omarchy-mobile/tree/dodge-v3-20261101
 
-## Feature matrix (phone-verified 2026-11-14)
+## Feature matrix (phone-verified through 2026-11-15)
 
 | Block | Status | Notes |
 | --- | --- | --- |
@@ -26,7 +27,7 @@ on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap
 | Buttons | testing | power and volume-down through the PMK8550 PON; volume-up not wired |
 | USB net | testing | CDC NCM + ACM, USB 2.0 device mode only; SSH at 172.16.42.1 |
 | Reboot to bootloader | testing | `reboot-to bootloader` through the PMK8550 SDAM reboot reason |
-| Wi-Fi | testing | WCN7860 ("peach") on PCIe 0, ath12k; `wlp1s0` scans 2.4 and 5 GHz; association not tried yet |
+| Wi-Fi | testing | WCN7860 ("peach") on PCIe 0, ath12k; `wlp1s0` scans 2.4 and 5 GHz; association confirmed; DHCP, DNS and throughput not qualified |
 | Battery | testing | gauge and charging through the ADSP (`qcom_battmgr`); 3.2 A on a wall charger |
 | Thermal | testing | passive trips at 70 and 90 C on every CPU and GPU sensor; an 8-thread load holds at 68-71 C |
 | Bluetooth, sound, sensors, modem, cameras, NFC, fingerprint, suspend | no | |
@@ -157,6 +158,157 @@ clean `userdata`.
   the always-on panel controller are the suspects; not broken down yet.
 - simpledrm needs the panel's size (67 x 164 mm) or it assumes 96 dpi and
   squeekboard, which sizes itself in millimetres, draws a tiny keyboard.
+
+## 2026-11-15: idle-power baseline and Wi-Fi power save
+
+Measured on `7.3.0-rc6-omamobile-push1-g8b5a8faba1b0`, kernel branch `leap`
+at `8b5a8faba1b0`. The phone remained on the computer's USB port, with the
+cover held in reset and Hyprland reporting the inner display's DPMS off
+before and after every interval. No display setting was changed. Both
+`clk_ignore_unused` and `pd_ignore_unused` were present, Wi-Fi was associated,
+the battery was at 97-98 % and 26-27 C, and the guard was active.
+
+Each interval sampled battery and USB voltage/current once per second for
+30 seconds, under a temporary sleep inhibitor. Estimated input power is
+`USB voltage * USB current - battery voltage * battery current`; battery
+current is negative while discharging. Each product was calculated per
+sample before averaging. These are gauge-based estimates including power
+conversion losses, not an external measurement of the SoC rails.
+
+| Wi-Fi power save | Battery current, mean | USB input, mean | Battery discharge, mean | Total, mean (sample standard deviation) |
+| --- | --- | --- | --- | --- |
+| Off, initial baseline | -539.1 mA | 1.977 W | 2.385 W | 4.362 W (0.366 W) |
+| On, after a 5 s settling period | -494.9 mA | 1.981 W | 2.186 W | 4.167 W (0.142 W) |
+| Off, restored control | -499.4 mA | 1.975 W | 2.205 W | 4.179 W (0.297 W) |
+
+The restored off control differed from power save on by only 0.012 W,
+whereas the two off intervals differed by 0.183 W. This short comparison
+does not establish a power saving. Idle draw remains about 4.2 W. Power
+save was restored to off, the independent 70 s rollback timer was stopped,
+and the phone still had no failed systemd units. CPU frequency limits were
+unchanged across the intervals. CPU0 spent about 29.10 s of the initial
+interval in `cpu-sleep-0`; that state was enabled. The kernel log streamed
+during the Wi-Fi test contained no new warning, oops, GPU fault or UFS
+error-handler line.
+
+Before changing Wi-Fi power save, the private full backup from 2026-11-14
+passed its local checksum check for the six radio/calibration partitions.
+Live checks differed for `persist` and `modemst1/2`, following the stock
+Android boot recorded above; `fsc` and `modem_a/b` matched. A fresh private
+six-partition NV snapshot was therefore taken, with every partition found
+by `PARTNAME`, read-only and unmounted, and every file checked against two
+live reads. The old full backup was retained. No partition was written.
+
+Sample reports, the sampler, private kernel log and build verification
+records are local in `logs/leap-idle-power-20261115/`. The host UTC start times were
+2026-11-16 02:41:12, 02:47:29 and 02:48:52 respectively (2026-11-15 locally).
+
+### Next trial: remove only `pd_ignore_unused` (not booted)
+
+An isolated RAM image is ready at
+`~/omamobile-kernel/out/chain-leap-idle-no-pd/images/boot-chain.img`.
+It was built with `KERNEL_DIR=~/omamobile-kernel/linux`,
+`KERNEL_OUT=~/omamobile-kernel/out` and its own `CHAIN_OUT` cloned from the
+existing chain build. Its embedded stage-2 command line is:
+
+```text
+rdinit=/init clk_ignore_unused panic=10 console=tty0
+```
+
+The header-v4 image was checked against the rebuilt stage-1 kernel, and
+the compressed initramfs embedded in that kernel was unpacked to verify
+the command line and payloads. The stage-2 kernel, DTB and initramfs match
+the existing files byte for byte. The known-good image at
+`~/omamobile-kernel/out/chain-leap/images/boot-chain.img` is unchanged.
+Only stage 1 was rebuilt; the running stage-2 release and its module set
+are unchanged. No stage-2 kernel build or reprovisioning was needed.
+
+Gated runbook, with one variable changed:
+
+1. **Read-only preflight. Risk: low.** Check the candidate, known-good and
+   stage-2 hashes and the phone's battery and guard:
+
+   ```sh
+   sha256sum -c logs/leap-idle-power-20261115/no-pd.sha256
+   sha256sum -c logs/leap-idle-power-20261115/known-good.sha256
+   sha256sum -c logs/leap-idle-power-20261115/stage2.sha256
+   OMAMOBILE_SSH_CONFIG=/dev/null tools/phone-ssh --fresh \
+     'uname -r; cat /sys/class/power_supply/qcom-battmgr-bat/capacity; systemctl is-active omamobile-leap-guard; iw dev wlp1s0 get power_save'
+   ```
+
+   Expect all hashes to match, the release above, at least 40 % battery,
+   an active guard and power save off. Stop on any mismatch or a hot phone.
+   Rollback: none; this step writes nothing.
+
+2. **Reboot and RAM boot only after the human explicitly approves this
+   trial and its automatic recovery reboot. Risk: high.** Announce that
+   the display will restart. Confirm no modem service is running. First
+   stage and enable the prepared `leap-idle-no-pd-guard.service` from the
+   local log directory under `/etc/systemd/system/` on the phone, with
+   `/var/lib/omamobile/` present. It runs only when `pd_ignore_unused` is
+   absent, writes and syncs a pending marker, then arms
+   `leap-idle-no-pd-deadman.timer` to return to the bootloader after 90 s.
+   A leftover `/var/lib/omamobile/leap-idle-no-pd-pending` forbids another
+   trial until the failed attempt has been reviewed. `systemd-analyze verify`
+   passed for a temporary copy on the phone; that copy was removed. The unit
+   is not installed or enabled before approval. After approval, install it
+   without starting it in the current boot:
+
+   ```sh
+   OMAMOBILE_SSH_CONFIG=/dev/null tools/phone-ssh --fresh \
+     'set -eu
+      grep -qw pd_ignore_unused /proc/cmdline
+      test ! -e /var/lib/omamobile/leap-idle-no-pd-pending
+      test ! -e /etc/systemd/system/leap-idle-no-pd-guard.service
+      umask 077
+      cat > /tmp/leap-idle-no-pd-guard.service
+      systemd-analyze verify /tmp/leap-idle-no-pd-guard.service
+      mkdir -p /var/lib/omamobile
+      install -m 644 /tmp/leap-idle-no-pd-guard.service /etc/systemd/system/
+      rm /tmp/leap-idle-no-pd-guard.service
+      systemctl daemon-reload
+      systemctl enable leap-idle-no-pd-guard.service' \
+     < logs/leap-idle-power-20261115/leap-idle-no-pd-guard.service
+   ```
+
+   Start a private kernel-log stream to the laptop before rebooting and
+   reconnect it when the new USB link appears. Request bootloader mode,
+   then use the guarded helper once fastboot is present:
+
+   ```sh
+   OMAMOBILE_SSH_CONFIG=/dev/null tools/phone-ssh --fresh \
+     'sync; nohup sh -c "sleep 1; /usr/local/bin/reboot-to bootloader" >/dev/null 2>&1 & exit 0'
+   device/leap/bringup/boot \
+     "$HOME/omamobile-kernel/out/chain-leap-idle-no-pd/images/boot-chain.img"
+   ```
+
+   Expect the helper to accept `leap`, battery voltage at least 3.7 V,
+   fresh USB SSH within 60 s and the display to return. Confirm through a
+   fresh USB SSH login before cancelling the 90 s timer; a shared connection
+   does not count. Stop if the helper refuses, USB is lost or the display
+   stays black; do not retry or proceed to the clock flag. A panic can
+   restart into stock Android with foreign
+   `userdata`, so recovery must be attended. The dead-man can recover a
+   userspace boot with broken USB, but cannot cover an early kernel hang.
+   Rollback: let the approved timer return to the bootloader, or ask for a
+   recovery reboot, reach the bootloader with Volume Down + Power, then
+   RAM boot the unchanged known-good image through `bringup/boot` with
+   the human's approval. Never flash or change the active slot.
+
+3. **Health and measurement. Risk: low after a healthy boot.** Set the
+   phone clock from the host as in the bring-up procedures, repeat step 1's
+   health checks, and confirm `/proc/cmdline` keeps `clk_ignore_unused`
+   without `pd_ignore_unused`. Check the storage guard and the new kernel
+   log, then cancel `leap-idle-no-pd-deadman.timer` over fresh SSH and
+   remove the pending marker only after those checks pass. Save and announce
+   any DPMS change, blank the inner screen, repeat the same 30 s sampler
+   with Wi-Fi power save off, then restore its prior display state. Expect healthy USB,
+   storage, touch, GPU and battery monitoring, no new warning or fault, and
+   comparable power samples. Stop at the first regression and request
+   rollback as in step 2. Record the date, release and result before planning
+   a separate `clk_ignore_unused` trial. Disable and remove the temporary
+   guard unit and reload systemd after this trial; do not leave it enabled
+   for future boots.
 
 ## Wi-Fi
 
