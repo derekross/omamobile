@@ -695,6 +695,18 @@ first). On the computer's port (5.0 V, 0.39 A) the phone still loses about
 200 mA with the screen off: plugged in it draws about 2.8 W against about
 1 W on battery alone, not broken down yet.
 
+**Plugged-in check, 2026-11-17** (raw data local in `logs/leap-idle-power-20261117/plugcheck/`). Same boot as run 3, screen off, a phone-side logger only (no SSH during the samples), 30 s settle then 60 s at 1 Hz in each state, one after the other:
+
+| State | Battery current, median | USB input as reported | Battery power out | Reported total |
+| --- | --- | --- | --- | --- |
+| Battery only | -284 mA @ 4.46 V | n/a | 1.27 W | 1.27 W |
+| Wall charger (8.8 V) | +1134 mA @ 4.48 V (taper, near full) | 8.78 V × 691 mA = 6.08 W | -5.09 W | 0.99 W |
+| Computer USB port (5.0 V, through a hub) | -217 mA @ 4.42 V | 5.03 V × 394 mA = 1.98 W | 0.96 W | 2.94 W |
+
+The phone's own state was the same in all three: same rails (cx 320, mx 64, mmcx 320), same interconnect votes apart from the CPU bwmon peaks, same interrupt rates within a few per second. So the 2.94 W on the computer port is not real draw. Most likely the reported USB input current (`qcom-battmgr-usb/current_now`, flat at 391-394 mA for the whole minute) isn't what the port actually delivers. Going by the battery, the port nets only about 70 mA, around 0.3 W, so the phone still discharges on it with the screen off. I haven't tried a direct port without the hub.
+
+Also: the UDC reports `configured` / `high-speed` even with the cable out. The board runs the gadget with VBUS forced on (`dr_mode = "peripheral"`, no Type-C role source), so the USB controller never suspends on battery.
+
 Wi-Fi SSH needs a ufw rule (the image allows port 22 on `usb0` only). A
 temporary rule for the host was added by the owner for this run. The
 phone's Wi-Fi address changed on each association (.49, .52, .53).
