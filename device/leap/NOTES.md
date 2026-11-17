@@ -310,6 +310,76 @@ Gated runbook, with one variable changed:
    guard unit and reload systemd after this trial; do not leave it enabled
    for future boots.
 
+### 2026-11-16: third flat battery, recovery, trial still not booted
+
+The phone was found in the bootloader at 2950 mV on the morning after the
+baseline above. Recovery was the usual one: `userdata` and `metadata`
+erased in the bootloader, charged under stock Android on a wall charger to
+4446 mV, `root2.simg` flashed through `fastbootd`, the known-good image RAM
+booted, `bringup/provision` run, one reboot. Release
+`7.3.0-rc6-omamobile-push1-g8b5a8faba1b0`.
+
+- `provision` stopped silently at step 3 on the first run: the fresh image's
+  clock was about 6.5 days behind, so pacman rejected the package signature
+  and the `grep` in that step matched nothing. Setting the clock from the
+  host first (`date -u -s @<epoch>`) and running it again completed all five
+  steps. `provision` should set the clock itself.
+- After the reboot: gauge at 100 %, guard active, `card0`/`card1`/
+  `renderD128` present, `wlp1s0` present, no oops, UFS error-handler or
+  io-pgtable line. `systemctl is-system-running` stays at `starting` while
+  `archlinux-keyring-wkd-sync.service` waits for a network.
+- A fresh private six-partition NV snapshot was taken after the stock boot
+  (same method as on 2026-11-15). `persist` and `modemst1/2` differ from the
+  2026-11-15 snapshot; `fsc` and `modem_a/b` match.
+- Step 1 of the runbook above passed for the hashes, release, battery and
+  guard. Two differences from the baseline conditions: Wi-Fi is not
+  associated (the saved network went with `userdata`) and power save reads
+  on. Associate and set power save off before measuring, or the trial is
+  not comparable. No pending marker or guard unit is on the phone.
+- On a computer's USB port, lock screen lit: battery about -0.47 A (ten
+  samples, -0.43 to -0.52 A) with 0.39 A from USB. That is roughly ten hours
+  from full.
+- The phone was left in the bootloader. The bootloader's
+  `battery-voltage` held at 4426-4429 mV over eight minutes on the
+  computer's port. Overnight, plugged in and still in the bootloader, the
+  phone overheated on a wall charger (very hot to the touch, the owner's
+  estimate about 150 F / 65 C); the next morning it read 4305 mV. The battery was
+  already nearly full, so this is the fourth heat event and the first with
+  neither stock Android nor a foreign `userdata` running: the bootloader
+  itself (display lit, no thermal management of its own that we know of)
+  is enough. Do not leave the phone in the bootloader while it charges.
+
+### 2026-11-17: `pd_ignore_unused` removed, result
+
+Run under the gated runbook above, attended, on the computer's USB port,
+battery 87 %, Wi-Fi associated with power save off, inner display DPMS off,
+cover held in reset. Same stage-2 release,
+`7.3.0-rc6-omamobile-push1-g8b5a8faba1b0`; only the command line differs.
+
+- The no-pd image booted; fresh USB SSH answered 26 s after `fastboot boot`.
+  The kernel logged `genpd: Disabling unused power domains` and nothing
+  else new: no oops, UFS error-handler or io-pgtable line. GPU (`card0`,
+  `card1`, `renderD128`), touch (`goodix_berlin_spi`), Wi-Fi (`ath12k`,
+  associated), the gauge, the guard and Hyprland all came up, and the
+  display returned. The storage guard left only `userdata` writable. A boot
+  spike reached 83.8 C, then 60 C a minute later. The dead-man was stopped
+  after these checks; the pending marker and the temporary guard unit were
+  removed afterwards.
+- A same-day baseline was taken on the known-good image just before, at
+  the same battery level, because it read higher than on 2026-11-15:
+
+| Boot | Battery current, mean | USB input, mean | Total, mean (sample standard deviation) |
+| --- | --- | --- | --- |
+| `clk_ignore_unused pd_ignore_unused` | -595.5 mA | 1.978 W | 4.544 W (0.178 W) |
+| `clk_ignore_unused` only | -550.4 mA | 1.979 W | 4.349 W (0.213 W) |
+
+The difference, 0.195 W, is about the size of the 0.183 W seen between two
+identical runs on 2026-11-15, so this does not show a saving from removing
+`pd_ignore_unused`. It does show that the phone boots and runs without it.
+Idle stays above 4 W; unused power domains are not the main draw. Reports
+are local in `logs/leap-idle-power-20261117/`. Next candidates: a separate
+`clk_ignore_unused` trial, and the always-on inner panel controller.
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
