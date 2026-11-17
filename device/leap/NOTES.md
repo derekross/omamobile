@@ -577,6 +577,35 @@ rpmhpd reach sync_state and drop MMCX, which the bootloader-configured
 display engine needs, so the framebuffer node must hold an MMCX vote at a
 sufficient level first.
 
+### Next: the rpmhpd hand-off (built 2026-11-17, not booted)
+
+Two images, both without the ignore flags and on top of the crypto change,
+one change each:
+
+| Step | Image | Change | Hash file |
+| --- | --- | --- | --- |
+| R1 | `~/omamobile-kernel/out-leap-mmcx/chain-mmcx-no-clk/images/boot-chain.img` | kernel `f5408d9a2`: `splash_fb` gets `power-domains = <&rpmhpd RPMHPD_MMCX>` and `required-opps = <&rpmhpd_opp_nom_l1>` | `mmcx-no-clk.sha256` |
+| R2 | `~/omamobile-kernel/out-leap-dispcc/chain-dispcc-no-clk/images/boot-chain.img` | kernel `0ed0f30b9`: `&dispcc` disabled | `dispcc-no-clk.sha256` |
+
+The framebuffer has one power domain, so the driver core attaches it and
+genpd applies `required-opps` as the default performance state
+(`genpd_set_required_opp`); simpledrm does not use runtime PM, so the
+domain stays on. `nom_l1` (level 320) covers the top of the MDP OPP table
+(575 MHz); the bootloader's MDP rate is not known. Each decompiled DTB
+differs from the one before by those lines only.
+
+R1 changes nothing in practice while rpmhpd still clamps every rail to its
+maximum. Pass: `pm_genpd_summary` lists the framebuffer under `mmcx` with
+performance state 320, display and USB as before.
+
+R2 lets rpmhpd reach sync_state, so CX, MX and MMCX fall to the levels
+their consumers vote. Risks: a block that relied on the clamp without a
+vote of its own (display PHY, UFS, PCIe, the ADSP's charger) may misbehave.
+Stop on a black or corrupted display, lost USB (dead-man), any UFS error
+handler or I/O error line, ext4 errors, or a charger that stops reporting.
+Pass: no `rpmhpd ... sync_state() pending` line, and `cxsd`/`aosd` start
+counting in `qcom_stats`. Then the #867 recipe again, against 506.0 mA.
+
 The original step 2 runbook was the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
