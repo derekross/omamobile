@@ -490,6 +490,29 @@ before the reboot (it deletes the arm file, writes
 `leap-trial-pending`, and starts the 90 s `leap-trial-deadman`), so a boot
 that loses USB returns to the bootloader whatever its command line.
 
+**Results 2a and 2b, 2026-11-17:** both passed. With the UTMI setting the
+gadget appeared on the host's bus 22 s after `fastboot boot` and SSH
+answered at 26 s, with and without `clk_ignore_unused`.
+`gcc_usb3_prim_phy_pipe_clk` now has an enable count of 0 on both boots,
+so nothing needs it. Without the flag, simpledrm still holds
+`gcc_disp_hf_axi_clk`, the display works, GPU, touch, Wi-Fi, gauge and
+guard came up, and no fault line was logged; Hyprland took a few seconds
+longer to appear than the first health check allowed. The dead-man was
+stopped and the guard unit removed.
+
+| Boot | Battery | Battery current, mean | USB input, mean | Total, mean (sample standard deviation) |
+| --- | --- | --- | --- | --- |
+| `chain-fbclk`, both flags | 81 % | -545.4 mA | 1.975 W | 4.274 W (0.176 W) |
+| `chain-utmi-no-clk`, neither flag | 79 % | -627.1 mA | 1.974 W | 4.600 W (0.214 W) |
+
+Removing both flags shows no saving: the difference is in the other
+direction and inside today's spread (4.27-4.54 W with the flags). Unused
+clocks and power domains of the built-in providers are not where the
+4 W idle goes. The phone runs without either flag once the splash claims
+its clock and USB uses UTMI. Left: the always-on inner panel controller,
+the camera and video PLLs (module providers, untouched by either flag),
+CPU idle depth, and the Wi-Fi chip.
+
 The original step 2 runbook was the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
