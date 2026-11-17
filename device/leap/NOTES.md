@@ -380,6 +380,58 @@ Idle stays above 4 W; unused power domains are not the main draw. Reports
 are local in `logs/leap-idle-power-20261117/`. Next candidates: a separate
 `clk_ignore_unused` trial, and the always-on inner panel controller.
 
+### Next trial: also remove `clk_ignore_unused` (built, not booted)
+
+A RAM image is ready at
+`~/omamobile-kernel/out/chain-leap-idle-no-clk/images/boot-chain.img`,
+built like the no-pd image (its own `CHAIN_OUT`, cloned from the no-pd
+build, stage 1 only). Its stage-2 command line is:
+
+```text
+rdinit=/init panic=10 console=tty0
+```
+
+The compressed initramfs was unpacked from the rebuilt stage-1 kernel; its
+command line is the one above and its stage-2 kernel, DTB and initramfs
+match `logs/leap-idle-power-20261115/stage2.sha256`. The image's SHA-256 is
+in `logs/leap-idle-power-20261117/no-clk.sha256`. Against the no-pd image,
+which has now booted, this changes one thing.
+
+What the flag protects, read on the running phone on 2026-11-17
+(`clk_summary`, clocks enabled in hardware with no enable count) and the
+stage-2 config:
+
+- `clk_disable_unused` runs once, at late init. It only reaches clocks of
+  built-in providers: GCC, GPU_CC, TCSR_CC and RPMh here. The camera and
+  video clock controllers are modules, so their PLLs, which the bootloader
+  leaves running (camera PLLs at 300-600 MHz), are untouched either way.
+- **`gcc_disp_hf_axi_clk` would be turned off.** It is the display
+  engine's path to memory, and the splash framebuffer has no consumer for
+  it: `splash_fb` lists no `clocks`. The likely result is a frozen or black
+  inner display, with USB and SSH unaffected.
+- Also turned off, with no expected consequence: `gpu_cc_cx_gmu_clk` and
+  the GPU hub clocks (msm takes them when it loads), the USB3 PHY's aux and
+  pipe clocks (the gadget runs on the USB2 PHY), `gcc_qupv3_wrap1_s6/s7`
+  and the wrap1 core clocks, `gcc_ddrss_gpu_axi_clk`, `gcc_boot_rom_ahb_clk`.
+
+simpledrm enables the clocks listed in its node
+(`simpledrm_device_init_clocks`). So the clean order is:
+
+1. A DTB with `clocks = <&gcc GCC_DISP_HF_AXI_CLK>;` in `splash_fb`,
+   booted with both flags still present. Pass: `clk_summary` shows the
+   clock with an enable count of 1, and the display works. Built in its
+   own output directory, so the known-good stage-2 hashes stay valid.
+2. Then this trial, with that DTB. Without step 1, a black display is the
+   expected outcome and the boot measures something else.
+
+The runbook is the no-pd runbook with `pd` replaced by `clk`: the guard
+unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
+(`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
+marker `/var/lib/omamobile/leap-idle-no-clk-pending`). Stop on a black or
+frozen display, lost USB or any new fault line; the dead-man returns the
+phone to the bootloader. Compare with a same-day baseline. Keep the phone
+on the computer's port, never the wall charger.
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
