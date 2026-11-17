@@ -646,6 +646,24 @@ kernel and initramfs unchanged, release `g8b5a8faba1b0`). The previous
 default, with both flags and the 2026-11-15 DTB, is kept beside it as
 `boot-chain-20261116-flags.img` for rollback.
 
+**Why the UI feels slower after sync_state (2026-11-17, measured):**
+during 20 s of swiping and scrolling, the little cluster (policy0) sat at
+its 3.53 GHz maximum in most 100 ms samples, the big cluster spiked, and
+the GPU stayed at 160 MHz in 196 of 200 samples; the DDR peak vote
+followed the CPU bandwidth monitors at 2-8 GB/s. A per-thread `top` over
+15 s of use put two kernel workers first (`events_unbound` 18.9 %,
+`events_power_efficient` 15.7 %), ahead of quickshell and Hyprland (about
+2 % each). Nonblocking atomic commits run in `events_unbound`
+(`drm_atomic_helper.c`, `commit_work` on `system_dfl_wq`), and simpledrm
+maps the splash `memory-region` write-combined (`devm_memremap(...,
+MEMREMAP_WC)`) and copies each damaged region from its shadow plane into
+it there. So every frame is a CPU copy of up to 14.6 MB into WC memory,
+whose speed follows the DDR and bus clocks. With every vote pinned at
+maximum before sync_state the copy was faster. The owner prefers the
+power saving. The lasting fix is a real display driver that scans out
+GPU buffers directly (which would also allow a real panel off); a
+display-time DDR floor would be a stopgap.
+
 The original step 2 runbook was the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
