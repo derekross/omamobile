@@ -638,6 +638,14 @@ Follow-ups: whether the splash runs at a lower MMCX level (CX would follow
 it down); GPU OPP bandwidth votes and bwmon tuning for responsiveness;
 the GMU sync_state waits; make these images the default chain image.
 
+**Default since 2026-11-17:** `device/leap/chainload/pack` builds stage 2
+without either ignore flag, and the default image
+`~/omamobile-kernel/out/chain-leap/images/boot-chain.img` now carries the
+DTB of kernel `0ed0f30b9` (byte-identical to the tested R2 DTB; stage-2
+kernel and initramfs unchanged, release `g8b5a8faba1b0`). The previous
+default, with both flags and the 2026-11-15 DTB, is kept beside it as
+`boot-chain-20261116-flags.img` for rollback.
+
 The original step 2 runbook was the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
