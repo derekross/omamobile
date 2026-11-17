@@ -672,6 +672,33 @@ frozen display, lost USB or any new fault line; the dead-man returns the
 phone to the bootloader. Compare with a same-day baseline. Keep the phone
 on the computer's port, never the wall charger.
 
+### 2026-11-17: charging on a wall charger under Omarchy, second run
+
+Release `g8b5a8faba1b0` with the sync_state DTB (kernel `0ed0f30b9`), the
+guard (package 0.1.8) active, display on the lock screen, watched by the
+owner and over Wi-Fi SSH every 15 s (a phone-side logger every 5 s):
+
+- 11:47 to 12:42 on a wall charger: 47 % to 100 %. Battery current +3.1 to
+  +3.5 A until about 95 %, then a taper (about +0.7 A at 100 %). Input
+  8.6-8.8 V at 0.99 A, falling to about 0.58 A in the taper.
+- Battery temperature 27-31 C, hottest SoC zone 63 C at one point and
+  39-45 C most of the time. No guard action.
+- Battery voltage reached 4.557-4.560 V at 100 %. The gauge's
+  `voltage_max_design` is 4557000 uV, so the cell is a high-voltage one
+  and the ADSP's charger (Motorola's own firmware from `modem_a`) charges
+  it to its design maximum; nothing on the Linux side sets the float.
+- The charge was still tapering when the log ended; whether it terminates
+  cleanly at full was not observed.
+
+Fast charging under Omarchy is confirmed a second time (11-15 was the
+first). On the computer's port (5.0 V, 0.39 A) the phone still loses about
+200 mA with the screen off: plugged in it draws about 2.8 W against about
+1 W on battery alone, not broken down yet.
+
+Wi-Fi SSH needs a ufw rule (the image allows port 22 on `usb0` only). A
+temporary rule for the host was added by the owner for this run. The
+phone's Wi-Fi address changed on each association (.49, .52, .53).
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
