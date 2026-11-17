@@ -42,6 +42,9 @@ package() {
     "$pkgdir/usr/lib/omamobile/omamobile-leap-guard"
   install -Dm644 "$startdir/omamobile-leap-guard.service" \
     "$pkgdir/usr/lib/systemd/system/omamobile-leap-guard.service"
+  # Suspend-to-idle only until deep sleep has been tested
+  install -Dm644 "$startdir/10-omamobile-leap-sleep.conf" \
+    "$pkgdir/usr/lib/systemd/sleep.conf.d/10-omamobile-leap.conf"
   install -Dm644 "$startdir/omamobile-mirrorlist" \
     "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
   install -Dm644 "$startdir/LICENSE" \
