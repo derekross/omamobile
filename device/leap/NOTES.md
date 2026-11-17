@@ -454,7 +454,43 @@ Wi-Fi associated, power save off, DPMS off): -545.4 mA, USB 1.975 W,
 total 4.274 W (0.176 W), in `fbclk-control.json`. Within the spread of
 the earlier baselines (4.18-4.54 W).
 
-The step 2 runbook is the no-pd runbook with `pd` replaced by `clk`: the guard
+**Step 2 result, 2026-11-17:** failed safely. `chain-fbclk-no-clk` booted
+into userspace (the guard ran and left its marker; Hyprland started), but
+USB never enumerated:
+
+```text
+dwc3-qcom a600000.usb: DWC3 controller soft reset failed.
+udc a600000.usb: failed to start g1: -110
+```
+
+The USB node uses only the eUSB2 PHY, yet the core still takes its PIPE
+clock from the USB3 PHY, whose `gcc_usb3_prim_phy_pipe_clk` only the
+bootloader had left on; without the flag it was gated. The 90 s dead-man
+returned the phone to the bootloader. The inner display showed the
+kernel console and was black later; when it went black was not observed.
+The ten SMMU context faults on SID 0x800 (the splash stream) at early
+boot are present on good boots too. Rollback through `chain-fbclk` was
+clean; the guard unit and marker were removed and the failed boot's
+journal kept on the phone at `/root/leap-no-clk-failed-boot.journal`.
+
+Fix: kernel `6e444f347` adds `qcom,select-utmi-as-pipe-clk` to `&usb`
+(dwc3-qcom then disables the PIPE clock requirement, as on other boards
+without an SS PHY). Built in `~/omamobile-kernel/out-leap-utmi`; the DTB
+differs from the fbclk one only by that property; both images verified
+like the others (`utmi.sha256`, `utmi-no-clk.sha256`):
+
+| Step | Image (under `~/omamobile-kernel/out-leap-utmi/`) | Flags |
+| --- | --- | --- |
+| 2a | `chain-utmi/images/boot-chain.img` | both |
+| 2b | `chain-utmi-no-clk/images/boot-chain.img` | `clk_ignore_unused` removed |
+
+Both boots run under `logs/leap-idle-power-20261117/leap-trial-guard.service`,
+a one-shot guard armed by creating `/var/lib/omamobile/leap-trial-arm`
+before the reboot (it deletes the arm file, writes
+`leap-trial-pending`, and starts the 90 s `leap-trial-deadman`), so a boot
+that loses USB returns to the bootloader whatever its command line.
+
+The original step 2 runbook was the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
 marker `/var/lib/omamobile/leap-idle-no-clk-pending`). Stop on a black or
