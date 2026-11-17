@@ -513,6 +513,41 @@ its clock and USB uses UTMI. Left: the always-on inner panel controller,
 the camera and video PLLs (module providers, untouched by either flag),
 CPU idle depth, and the Wi-Fi chip.
 
+### 2026-11-17: the SoC never sleeps (interconnect and power-domain hand-off)
+
+Read-only, on the no-flag boot (`chain-utmi-no-clk`, idle on the lock
+screen):
+
+- `/sys/kernel/debug/qcom_stats`: `ddr`, `cxsd` and `aosd` counts are 0, and
+  every `ddr_stats` low-power mode count is 0. DDR never enters a
+  low-power mode and CX never collapses.
+- `qnoc-sm8750 1700000.interconnect` and `interconnect-1`: `sync_state()
+  pending due to 1dfa000.crypto`. Until sync_state, icc-rpmh keeps every
+  node at its maximum vote; `interconnect_summary` shows 2147483647 on
+  `ebi` and `llcc_mc`. Nothing binds the crypto node:
+  `CONFIG_CRYPTO_DEV_QCOM_QCE` is not set.
+- `qcom-rpmhpd 16500000.rsc:power-controller`: pending due to
+  `af00000.clock-controller` (dispcc, blacklisted because loading it blanks
+  the panel). Until sync_state, rpmhpd holds its rails at their highest
+  level. Also pending: GCC and GPU_CC on `3d37000.gmu` (no driver of its own
+  binds it), GCC on dispcc.
+- The camera clock controller's PLLs (nine outputs, 320-600 MHz) run with
+  no user, but every camera and video GDSC is off; likely a small share.
+- CPU idle: `cpu-sleep-0`/`cpu-sleep-1` and the cluster and system genpd
+  states are entered normally.
+
+First change: kernel `dae5baf1a` disables the crypto node, so the
+interconnect providers reach sync_state. Image (both flags, otherwise the
+`chain-utmi` DTB) at `~/omamobile-kernel/out-leap-icc/chain-icc/images/boot-chain.img`,
+verified as above, hash in `icc.sha256`. Risk: after sync_state the
+display engine, which has no interconnect vote of its own (the display
+subsystem is disabled), may get too little DDR bandwidth for scanout:
+expect possible flicker or a black screen, not a hang. Run under the
+marker-armed guard. Pass: the interconnect sync_state message is gone, the
+display is intact, and a measurement at the same battery level against
+the 4.27 W control. The rpmhpd hand-off is the next step and needs the
+display's MMCX vote handled first.
+
 The original step 2 runbook was the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
