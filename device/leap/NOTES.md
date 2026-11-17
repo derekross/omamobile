@@ -445,6 +445,15 @@ and `/sys/kernel/debug/clk/clk_summary` shows `gcc_disp_hf_axi_clk` with an
 enable count of 1 and simpledrm's device as its consumer. Stop if simpledrm
 fails to probe (`dmesg | grep -i simpledrm`) or the display is black.
 
+**Step 1 result, 2026-11-17:** passed. `chain-fbclk` booted (fresh USB SSH
+after 26 s), simpledrm probed at 0.18 s, and `clk_summary` lists
+`gcc_disp_hf_axi_clk` with enable and prepare counts of 1 and
+`framebuffer@fc800000` as consumer. GPU, Hyprland and the guard came up, no
+fault line, 58 C. Control measurement on this boot (both flags, 81 %,
+Wi-Fi associated, power save off, DPMS off): -545.4 mA, USB 1.975 W,
+total 4.274 W (0.176 W), in `fbclk-control.json`. Within the spread of
+the earlier baselines (4.18-4.54 W).
+
 The step 2 runbook is the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
