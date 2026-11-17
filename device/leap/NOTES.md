@@ -162,7 +162,7 @@ clean `userdata`.
 ## 2026-11-15: idle-power baseline and Wi-Fi power save
 
 Measured on `7.3.0-rc6-omamobile-push1-g8b5a8faba1b0`, kernel branch `leap`
-at `8b5a8faba1b0`. The phone remained on the computer's USB port, with the
+at `8044eace3`. The phone remained on the computer's USB port, with the
 cover held in reset and Hyprland reporting the inner display's DPMS off
 before and after every interval. No display setting was changed. Both
 `clk_ignore_unused` and `pd_ignore_unused` were present, Wi-Fi was associated,
@@ -425,7 +425,7 @@ simpledrm enables the clocks listed in its node
    expected outcome and the boot measures something else.
 
 Both images for that order are built (2026-11-17, not booted). The DTB
-change is kernel commit `bdc6016e2` on `leap`; it was built with `W=1`
+change is kernel commit `ce631fedf` on `leap`; it was built with `W=1`
 into `~/omamobile-kernel/out-leap-fbclk`, and the decompiled DTB differs
 from the known-good one only by `clocks = <0x2a 0x10>` in the framebuffer
 node, where phandle 0x2a is `clock-controller@100000` and 0x10 is
@@ -473,7 +473,7 @@ boot are present on good boots too. Rollback through `chain-fbclk` was
 clean; the guard unit and marker were removed and the failed boot's
 journal kept on the phone at `/root/leap-no-clk-failed-boot.journal`.
 
-Fix: kernel `6e444f347` adds `qcom,select-utmi-as-pipe-clk` to `&usb`
+Fix: kernel `366f6e175` adds `qcom,select-utmi-as-pipe-clk` to `&usb`
 (dwc3-qcom then disables the PIPE clock requirement, as on other boards
 without an SS PHY). Built in `~/omamobile-kernel/out-leap-utmi`; the DTB
 differs from the fbclk one only by that property; both images verified
@@ -536,7 +536,7 @@ screen):
 - CPU idle: `cpu-sleep-0`/`cpu-sleep-1` and the cluster and system genpd
   states are entered normally.
 
-First change: kernel `dae5baf1a` disables the crypto node, so the
+First change: kernel `f75065836` disables the crypto node, so the
 interconnect providers reach sync_state. Image (both flags, otherwise the
 `chain-utmi` DTB) at `~/omamobile-kernel/out-leap-icc/chain-icc/images/boot-chain.img`,
 verified as above, hash in `icc.sha256`. Risk: after sync_state the
@@ -584,8 +584,8 @@ one change each:
 
 | Step | Image | Change | Hash file |
 | --- | --- | --- | --- |
-| R1 | `~/omamobile-kernel/out-leap-mmcx/chain-mmcx-no-clk/images/boot-chain.img` | kernel `f5408d9a2`: `splash_fb` gets `power-domains = <&rpmhpd RPMHPD_MMCX>` and `required-opps = <&rpmhpd_opp_nom_l1>` | `mmcx-no-clk.sha256` |
-| R2 | `~/omamobile-kernel/out-leap-dispcc/chain-dispcc-no-clk/images/boot-chain.img` | kernel `0ed0f30b9`: `&dispcc` disabled | `dispcc-no-clk.sha256` |
+| R1 | `~/omamobile-kernel/out-leap-mmcx/chain-mmcx-no-clk/images/boot-chain.img` | kernel `024534f72`: `splash_fb` gets `power-domains = <&rpmhpd RPMHPD_MMCX>` and `required-opps = <&rpmhpd_opp_nom_l1>` | `mmcx-no-clk.sha256` |
+| R2 | `~/omamobile-kernel/out-leap-dispcc/chain-dispcc-no-clk/images/boot-chain.img` | kernel `ffef1d5a3`: `&dispcc` disabled | `dispcc-no-clk.sha256` |
 
 The framebuffer has one power domain, so the driver core attaches it and
 genpd applies `required-opps` as the default performance state
@@ -641,7 +641,7 @@ the GMU sync_state waits; make these images the default chain image.
 **Default since 2026-11-17:** `device/leap/chainload/pack` builds stage 2
 without either ignore flag, and the default image
 `~/omamobile-kernel/out/chain-leap/images/boot-chain.img` now carries the
-DTB of kernel `0ed0f30b9` (byte-identical to the tested R2 DTB; stage-2
+DTB of kernel `ffef1d5a3` (byte-identical to the tested R2 DTB; stage-2
 kernel and initramfs unchanged, release `g8b5a8faba1b0`). The previous
 default, with both flags and the 2026-11-15 DTB, is kept beside it as
 `boot-chain-20261116-flags.img` for rollback.
@@ -674,7 +674,7 @@ on the computer's port, never the wall charger.
 
 ### 2026-11-17: charging on a wall charger under Omarchy, second run
 
-Release `g8b5a8faba1b0` with the sync_state DTB (kernel `0ed0f30b9`), the
+Release `g8b5a8faba1b0` with the sync_state DTB (kernel `ffef1d5a3`), the
 guard (package 0.1.8) active, display on the lock screen, watched by the
 owner and over Wi-Fi SSH every 15 s (a phone-side logger every 5 s):
 
