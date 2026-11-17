@@ -548,6 +548,35 @@ display is intact, and a measurement at the same battery level against
 the 4.27 W control. The rpmhpd hand-off is the next step and needs the
 display's MMCX vote handled first.
 
+**Result, 2026-11-17:** the crypto node disabled, the interconnect
+providers reach sync_state; only GCC, GX_CLKCTL, GPU_CC (on the GMU) and
+rpmhpd (on dispcc) remain pending. `ebi` and `llcc_mc` dropped from
+2147483647 to 240000 average and about 2 GB/s peak (the sum of the USB,
+UFS, PCIe and PMU votes). The display survived with no visible change,
+USB came up in 26 s, no fault line. `ddr`, `cxsd` and `aosd` still count
+0: rpmhpd still holds the rails, and the display engine keeps reading the
+splash from DDR.
+
+Measured with the recipe from omarchy-mobile#867 (part B: cable out, DPMS
+off, Wi-Fi associated, power save off, a sleep inhibitor, 10 min settle,
+then 12 gauge readings 15 s apart), both boots without either ignore flag:
+
+| Boot | Battery | Current, median (range) | Hottest zone |
+| --- | --- | --- | --- |
+| `chain-utmi-no-clk` | 78 % | 656.5 mA (595-730) | 51.1 C |
+| `chain-icc-no-clk` (crypto disabled) | 69 % | 506.0 mA (458-571) | 44.6 C |
+
+About 150 mA (23 %) less, and about 6 C cooler, at a lower battery level,
+which if anything understates the saving. Interrupt and context switch
+rates were unchanged (about 1190/s and 1320/s); the CPU was 98 % idle
+both times. Raw outputs in `logs/leap-power-recipe-20261117/`.
+
+Next: the rpmhpd hand-off. It waits on dispcc, which is blacklisted
+because loading it blanks the panel. Disabling the dispcc node lets
+rpmhpd reach sync_state and drop MMCX, which the bootloader-configured
+display engine needs, so the framebuffer node must hold an MMCX vote at a
+sufficient level first.
+
 The original step 2 runbook was the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
