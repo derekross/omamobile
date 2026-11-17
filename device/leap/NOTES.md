@@ -424,7 +424,28 @@ simpledrm enables the clocks listed in its node
 2. Then this trial, with that DTB. Without step 1, a black display is the
    expected outcome and the boot measures something else.
 
-The runbook is the no-pd runbook with `pd` replaced by `clk`: the guard
+Both images for that order are built (2026-11-17, not booted). The DTB
+change is kernel commit `bdc6016e2` on `leap`; it was built with `W=1`
+into `~/omamobile-kernel/out-leap-fbclk`, and the decompiled DTB differs
+from the known-good one only by `clocks = <0x2a 0x10>` in the framebuffer
+node, where phandle 0x2a is `clock-controller@100000` and 0x10 is
+`GCC_DISP_HF_AXI_CLK`. `dt-validate` is not in the build container, so the
+schema check was not run. The stage-2 kernel and initramfs are unchanged,
+so the release and the phone's modules stay valid. Each image's embedded
+initramfs was unpacked and checked:
+
+| Step | Image (under `~/omamobile-kernel/out-leap-fbclk/`) | Stage-2 command line | Hash file |
+| --- | --- | --- | --- |
+| 1 | `chain-fbclk/images/boot-chain.img` | both flags | `fbclk.sha256` |
+| 2 | `chain-fbclk-no-clk/images/boot-chain.img` | `rdinit=/init panic=10 console=tty0` | `fbclk-no-clk.sha256` |
+
+Step 1 needs no dead-man (both flags present, so nothing new is gated);
+the known-good image is the rollback. Pass for step 1: the display works
+and `/sys/kernel/debug/clk/clk_summary` shows `gcc_disp_hf_axi_clk` with an
+enable count of 1 and simpledrm's device as its consumer. Stop if simpledrm
+fails to probe (`dmesg | grep -i simpledrm`) or the display is black.
+
+The step 2 runbook is the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
 marker `/var/lib/omamobile/leap-idle-no-clk-pending`). Stop on a black or
