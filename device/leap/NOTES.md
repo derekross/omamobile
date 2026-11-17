@@ -606,6 +606,38 @@ handler or I/O error line, ext4 errors, or a charger that stops reporting.
 Pass: no `rpmhpd ... sync_state() pending` line, and `cxsd`/`aosd` start
 counting in `qcom_stats`. Then the #867 recipe again, against 506.0 mA.
 
+**R1 and R2 results, 2026-11-17:** both passed.
+
+- R1: `pm_genpd_summary` shows `mmcx` on at 320 with
+  `fc800000.framebuffer` as its consumer at 320. USB at 26 s, no fault.
+- R2: no `rpmhpd ... sync_state() pending` line; only GCC, GX_CLKCTL and
+  GPU_CC still wait on `3d37000.gmu`. Rails after sync_state: `cx` 320
+  (it follows MMCX, its parent on this SoC, so the splash's vote sets it),
+  `mx` 64, `mmcx` 320, the rest off. No UFS error handler, I/O or ext4
+  error, no SMMU fault, Wi-Fi associated, the charger reporting. The owner
+  saw a normal lock screen with no tearing; the UI feels somewhat slower,
+  plausibly because the buses and rails are no longer pinned at maximum
+  (not measured). The owner prefers keeping the saving.
+- `ddr`, `cxsd` and `aosd` still count 0: CX is held at 320 through MMCX,
+  and the display engine keeps reading DDR.
+
+The #867 recipe, all three runs on battery with the screen off and no
+ignore flags:
+
+| Boot | Battery | Current, median (range) | Hottest zone | Interrupts, context switches /s |
+| --- | --- | --- | --- | --- |
+| `chain-utmi-no-clk` | 78 % | 656.5 mA (595-730) | 51.1 C | 1185, 1317 |
+| `chain-icc-no-clk` (crypto off) | 69 % | 506.0 mA (458-571) | 44.6 C | 1188, 1319 |
+| `chain-dispcc-no-clk` (+ MMCX vote, dispcc off) | 58 % | 266.0 mA (255-320) | 39.9 C | 1488, 1902 |
+
+Together the two sync_state fixes take the screen-off floor from 656 mA to
+266 mA (-59 %) and the hottest zone from 51 C to 40 C. The raised
+interrupt and context-switch rates on the last run are not explained yet.
+
+Follow-ups: whether the splash runs at a lower MMCX level (CX would follow
+it down); GPU OPP bandwidth votes and bwmon tuning for responsiveness;
+the GMU sync_state waits; make these images the default chain image.
+
 The original step 2 runbook was the no-pd runbook with `pd` replaced by `clk`: the guard
 unit is `logs/leap-idle-power-20261117/leap-idle-no-clk-guard.service`
 (`ConditionKernelCommandLine=!clk_ignore_unused`, the same 90 s dead-man,
