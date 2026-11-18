@@ -925,6 +925,18 @@ swiping, the panels blanked by the idle timer at 03:51:43, woken with the
 power key at 03:51:56, and touches reported again from the first second.
 The session stayed active through the blank and wake.
 
+Taps landed mirrored in both axes (top left at the bottom right); Hyprland's
+per-device `flip_x`/`flip_y` had no effect on a touchscreen, so kernel
+`758985b29` sets `touchscreen-inverted-x` and `-y` on the cover touchscreen.
+With that, a test overlay (quickshell, one dot per tap, on DSI-2) put the
+dot under the finger at the corners and the center (2026-11-19). Hyprland
+needs each touchscreen bound to its own panel, in the Lua config:
+`hl.device({ name = "goodix-berlin-capacitive-touchscreen", output = "DSI-1" })`
+and `hl.device({ name = "focaltech-cover-touchscreen", output = "DSI-2" })`;
+with `Auto` both spanned the two-panel layout and inner taps missed too.
+That is in the owner's `~/.config/hypr/input.lua` for now and belongs in
+the device package. Image: `chain-display-fb6`.
+
 Still open: `sddm-helper` dies about 9 s into every boot of the display
 images (`crashed (exit code 1)`, then `exited with 9`; no core dump, no
 kernel event at that moment), leaving session 1 `closing`; Hyprland then
