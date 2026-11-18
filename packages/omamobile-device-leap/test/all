@@ -12,3 +12,5 @@ echo ok guard
 sh -n leap-msm-modprobe
 sh -n 90-omamobile-leap-graphics
 echo ok display
+sh -n leap-wait-display
+echo ok wait-display

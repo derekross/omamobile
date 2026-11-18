@@ -35,6 +35,13 @@ package() {
     "$pkgdir/usr/lib/modprobe.d/omamobile-leap-display.conf"
   install -Dm755 "$startdir/leap-msm-modprobe" \
     "$pkgdir/usr/lib/omamobile/leap-msm-modprobe"
+  install -Dm755 "$startdir/leap-wait-display" \
+    "$pkgdir/usr/lib/omamobile/leap-wait-display"
+  # Each touchscreen drives its own panel (loaded by omamobile-shell's phone.lua)
+  install -Dm644 "$startdir/hypr-device.lua" \
+    "$pkgdir/usr/share/omamobile/hypr/device.lua"
+  install -Dm644 "$startdir/sddm-leap.conf" \
+    "$pkgdir/usr/lib/systemd/system/sddm.service.d/10-omamobile-leap.conf"
   # Picks msm's display or simpledrm's (device/leap/NOTES.md; simpledrm needs
   # the patched Aquamarine in /usr/local/lib/leap)
   install -Dm644 "$startdir/90-omamobile-leap-graphics" \
