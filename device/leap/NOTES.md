@@ -937,6 +937,36 @@ with `Auto` both spanned the two-panel layout and inner taps missed too.
 That is in the owner's `~/.config/hypr/input.lua` for now and belongs in
 the device package. Image: `chain-display-fb6`.
 
+### Session loss at boot: sddm stops its own session (2026-11-19)
+
+With audit rules on `kill`, `tkill`, `tgkill`, `pidfd_send_signal` and
+`vhangup` loaded before sddm (a temporary unit,
+`/etc/systemd/system/leap-audit-signals.service` on the phone), a failing
+boot showed `sddm` itself sending its `sddm-helper` SIGTERM and then
+SIGKILL at 9.39 s; nothing else signalled it. Of five boots of the same
+display image, two kept their session (one with the audit unit, one with
+sddm's Qt debug logging on), so it depends on timing. sddm stops a display
+when logind reports its seat unable to do graphics; during the simpledrm
+to msm handover udev may process the simpledrm card's removal before
+msm's card is tagged for the seat. Clock setting was ruled out.
+
+`omamobile-device-leap` 0.1.12 adds an `ExecStartPre` to sddm
+(`/usr/lib/omamobile/leap-wait-display`) that waits for a DSI connector,
+no simpledrm card, an idle udev and `CanGraphical=yes` on seat0, for 30 s
+at most; on images without the display subsystem it returns at once. It
+also ships `/usr/share/omamobile/hypr/device.lua` (each touchscreen bound to
+its own panel), loaded by `omamobile-shell` 0.2.127.1's `phone.lua`; the
+owner's `input.lua` is back to its original. Both installed on
+2026-11-19, not yet booted. To verify: several boots of
+`chain-display-fb6`, each checked for `sddm-helper exited` and for the
+session staying `active`; then remove the audit unit.
+
+Known and left alone: at DSI PHY probe, re-parenting the display clocks
+onto the not yet powered DSI PLLs logs `DSI PLL(n) lock failed` with
+clock-framework WARNs; the modeset reprograms the PLLs and both panels
+work. About ten SMMU context faults on stream 0x800 in the splash range
+at boot appear on every image, the simpledrm ones included.
+
 Still open: `sddm-helper` dies about 9 s into every boot of the display
 images (`crashed (exit code 1)`, then `exited with 9`; no core dump, no
 kernel event at that moment), leaving session 1 `closing`; Hyprland then
