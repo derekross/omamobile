@@ -812,6 +812,35 @@ D2 steps, each needing the owner's go:
    screen on the inner panel. Rollback: `bringup/boot` with the default
    image (simpledrm), which 0.1.10 handles.
 
+### D2 results so far (2026-11-17/18): early hang
+
+Both boots of the display image hung before userspace: `chain-display`
+(no ignore flags) and the same with `clk_ignore_unused`. Both screens
+black, the phone cold, no USB gadget, no journal entry for the boot,
+pstore empty after the button reset. So `clk_disable_unused` was not the
+cause. A hung boot keeps the SoC up: overnight the battery fell to
+3.23 V. Getting out: unplug, hold Power about 20 s, then Volume Down +
+Power, keeping Volume Down held through the unlocked warning (on charger
+power the charge screen leads into a normal stock boot instead).
+Recovered the usual way (`userdata` and `metadata` erased, charged under
+stock to 100 %, `root2.simg` reflashed, `provision`, reboot). A fresh NV
+snapshot was taken afterwards; `persist` and `modemst1/2` changed with the
+stock boot, `fsc` and `modem_a/b` did not.
+
+Leading suspect: the display's SMMU stream. The splash identity map now
+hangs off `&mdss`, but msm is a module, so between the SMMU's probe and
+msm's the bootloader's scanout runs on a stream with no mapping. The next
+candidate keeps `splash_fb` (stream, identity map, AXI clock, MMCX vote)
+beside MDSS; msm removes it on takeover:
+`~/omamobile-kernel/out-leap-display-fb/chain-display-fb/images/boot-chain.img`
+(DTB only, same kernel and modules; `display-fb.sha256`). The display
+release's modules have to be pushed to the phone again first. If that
+also hangs, test the new rails and the display nodes separately.
+
+`provision` reads the release from `$KERNEL_OUT/include/config/kernel.release`;
+building only a DTB in `out/` also refreshes that file, so after such a
+build point `KERNEL_OUT` at a directory whose release matches the image.
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
