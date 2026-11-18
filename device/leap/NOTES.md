@@ -870,6 +870,39 @@ build point `KERNEL_OUT` at a directory whose release matches the image.
   with the release's modules; the panel module on the phone is the 8 bpc
   build (same release string, built with `KERNELRELEASE`).
 
+### Cover touch and session problems (2026-11-18, open)
+
+- Cover touch: a FocalTech controller on SPI15 (stock `focaltech,fts`,
+  Motorola's `focaltech_v3_5.ko`, which is in `vendor_dlkm`, not in the
+  factory image's vendor ramdisk). It answers the FT3658's SPI protocol
+  with chip ID 0x55, firmware 0x29. Kernel `675a920f2` (driver variant) and
+  `dccbc5503` (DT, falling edge as stock: level-low left the line low and
+  one report was read in a loop). Report layout, from raw dumps
+  (`logs/leap-display-20261118/cover-touch-raw*.txt`, local): byte 1 low
+  nibble is the touch count; points are 8 bytes from offset 4 (event and
+  X high, X low, ID and Y high, Y low, pressure, area, area, 0x21), in
+  display pixels (x 5-1070, y 2-1258 measured).
+- In Hyprland (Lua config) `hl.device({ name = "focaltech-cover-touchscreen",
+  output = "DSI-2" })` and the Goodix on `DSI-1`; added by hand to the
+  owner's `~/.config/hypr/input.lua`, not yet in a package.
+- It worked for some minutes after a fresh session (the shell's quick
+  settings reacted, though not obviously at the right spots), then
+  reported nothing at all: 0 interrupts over 90 s of tapping, panel on or
+  off, the line idling high, also after rebinding the driver (which
+  power-cycles its rails and pulses reset; the chip still answers its ID).
+  Not understood. Candidates: the controller depends on the cover panel's
+  power or sync and loses state when the panel is powered off (DPMS off
+  powers the panel down now), or it is a flashless part whose firmware
+  was still loaded from the last stock boot and is lost at the first power
+  cycle (Motorola's module would then carry the firmware).
+- Session: about 9 s into a boot, `sddm-helper exited with 9`, session 1
+  goes to `closing`, and Hyprland keeps drawing until the first DPMS off,
+  after which it cannot light the screens again (`Session inactive`, and
+  before that `Cannot commit when a page-flip is awaiting`). The phone's
+  clock was set from the computer (1970 to 2026) at about that moment;
+  that is the leading suspect, unproven. Recovery: `systemctl stop sddm`,
+  `loginctl terminate-user cory`, `systemctl start sddm`.
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
