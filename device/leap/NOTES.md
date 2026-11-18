@@ -903,6 +903,36 @@ build point `KERNEL_OUT` at a directory whose release matches the image.
   that is the leading suspect, unproven. Recovery: `systemctl stop sddm`,
   `loginctl terminate-user cory`, `systemctl start sddm`.
 
+### Cover touch survives panel power cycles (2026-11-19)
+
+Motorola publishes the leap module sources (GitHub
+`MotorolaMobilityLLC/motorola-kernel-modules`, branches
+`android-15-release-v2vl35.42-35-2` and
+`android-16-release-w1vls36h.59-55-5-11`); the cover touch driver is
+`drivers/input/touchscreen/focaltech_touch_v3_5` (GPL). It is not a
+flashless part (`FTS_AUTO_UPGRADE_EN 0`), triggers on the falling edge,
+and follows the cover panel through a DRM panel notifier: before blank it
+disables the interrupt and sends a sleep command, after unblank it pulses
+reset and waits for the controller.
+
+Kernel `5ecb3b432` makes `focaltech_ft3658` a DRM panel follower when the
+node has a `panel` link (`2fe255bce` adds `panel = <&cover_panel>`): it
+holds the controller in reset with the interrupt off while the panel is
+off, and pulses reset and waits for it after the panel is back. Image:
+`~/omamobile-kernel/out-leap-display-fb/chain-display-fb5/`. Measured on
+2026-11-19 with a fresh session: 6-157 interrupts per second while
+swiping, the panels blanked by the idle timer at 03:51:43, woken with the
+power key at 03:51:56, and touches reported again from the first second.
+The session stayed active through the blank and wake.
+
+Still open: `sddm-helper` dies about 9 s into every boot of the display
+images (`crashed (exit code 1)`, then `exited with 9`; no core dump, no
+kernel event at that moment), leaving session 1 `closing`; Hyprland then
+cannot light the panels after the first blank. Setting the clock is not
+the cause (it happened without). A restart of the session afterwards
+holds. Workaround until understood: `systemctl stop sddm`,
+`loginctl terminate-user cory`, `systemctl start sddm`.
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
