@@ -841,6 +841,35 @@ also hangs, test the new rails and the display nodes separately.
 building only a DTB in `out/` also refreshes that file, so after such a
 build point `KERNEL_OUT` at a directory whose release matches the image.
 
+### D2 result (2026-11-18): both panels work
+
+- The two earlier "hangs" were not hangs. With `splash_fb` kept the
+  console stayed on screen and showed it: the kernel reached the initramfs,
+  but UFS, the USB controller, PCIe and the touch SPI never probed (only
+  `sync_state() pending due to` lines), then `no USB device controller
+  found` and `no userdata partition`. Cause: L11B (an `nldo515` LDO, 320 mV
+  plus 8 mV steps) was set to exactly 1.25 V, which it cannot make; the
+  regulator core rejected the constraints and the whole PMIC B regulator
+  device failed, taking every rail on it down. 1.256 V fixed it (kernel
+  `6a7b5a669`, which also keeps `splash_fb` beside MDSS for the console and
+  the early SMMU identity map; msm removes it on takeover).
+- With that, msm binds: simpledrm goes, `card1` is display plus GPU
+  (`separate_gpu_kms=0` from 0.1.10's helper), `card1-DSI-1` 1224x2992 and
+  `card1-DSI-2` 1080x1272 both connected, two backlights
+  (`ae94000.dsi.0`, `ae96000.dsi.0`). Logged at probe and not yet looked
+  into: `DSI PLL(0/1) lock failed` with WARN traces from the PHY probe, and
+  SMMU context faults on stream 0x800 in the splash range.
+- At 10 bpc DSC both panels showed noise (the two slices visible, the lock
+  screen's structure faintly through it). At 8 bpc, with the panel's own
+  DSC register's first byte set to 0x89 (stock 0xab is 10 bpc), both show a
+  clean picture: the lock screen on the inner panel and a lock screen on
+  the cover panel. Kernel `c5b0faa2d` fixes 8 bpc in the driver. The PPS
+  we send agrees with the panel's register on slice height, decode delay,
+  scale increments, line offsets and final offset.
+- The image: `~/omamobile-kernel/out-leap-display-fb/chain-display-fb2/images/boot-chain.img`
+  with the release's modules; the panel module on the phone is the 8 bpc
+  build (same release string, built with `KERNELRELEASE`).
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
