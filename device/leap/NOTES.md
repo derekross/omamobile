@@ -711,6 +711,68 @@ Wi-Fi SSH needs a ufw rule (the image allows port 22 on `usb0` only). A
 temporary rule for the host was added by the owner for this run. The
 phone's Wi-Fi address changed on each association (.49, .52, .53).
 
+## Display: what a real driver needs (D0, read-only, 2026-11-17)
+
+Goal: drive both panels with the display subsystem (DPU, DSI) instead of
+simpledrm on the bootloader's splash: a live cover screen, no CPU frame
+copy, a real panel off. Source: the stock device tree (Android 15 factory
+image, decompiled) and the bootloader's own report. The stock panel nodes
+and the decoded command sequences are kept privately in
+`~/android/reference/leap-display/`, not in the repository.
+
+The bootloader names the panels it found:
+`primary-display: csot_nt37707_697_1224x2992_dsc_cmd_v5`,
+`secondary-display: csot_nt37707_1080x1272_dsc_cmd_cli_v5`.
+
+| | Inner (primary) | Cover (secondary) |
+| --- | --- | --- |
+| Controller | Novatek NT37707, CSOT | Novatek NT37707, CSOT |
+| Link | DSI0 + PHY0, 4 lanes, command mode | DSI1 + PHY1, command mode |
+| Resolution | 1224 x 2992 | 1080 x 1272 |
+| Default timing | 120 Hz; h fp/bp/pw 20/16/16, v 2/2/2 | 120 Hz; h 58/36/16, v 30/16/4 |
+| Other stock timings | 165, 120 (x3), 90, 60, 30, 24 Hz | 120, 90, 60, 30, 24, 165 Hz |
+| DSI bit clock (default) | 1036 MHz | 667.5 MHz |
+| DSC | 1.1, 10 bpc, 8 bpp, slice 612 x 16, 2 slices per packet | 1.1, 10 bpc, 8 bpp, slice 540 x 12, 2 slices per packet |
+| Reset | tlmm 98 | tlmm 73 |
+| VDD enable GPIO | tlmm 111 | tlmm 60 |
+| TE | tlmm 86 | tlmm 87 |
+| VDDIO | L12B, 1.8 V | L10B, 1.8 V |
+| VCI | L13B, 3.0 V | L16B, 3.0 V |
+| VDD | L11B, 1.25 V (shared) | L11B, 1.25 V (shared) |
+| Backlight | DCS (0x51), 16 bit, levels 420-15584, default 8190 | same |
+| Reset sequence | 1 for 3 ms, 0 for 1 ms, 1 for 20 ms (stock `reset-sequence`) | same |
+| On sequence | 131 commands, pages 0, 1 and 8 (`f0 55 aa 52 08 xx`), ends in sleep out (120 ms) and display on | 95 commands, pages 0 and 1, same ending |
+| Off sequence | display off, 100 ms, sleep in | same |
+
+- The inner panel's wiring matches the SM8750 MTP's panel (reset tlmm 98,
+  VDDIO L12B, VCI L13B, VDD L11B, `data-lanes = <0 1 2 3>`) except the
+  voltage: **L11B is 1.25 V on leap, 1.0 V on the MTP**. Take the rails
+  from stock, not from the MTP.
+- Mainline has the pieces around the panels: the SM8750 DPU catalog
+  (`dpu_12_0_sm8750.h`), `mdss_dsi0`/`mdss_dsi1` and their PHYs in
+  `sm8750.dtsi`, and `panel-novatek-nt37801.c` (the MTP's DSC
+  command-mode NT37801 panel, about 300 lines: supplies, reset, an init
+  sequence through `mipi_dsi_dcs_write_seq_multi`, a `drm_dsc_config`
+  sent as PPS). The NT37707 init sequences use the same Novatek page
+  select and the same DCS set (`11 17 26 29 2a 2b 2f 35 51 53 5a 5f`).
+- The stock low-power (AOD) sequence on the inner panel is five commands
+  (`6b`, `6f`, `35`, `53`, `2f`).
+- The cover's stock display node also lists a `tvdd` supply, not yet
+  identified.
+- Whatever drives the display must drive both panels from the start:
+  loading dispcc ends the bootloader's splash, so simpledrm and the DPU
+  cannot share the inner panel during bring-up.
+- The panel init sequences come from Motorola's device tree. Before
+  anything goes upstream, their provenance needs to be acceptable there;
+  for local use they are the phone's own data.
+
+Plan: D1 (offline) a panel driver for both NT37707 panels (match data per
+panel: mode, DSC, init sequence) and the DT wiring (`&mdss`, both DSI links
+and PHYs, the panels, L10B/L11B/L12B/L13B/L16B at stock voltages, the
+GPIOs, dispcc back on, the cover reset hog and `splash_fb` removed);
+`W=1`, checkpatch and dt-validate where available. D2 test boots under
+the dead-man, with a black inner screen an expected failure mode.
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
