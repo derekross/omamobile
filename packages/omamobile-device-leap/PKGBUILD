@@ -33,8 +33,10 @@ package() {
   ln -s /dev/null "$pkgdir/etc/systemd/system/systemd-firstboot.service"
   install -Dm644 "$startdir/leap-display.conf" \
     "$pkgdir/usr/lib/modprobe.d/omamobile-leap-display.conf"
-  # Software rendering on simpledrm until the GPU and panel are driven
-  # (device/leap/NOTES.md; needs the patched Aquamarine in /usr/local/lib/leap)
+  install -Dm755 "$startdir/leap-msm-modprobe" \
+    "$pkgdir/usr/lib/omamobile/leap-msm-modprobe"
+  # Picks msm's display or simpledrm's (device/leap/NOTES.md; simpledrm needs
+  # the patched Aquamarine in /usr/local/lib/leap)
   install -Dm644 "$startdir/90-omamobile-leap-graphics" \
     "$pkgdir/usr/share/uwsm/env.d/90-omamobile-leap-graphics"
   # Battery and temperature guard: the bring-up kernel has neither

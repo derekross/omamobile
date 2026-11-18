@@ -740,7 +740,7 @@ The bootloader names the panels it found:
 | VCI | L13B, 3.0 V | L16B, 3.0 V |
 | VDD | L11B, 1.25 V (shared) | L11B, 1.25 V (shared) |
 | Backlight | DCS (0x51), 16 bit, levels 420-15584, default 8190 | same |
-| Reset sequence | 1 for 3 ms, 0 for 1 ms, 1 for 20 ms (stock `reset-sequence`) | same |
+| Reset sequence | line low 3 ms, high 1 ms, low 1 ms, high 20 ms (stock `reset-sequence`; reset is active low) | same |
 | On sequence | 131 commands, pages 0, 1 and 8 (`f0 55 aa 52 08 xx`), ends in sleep out (120 ms) and display on | 95 commands, pages 0 and 1, same ending |
 | Off sequence | display off, 100 ms, sleep in | same |
 
@@ -772,6 +772,45 @@ and PHYs, the panels, L10B/L11B/L12B/L13B/L16B at stock voltages, the
 GPIOs, dispcc back on, the cover reset hog and `splash_fb` removed);
 `W=1`, checkpatch and dt-validate where available. D2 test boots under
 the dead-man, with a black inner screen an expected failure mode.
+
+### D1 done, D2 runbook (built 2026-11-17, not booted)
+
+- Kernel `c28c6e711` adds `panel-novatek-nt37707.c` (both panels, match data
+  per panel; the stock sequences replayed in LPM, then PPS and compression
+  mode as nt37801 does; 4 lanes, RGB888, non-continuous clock, EOT kept,
+  DSC 1.1 10 bpc 8 bpp with block prediction; backlight DCS 16 bit, max
+  15584). checkpatch `--strict` clean, `W=1` clean.
+- Kernel `74adcc839` wires `&mdss`, DSI0/PHY0 with the inner panel and
+  DSI1/PHY1 with the cover panel (`qcom,te-source = "mdp_vsync_s"`), the
+  rails at stock voltages, the panel pin states, re-enables dispcc,
+  removes `splash_fb` and the cover reset hog, and moves the splash's
+  `iommu-addresses` to `&mdss`. DTB `W=1` clean. No dt-validate (not in the
+  container), and the `motorola,leap-nt37707-*` compatibles have no binding.
+- `device/leap/kernel.config` adds `CONFIG_DRM_PANEL_NOVATEK_NT37707=m`, so
+  this is a new release: `7.3.0-rc6-omamobile-push1-g74adcc83924d`, built in
+  `~/omamobile-kernel/out-leap-display` with its modules tarball. Chain
+  image: `out-leap-display/chain-display/images/boot-chain.img`, no ignore
+  flags, payloads checked (`display.sha256`).
+- `omamobile-device-leap` 0.1.10 works with either image: msm loads through
+  `leap-msm-modprobe`, which sets `separate_gpu_kms` from the device tree
+  (0 with the display subsystem, 1 without); the dispcc blacklist is gone
+  (the default image has dispcc disabled in its DT); the uwsm env picks the
+  card with DSI connectors, else simpledrm with the patched Aquamarine.
+
+D2 steps, each needing the owner's go:
+
+1. Read-only: hashes, battery at least 50 %, phone on the computer's port.
+2. Push the new release's modules beside the running ones (a new
+   `/usr/lib/modules/<release>` and `depmod`; the running release is
+   untouched) and install 0.1.10. Nothing changes until the next boot.
+3. Arm the marker guard, reboot to the bootloader, RAM boot the display
+   image. Expected failure modes: a black inner screen (then also no
+   compositor), SMMU faults from the bootloader's scanout, the cover dark.
+   USB is independent of the display, so SSH should return either way;
+   the dead-man covers it if not. Pass: `dmesg` shows dsi/dpu binding and
+   both panels probing, `/sys/class/drm/card*-DSI-*` present, the lock
+   screen on the inner panel. Rollback: `bringup/boot` with the default
+   image (simpledrm), which 0.1.10 handles.
 
 ## Wi-Fi
 

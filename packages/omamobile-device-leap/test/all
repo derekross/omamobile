@@ -9,3 +9,6 @@ echo ok wrapper
 echo ok sources
 bash -n omamobile-leap-guard
 echo ok guard
+sh -n leap-msm-modprobe
+sh -n 90-omamobile-leap-graphics
+echo ok display
