@@ -995,6 +995,17 @@ the cause (it happened without). A restart of the session afterwards
 holds. Workaround until understood: `systemctl stop sddm`,
 `loginctl terminate-user cory`, `systemctl start sddm`.
 
+### Next: one panel at a time, by fold state (owner, 2026-11-19)
+
+With both panels lit and both touchscreens live, the cover is sluggish
+and touching both at once disrupts input on the inner panel. The owner's
+requirement: only one panel on and taking touch at a time. Folded: the
+cover panel and its touchscreen, the inner panel off. Unfolded: the inner
+panel and its touchscreen, the cover off. Needs the fold (hall) sensor
+found in the stock tree and exposed (probably as a lid switch), then the
+compositor side: turn the other output off and disable its touchscreen on
+each change.
+
 ## Wi-Fi
 
 The chip enumerates as `17cb:110e`, "wcn7860 hw2.0". Three things differ
