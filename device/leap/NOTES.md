@@ -98,6 +98,23 @@ The panel shows whatever is in the splash buffer at `0xfc800000`
 The SMMU logs a few context faults for the display stream at boot, before
 the identity map for the splash region is installed. They stop there.
 
+## Roadmap (agreed 2026-11-19)
+
+The order the port follows from here; each item gets a short planning
+session with its goalpost before work starts, and its results go into the
+sections below.
+
+1. Fold state: one panel lit and taking touch at a time (folded: cover
+   only; open: inner only).
+2. Screen-off power with the panels really off (the #867 recipe), against
+   the 266 mA floor.
+3. Haptics: the PMIC's HV haptics (`qcom,hv-haptics`, PMIH010x) has no
+   mainline driver; a minimal force-feedback driver, then shell feedback.
+4. A quiet, blanked console in the device package.
+5. Mesa with Freedreno through the shared package (#500), and the branch
+   rebased onto upstream.
+6. Waydroid on the Adreno 830 (building on #935).
+
 ## Battery, charging and heat (read before a long session)
 
 The bring-up kernel did not charge the battery and has no thermal
