@@ -465,3 +465,46 @@ Before any further sensor step:
 - Do not attach a file server again until the cause is narrowed. If the
   ADSP crash takes Linux with it, every attempt costs a boot through
   stock recovery: the next attempt must be the first attach of a boot.
+
+### Back on Linux, and what the lost boot left (2026-11-19)
+
+- The owner took the phone from recovery to the bootloader; `bringup/boot`
+  RAM-booted the default image (battery 4.36 V), SSH after about 18 s.
+- NV check against the 2026-11-18 backup: `fsc`, `modem_a/b` and
+  `modemst1/2` equal, `persist` changed (stock's boot into recovery wrote
+  it). A fresh read-only snapshot of all six is in
+  `~/android/reference/leap-backup-20261119-nv` (each copy equal to a
+  second live read; ro=1, unmounted). It is the new reference.
+- The lost boot's journal ends before the crash (its last minute was not
+  synced): no daemon log, no kernel lines after 23:03:30 UTC. pstore is
+  empty. So whether Linux panicked (`panic=10` reboots, and a reboot from
+  RAM boot lands in stock) or the SoC was reset is still unknown.
+- ADSP remoteproc has `recovery=enabled`, `coredump=disabled`.
+
+### Candidate causes, from the stock files (offline)
+
+- The sensor PD reads Android properties through `sns_registry`. The
+  config files filter on one, `vendor.sensor.use_prc_config` (`true` for
+  the China build, `false` otherwise; this is a `retus` phone). Answering
+  it empty matches neither filter.
+- Config filters also use `hw_platform` and `soc_id` from socinfo. Mainline
+  `/sys/devices/soc0` has no `hw_platform`, so the served `socinfo/` lacks
+  it.
+- The served registry is only stock's `registry/registry`. Stock keeps
+  `sns_reg_version` and `parsed_file_list.csv` beside it, and the PD tried
+  to open the registry for writing at once: it was probably re-parsing the
+  JSON configs and writing a new registry, which hexagonrpcd refuses.
+- The second attach in one boot may itself be the cause.
+
+### Next attempt, if the owner accepts the cost (not run)
+
+Each failure so far costs a trip through stock recovery by hand and a
+`persist` rewrite. So the next attempt is the first attach of a fresh boot
+and arms two nets first: `recovery=disabled` on the ADSP remoteproc, so a
+crashed ADSP stays down rather than restarting (no charging or gauge until
+the next boot), and `kernel.panic=0`, so a panic halts with the console on
+the inner panel instead of rebooting into stock. Recovery from either is
+the button route to fastboot and `bringup/boot`, without stock. The
+daemon then answers `vendor.sensor.use_prc_config` with `false`, serves a
+`hw_platform` file, and lets the registry writes go to a scratch copy on
+userdata instead of failing them (a hexagonrpcd change to review first).
