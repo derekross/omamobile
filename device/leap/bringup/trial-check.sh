@@ -16,4 +16,4 @@ OMAMOBILE_SSH_CONFIG=/dev/null tools/phone-ssh --fresh 'ok=1
  dmesg | grep -iE "dwc3|udc|utmi" | cut -c1-140 | head -5
  echo "max temp $(cat /sys/class/thermal/thermal_zone*/temp | sort -n | tail -1)"
  if [ $ok = 1 ]; then systemctl stop leap-trial-deadman.timer && rm -f /var/lib/omamobile/leap-trial-pending && sync && echo "DEADMAN STOPPED, marker cleared"; else echo "DEADMAN LEFT ARMED"; fi'
-# note: never set the clock here: a 1970->2026 jump at ~9 s uptime coincided with sddm-helper dying (exit 9)
+# note: the clock is not set here; a 1970->2026 jump was ruled out as the sddm-helper crash cause (NOTES 2026-11-19), but keep trials to one variable

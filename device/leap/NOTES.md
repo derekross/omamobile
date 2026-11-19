@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Motorola razr ultra 2025 / razr 60 ultra (leap, XT2551)
 
-Status (2026-11-15): Arch Linux ARM / Omarchy Mobile runs on one XT2551-1
+Status (2026-11-19): Arch Linux ARM / Omarchy Mobile runs on one XT2551-1
 (`retus`, SM8750) from the `userdata` partition, with the kernel started from
 RAM by `fastboot boot` on every boot. Nothing is written to a boot partition.
-The inner display (through the bootloader's buffer), touch, UFS, USB
+Both displays (inner and cover, through MDSS), both touchscreens, UFS, USB
 networking and SSH work. GPU rendering, Wi-Fi association, battery monitoring,
-charging and thermal throttling have been tested. Bluetooth, sound, modem,
-cover screen, cameras, suspend and untethered boot remain unsupported.
+charging and thermal throttling have been tested. Fold state, Bluetooth,
+sound, modem, cameras, suspend and untethered boot remain unsupported.
 
 Kernel: [`mrlund/linux-omarchy-mobile` tag `dodge-v3-20261101`][dodge] (the
 OnePlus 13 SM8750 series) plus `arch/arm64/boot/dts/qcom/sm8750-motorola-leap.dts`
@@ -15,21 +15,22 @@ on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap
 
 [dodge]: https://github.com/mrlund/linux-omarchy-mobile/tree/dodge-v3-20261101
 
-## Feature matrix (phone-verified through 2026-11-15)
+## Feature matrix (phone-verified through 2026-11-19)
 
 | Block | Status | Notes |
 | --- | --- | --- |
-| Boot | WIP | RAM-only `fastboot boot` of the kexec chain image (`chainload/pack`); no slot-B install |
+| Boot | WIP | RAM-only `fastboot boot` of the kexec chain image (`chainload/pack`), default `out-leap-display/chain-leap`; no slot-B install |
 | Storage | testing | UFS, 6 LUNs, 121 partitions; guard leaves only `userdata` (sde36) writable |
-| Display | WIP | simpledrm on the bootloader's buffer, 1224x2992, inner panel only; no DPMS, brightness or cover screen |
-| GPU | testing | Adreno 830 (Freedreno, GLES 3.2) as a separate DRM device beside simpledrm; Hyprland renders on it; needs a Mesa with Freedreno; Vulkan untested |
-| Touch | testing | Goodix GT9916P on SPI4, mainline `goodix,gt9916`; lock-screen PIN pad and home screen used by hand |
+| Display | testing | msm/MDSS, both CSOT NT37707 panels at 8 bpc DSC: inner 1224x2992 (DSI-1), cover 1080x1272 (DSI-2); DPMS powers a panel down; brightness untested; both lit at once until fold state exists |
+| GPU | testing | Adreno 830 (Freedreno, GLES 3.2), one DRM device with the display (`separate_gpu_kms=0`); Hyprland renders on it; needs a Mesa with Freedreno; Vulkan untested |
+| Touch | testing | inner: Goodix GT9916P on SPI4, mainline `goodix,gt9916`; cover: FocalTech FT3658 on SPI15, a panel follower; each bound to its panel by the device package's `device.lua` |
 | Buttons | testing | power and volume-down through the PMK8550 PON; volume-up not wired |
 | USB net | testing | CDC NCM + ACM, USB 2.0 device mode only; SSH at 172.16.42.1 |
 | Reboot to bootloader | testing | `reboot-to bootloader` through the PMK8550 SDAM reboot reason |
 | Wi-Fi | testing | WCN7860 ("peach") on PCIe 0, ath12k; `wlp1s0` scans 2.4 and 5 GHz; association confirmed; DHCP, DNS and throughput not qualified |
 | Battery | testing | gauge and charging through the ADSP (`qcom_battmgr`); 3.2 A on a wall charger |
 | Thermal | testing | passive trips at 70 and 90 C on every CPU and GPU sensor; an 8-thread load holds at 68-71 C |
+| Fold state | no | Motorola's hinge algorithm on the ADSP's sensor domain; see [SENSORS-PLAN](SENSORS-PLAN.md) |
 | Bluetooth, sound, sensors, modem, cameras, NFC, fingerprint, suspend | no | |
 
 ## Phone facts
@@ -919,7 +920,7 @@ build point `KERNEL_OUT` at a directory whose release matches the image.
   before that `Cannot commit when a page-flip is awaiting`). The phone's
   clock was set from the computer (1970 to 2026) at about that moment;
   that is the leading suspect, unproven. Recovery: `systemctl stop sddm`,
-  `loginctl terminate-user cory`, `systemctl start sddm`.
+  `loginctl terminate-user <user>`, `systemctl start sddm`.
 
 ### Cover touch survives panel power cycles (2026-11-19)
 
@@ -1005,13 +1006,12 @@ clock-framework WARNs; the modeset reprograms the PLLs and both panels
 work. About ten SMMU context faults on stream 0x800 in the splash range
 at boot appear on every image, the simpledrm ones included.
 
-Still open: `sddm-helper` dies about 9 s into every boot of the display
-images (`crashed (exit code 1)`, then `exited with 9`; no core dump, no
-kernel event at that moment), leaving session 1 `closing`; Hyprland then
-cannot light the panels after the first blank. Setting the clock is not
-the cause (it happened without). A restart of the session afterwards
-holds. Workaround until understood: `systemctl stop sddm`,
-`loginctl terminate-user cory`, `systemctl start sddm`.
+Before 0.1.12 (kept for the record): `sddm-helper` died about 9 s into
+most boots of the display images (`crashed (exit code 1)`, then `exited
+with 9`), leaving session 1 `closing`, and Hyprland could not light the
+panels after the first blank. The audit result above explains it, and the
+display wait removes it. If it comes back: `systemctl stop sddm`,
+`loginctl terminate-user <user>`, `systemctl start sddm`.
 
 ### Next: one panel at a time, by fold state (owner, 2026-11-19)
 
@@ -1127,8 +1127,9 @@ The device package no longer blacklists `msm`; the session uses the GPU when
 
 ## Known gaps and open questions
 
-- Idle turns the display off in the compositor only; the panel stays lit
-  with a black frame.
+- DPMS off now powers a panel down through msm, but the screen-off current
+  with both panels off has not been measured against the 266 mA floor
+  (roadmap item 2).
 - `bringup/build-aquamarine` records the steps that produced the library on
   the phone on 2026-11-14 (a full container build for the generated sources,
   then the compile on the phone). The script itself has not been run end to
