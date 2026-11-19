@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: sensor-DSP bring-up for fold state
 
-Status (2026-11-19): planning, local source inspection and S0 passive phone
-inventory complete. The proposed goalpost below awaits the owner's choice.
-Repository branch `leap-port` is
-at `cd638b7`; kernel branch `leap`, worktree
+Status (2026-11-19): S0 passive phone inventory complete; the client tools
+are built offline and hexagonrpcd's file handling is reviewed (see Results).
+S1 below is the next phone step. The proposed goalpost awaits the owner's
+choice. Kernel branch `leap`, worktree
 `~/omamobile-kernel/linux`, is clean at `758985b29`. No sensor change has
 been built or run; S0 only read existing state. If kernel changes prove
 necessary, use a separate
@@ -181,11 +181,53 @@ Rollback: none for these reads. Stop after the inventory and inspect the
 private log. A failure does not authorize a restart, reconnect loop or
 recovery boot.
 
-## Later gates, to make concrete after S0
+## S1: list QRTR services (read-only)
 
-1. Query existing QRTR service advertisements with reviewed tooling. Pass:
-   identify transport and sensor-service availability without starting a
-   DSP domain. Stop on any health regression; rollback is closing client.
+Risk: low. `qrtr-lookup` opens one `AF_QIPCRTR` socket, sends a single
+`NEW_LOOKUP` to the kernel's name server and prints the advertisements
+until the end marker. It starts no domain, opens no FastRPC node and
+sends nothing to a DSP service. The binary and its library go to `/tmp`
+on the phone (tmpfs) and are not installed. Nothing on the screen changes.
+
+The question it answers: does the ADSP already advertise the Snapdragon
+Sensor Core service (service 400) without a Linux file server? If it does,
+S2 (hexagonrpcd) may not be needed for discovery.
+
+From the repository root:
+
+```sh
+d=logs/leap-sensors-20261119
+(cd $d/tools && sha256sum -c SHA256SUMS)
+tar -C $d/tools/qrtr/usr -cf - bin/qrtr-lookup lib/libqrtr.so.1 lib/libqrtr.so.1.2 |
+  timeout 30 env OMAMOBILE_SSH_CONFIG=/dev/null tools/phone-ssh --fresh \
+  'mkdir -p /tmp/omamobile-sensors && tar -C /tmp/omamobile-sensors -xf -'
+log="$d/s1-$(date -u +%Y%m%dT%H%M%SZ).txt"
+timeout 40 env OMAMOBILE_SSH_CONFIG=/dev/null tools/phone-ssh --fresh 'sh -s' >"$log" 2>&1 <<'PHONE'
+set -eu
+uname -r
+printf 'battery='; cat /sys/class/power_supply/qcom-battmgr-bat/capacity
+for r in /sys/class/remoteproc/remoteproc*; do echo "$(cat $r/name) $(cat $r/state)"; done
+LD_LIBRARY_PATH=/tmp/omamobile-sensors/lib timeout 10 /tmp/omamobile-sensors/bin/qrtr-lookup
+for r in /sys/class/remoteproc/remoteproc*; do echo "after: $(cat $r/name) $(cat $r/state)"; done
+printf 'lookup=complete\n'
+PHONE
+grep -nE ' 400 |Sensor Core|lookup=complete' "$log"
+```
+
+Expect/pass: the ADSP is `running` before and after, the lookup prints a
+service table and the log ends with `lookup=complete`. Record whether
+service 400 is listed, on which node and port, and the other services the
+ADSP node advertises.
+
+Stop: SSH fails, the ADSP is not `running`, or the lookup hangs past its
+timeout. Do not retry in a loop; ask the owner about the phone's state.
+
+Rollback: `rm -r /tmp/omamobile-sensors` on the phone (also gone at the
+next boot).
+
+## Later gates, to make concrete after S1
+
+1. (S1 above.)
 2. If needed, review and build a bounded sensor-domain file server offline.
    Document exact private inputs, writable paths, backup check, watchdog,
    timeout and recovery before an attended attachment. Risk: medium;
@@ -224,7 +266,32 @@ The first attempt was blocked by the laptop sandbox before phone contact
 the same read-only inventory; there was no phone timeout or recovery.
 
 Next: review/build the missing userspace discovery tool offline, then make
-S1's bounded QRTR service query concrete. The existing transport is present;
+S1's bounded QRTR service query concrete (done below).
+
+### Client tools built offline (2026-11-19)
+
+- `ssccli` (libssc 0.4.4) and `qmicli` (libqmi 1.38.0) are packaged in Arch
+  Linux ARM's `extra`; installing them needs only `pacman -S libssc`, which
+  is a package change on the phone and so the owner's call.
+- `qrtr-lookup` (AUR only) and `hexagonrpcd` (not packaged) were built in
+  the project's ALARM build container from upstream sources:
+  `linux-msm/qrtr` at `29e36ae164389580a0f8ea7a7fdb728140ae978d`
+  (v1.2-18) and `linux-msm/hexagonrpc` at
+  `da7a3742ab8d5273a281b70ee11f16fb2cb6a690` (v0.5.0-20). Binaries and
+  checksums are local in `logs/leap-sensors-20261119/tools/`.
+- hexagonrpcd review: every served file is opened `O_RDONLY`, and the
+  DSP's `fopen` with mode `w` or `a` is refused (`apps_std.c:169`), so
+  the daemon cannot write through its root. `..` is resolved inside its
+  virtual tree, but each mapped directory is a real directory opened with
+  `openat`, which follows symlinks: the served root must be a plain copy
+  with no symlinks, owned by root and readable by an unprivileged user.
+  It maps `sensors/registry` to a registry directory; that is a private
+  copy on userdata, never `persist`. Since writes are refused, a registry
+  the DSP wants to update is not saved, which may matter for calibration.
+- Upstream's sensorspd unit attaches to `/dev/fastrpc-adsp`. This phone
+  exposes only `/dev/fastrpc-adsp-secure` (S0), so S2 must pass `-f`
+  explicitly, and whether sensorspd attach works on the secure node is a
+  question for S2. The existing transport is present;
 there is no evidence yet that a kernel change is required. Sensor-domain
 startup, file service and the hinge protocol remain untested. The goalpost
 choice remains open; do not treat this inventory as agreement to later gates.
