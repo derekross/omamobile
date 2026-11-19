@@ -1,0 +1,115 @@
+diff --git i/hexagonrpcd/listener.h w/hexagonrpcd/listener.h
+index 8938b87..476f320 100644
+--- i/hexagonrpcd/listener.h
++++ w/hexagonrpcd/listener.h
+@@ -46,6 +46,7 @@ extern const struct fastrpc_interface localctl_interface;
+ 
+ extern const struct fastrpc_interface apps_mem_interface;
+ extern const struct fastrpc_interface apps_std_interface;
++extern const struct fastrpc_interface sns_registry_interface;
+ 
+ int run_fastrpc_listener(int fd,
+ 			 size_t n_ifaces,
+diff --git i/hexagonrpcd/meson.build w/hexagonrpcd/meson.build
+index 11244ef..02ae897 100644
+--- i/hexagonrpcd/meson.build
++++ w/hexagonrpcd/meson.build
+@@ -14,6 +14,7 @@ executable('hexagonrpcd',
+   'localctl.c',
+   'rpcd.c',
+   'rpcd_builder.c',
++  'sns_registry.c',
+   c_args : cflags,
+   include_directories : include,
+   install : true,
+diff --git i/hexagonrpcd/rpcd.c w/hexagonrpcd/rpcd.c
+index 600237b..94f1f0d 100644
+--- i/hexagonrpcd/rpcd.c
++++ w/hexagonrpcd/rpcd.c
+@@ -192,7 +192,7 @@ static void *start_reverse_tunnel(int fd, const char *device_dir, const char *ds
+ {
+ 	struct fastrpc_interface **ifaces;
+ 	struct hexagonfs_dirent *root_dir;
+-	size_t n_ifaces = 3;
++	size_t n_ifaces = 4;
+ 	int ret;
+ 
+ 	ifaces = malloc(sizeof(struct fastrpc_interface) * n_ifaces);
+@@ -211,6 +211,7 @@ static void *start_reverse_tunnel(int fd, const char *device_dir, const char *ds
+ 	// Dynamic interfaces with no hardcoded handle
+ 	ifaces[1] = fastrpc_apps_std_init(root_dir);
+ 	ifaces[2] = fastrpc_apps_mem_init(fd);
++	ifaces[3] = (struct fastrpc_interface *) &sns_registry_interface;
+ 
+ 	ret = register_fastrpc_listener(fd);
+ 	if (ret)
+diff --git i/hexagonrpcd/sns_registry.c w/hexagonrpcd/sns_registry.c
+new file mode 100644
+index 0000000..ac6887e
+--- /dev/null
++++ w/hexagonrpcd/sns_registry.c
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++/*
++ * Minimal sns_registry interface for the sensors PD.
++ *
++ * Newer sensor firmware opens "sns_registry" on the application processor
++ * and calls its only method, get_property(name, value), to read Android
++ * system properties named in sns_reg_config. There are no Android
++ * properties here, so every property reads as unset: an empty string and
++ * success, as property_get() with an empty default returns.
++ */
++
++#include <libhexagonrpc/error.h>
++#include <libhexagonrpc/hexagonrpc.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "iobuffer.h"
++#include "listener.h"
++
++static const struct hrpc_arg_def_interp4 sns_registry_get_property_args[] = {
++	{ HRPC_ARG_BLOB_SEQ, sizeof(char) },
++	{ HRPC_ARG_OUT_BLOB_SEQ, sizeof(char) },
++};
++
++static const struct hrpc_method_def_interp4 sns_registry_get_property_def = {
++	.msg_id = 0,
++	.n_args = HRPC_ARRAY_SIZE(sns_registry_get_property_args),
++	.args = sns_registry_get_property_args,
++	.n_inner_types = 0,
++	.inner_types = NULL,
++};
++
++static uint32_t sns_registry_get_property(void *data,
++					  const struct fastrpc_io_buffer *inbufs,
++					  struct fastrpc_io_buffer *outbufs)
++{
++	const char *name = inbufs[1].p;
++
++	(void) data;
++
++	if (inbufs[1].s == 0 || name[inbufs[1].s - 1] != 0)
++		return AEE_EBADPARM;
++
++	if (outbufs[1].s == 0)
++		return AEE_EBADPARM;
++
++	memset(outbufs[1].p, 0, outbufs[1].s);
++
++	fprintf(stderr, "sns_registry: get_property(%s) -> unset\n", name);
++
++	return 0;
++}
++
++static const struct fastrpc_function_impl sns_registry_procs[] = {
++	{ .def = &sns_registry_get_property_def, .impl = sns_registry_get_property, },
++};
++
++const struct fastrpc_interface sns_registry_interface = {
++	.name = "sns_registry",
++	.data = NULL,
++	.n_procs = 1,
++	.procs = sns_registry_procs,
++};

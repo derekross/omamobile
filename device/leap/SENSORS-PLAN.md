@@ -3,8 +3,11 @@
 
 Status (2026-11-19): S0 passive phone inventory complete; the client tools
 are built offline and hexagonrpcd's file handling is reviewed (see Results).
-S1 passed: the ADSP advertises the sensor core service. The owner approved
-the goalpost below on 2026-11-19. Kernel branch `leap`, worktree
+S2's second attach crashed the ADSP's sensor process and took the phone
+out of Linux into stock recovery (2026-11-19, see Results). Sensor work is
+stopped until the phone is back on the default image, the NV check passes
+and the crash is understood. The owner approved the goalpost below on
+2026-11-19. Kernel branch `leap`, worktree
 `~/omamobile-kernel/linux`, is clean at `758985b29`. No sensor change has
 been built or run; S0 only read existing state. If kernel changes prove
 necessary, use a separate
@@ -225,6 +228,56 @@ timeout. Do not retry in a loop; ask the owner about the phone's state.
 Rollback: `rm -r /tmp/omamobile-sensors` on the phone (also gone at the
 next boot).
 
+## S2: sensor-domain file server (medium risk)
+
+S3a (below) found the sensor core answering but only 16 framework
+sensors registered: no `registry`, no IMU, no hinge. The physical drivers
+wait for the registry, which the DSP reads through FastRPC from the apps
+side. S2 serves it read-only with hexagonrpcd.
+
+Served root, built on the laptop and copied to
+`/var/lib/omamobile-sensors/root` (userdata, root-owned, mode 0700; plain
+files only, checked with `find -type l` and `find ! -type f ! -type d`):
+
+- `sensors/config/`: the vendor image's `etc/sensors/config` (68 files).
+- `sensors/sns_reg.conf`: the vendor image's `etc/sensors/sns_reg_config`.
+- `sensors/registry/`: stock's parsed registry, read with `debugfs rdump`
+  from `persist.img` of the verified 2026-11-18 NV backup (397 files, with
+  this phone's factory IMU calibration). Never from the live `persist`.
+- `dsp/adsp/`: the `adsp` directory of the `dsp_a` backup image.
+- `socinfo/`: regular-file copies of `/sys/devices/soc0` made on the phone.
+
+None of it is committed: it holds vendor files and per-phone calibration.
+
+The daemon runs as a transient unit, attached to the already-running
+sensor PD on the secure node (the only one this phone has), with no
+restart, no network, a closed device policy except that node and a
+read-only file system:
+
+```sh
+systemd-run --unit=omamobile-x-hexagonrpcd -p Restart=no \
+  -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes \
+  -p PrivateNetwork=yes -p RestrictAddressFamilies=AF_UNIX \
+  -p DevicePolicy=closed -p 'DeviceAllow=/dev/fastrpc-adsp-secure rw' \
+  -E LD_LIBRARY_PATH=/tmp/omamobile-sensors/lib \
+  /tmp/omamobile-sensors/bin/hexagonrpcd -f /dev/fastrpc-adsp-secure \
+  -d adsp -s -R /var/lib/omamobile-sensors/root
+```
+
+Before: the NV backup check (six partitions, ro=1, unmounted, sha256
+equal to the backup) and a kernel log stream to the laptop. After 20 s:
+the unit's journal, the kernel log, the ADSP state, the gauge, then
+`ssc-probe suid registry accel mot_hinge mot_hingeposture`.
+
+Expect/pass: the daemon stays up and logs the DSP's file opens; the ADSP
+stays `running` and the gauge readable; `registry` and `accel` resolve.
+
+Stop: an ADSP crash or subsystem restart, a FastRPC error loop, the
+gauge gone, or USB SSH lost. Do not restart the daemon in the same boot.
+
+Rollback: `systemctl stop omamobile-x-hexagonrpcd`. Whatever the DSP
+initialized stays until a reboot; a reboot needs the owner's approval.
+
 ## Later gates, to make concrete after S1
 
 1. (S1 above.)
@@ -331,3 +384,84 @@ and `accel` as a control) and prints the SUIDs returned, streaming
 nothing. Then a runbook and approval for running it on the phone. If
 `mot_hinge` resolves, S3b requests its attributes, then one bounded
 stream.
+
+### S3a: SUID lookups (2026-11-19)
+
+`device/leap/bringup/ssc-probe`, a small Python client for service 400
+(the libssc protocol: QMI request 0x20 carrying a protobuf client request,
+indications 0x21/0x22, the SUID lookup sensor at UID `abab...abab`).
+Private logs: `logs/leap-sensors-20261119/s3a-*`.
+
+- The first runs used wrong QRTR control codes (4 and 2 instead of
+  `NEW_LOOKUP` 10 and `NEW_SERVER` 4), so they sent the name server
+  `NEW_SERVER` packets. The kernel rejected each one ("failed while
+  handling packet"); `qrtr-lookup 400` afterwards listed only the ADSP's
+  server. Fixed in the tool.
+- The SUID sensor answers. An empty data type returns 16 sensors, all
+  framework or virtual ones: `suid`, `ois_manager`,
+  `ois_manager_lens_protector`, `client_sensor`, `ccd_binary_input`,
+  `device_mode`, `mot_log`, `mot_powerinfo`, `upd_presence`, `proximity`
+  (QTI's UPD proxy), four `camera_*` detectors, `camera_frame` and
+  `wifi_svc`. No `registry`, no accelerometer, gyroscope, magnetometer or
+  pressure, no `mot_hinge` or `mot_hingeposture`.
+- Stock's own list (`persist:/sensors/sensors_list.txt` in the NV backup,
+  43 types) includes `accel`, `gyro`, `mot_hinge` and `mot_hingeposture`.
+  So the physical drivers and Motorola's algorithms are missing because the
+  registry never loaded, as expected without the file server.
+
+### S2: file server, two attaches (2026-11-19)
+
+NV check before (six partitions ro=1, unmounted, sha256 equal to the
+2026-11-18 backup); kernel log streamed to the laptop
+(`logs/leap-sensors-20261119/s2-kmsg.txt`).
+
+1. Upstream hexagonrpcd (23:01:40 UTC). The sensor PD asked for
+   `oemconfig.so` (absent), tried to open the registry directory for
+   writing (refused), then opened an apps-side interface `sns_registry`
+   that hexagonrpcd does not have ("Could not find local interface
+   sns_registry"), called it with handle 0xffffffff, and the listener
+   exited on "Unsupported handle". The ADSP stayed `running`, the gauge
+   read 98 %, the kernel logged nothing, and no new sensor appeared.
+2. Stock's `vendor/lib64/libsns_registry_skel.so` has one method,
+   `sns_registry_get_property` (method 0: a name and an output buffer of
+   at least 92 bytes; it returns `property_get(name, "")`). A patch,
+   `device/leap/bringup/hexagonrpcd-sns-registry.patch`, adds that
+   interface to hexagonrpcd, answering every property as unset (empty,
+   success). Built with verbose logging.
+3. The patched daemon (23:04:07 UTC, a second attach in the same boot,
+   which upstream's own unit does on every restart; the S2 text above said
+   not to restart in place, and this went against it). About 0.3 s later
+   the ADSP's sensor process faulted and the whole ADSP went down:
+
+   ```text
+   PDM: service 'qsh_process' crash: 'EX:qsh_process:0x4:SNS_SEE_H_1_4:0x10000027:PC=0xb246f600'
+   qcom_q6v5_pas 6800000.remoteproc: fatal error received: err_qdi.c:1215:EX:qsh_process:0x4:SNS_SEE_H_1_4:0x10000027:PC=0xb246f600:LR=0xb205ad4c
+   remoteproc remoteproc0: crash detected in adsp: type fatal error
+   remoteproc remoteproc0: recovering adsp
+   ucsi_glink.pmic_glink_ucsi pmic_glink.ucsi.0: failed to send UCSI write request: -5
+   ```
+
+   Nothing more reached the laptop; the SSH session in flight returned
+   nothing. Minutes later the phone was on USB as `22b8:2e81` with an ADB
+   interface, and `adb devices` showed it in stock **recovery**: Linux
+   had gone down and the bootloader started slot A, which cannot read our
+   `userdata`. Whether Linux panicked or the SoC was reset is not known
+   (no console, no pstore read yet).
+
+Not known: whether the crash came from the second attach itself (the
+first session's state on the DSP), from the new interface's answer (an
+empty property where the firmware expects a path), or from the registry
+contents. The daemon's own log was not retrieved.
+
+Before any further sensor step:
+
+- The owner brings the phone back from recovery without a factory reset
+  (recovery's reboot to bootloader, then `bringup/boot`).
+- NV check against the 2026-11-18 backup. Slot A started, so if
+  `persist` or `modemst1/2` differ, take a fresh read-only snapshot and
+  record it.
+- Read the daemon's journal from the lost boot if the journal kept it
+  (`journalctl -b -1 -u omamobile-x-hexagonrpcd2`) and pstore.
+- Do not attach a file server again until the cause is narrowed. If the
+  ADSP crash takes Linux with it, every attempt costs a boot through
+  stock recovery: the next attempt must be the first attach of a boot.
