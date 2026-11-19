@@ -314,7 +314,20 @@ USB SSH sessions (copy, then lookup). Private log: `logs/leap-sensors-20261119/s
 - `qrtr-lookup` and `libqrtr` remain in `/tmp/omamobile-sensors` on the
   phone until the next boot.
 
-Next: S3a, a bounded sensor discovery with `ssccli` against service 400:
-list sensor types and attributes, look for the hinge sensor, stream
-nothing. It needs libssc on the phone (a package install, or a copy in
-`/tmp`), so it gets its own runbook and approval.
+### Hinge data types (offline, 2026-11-19)
+
+- Stock's sensor HAL (`vendor/lib64/sensors.qsh.so`) asks the sensor core
+  for the data types `mot_hinge` (Android's `hinge_angle`; its event log
+  line prints one value, `value=%.1f`) and `mot_hingeposture`
+  (Motorola's `hinge_posture`, three values). Both clients are built on
+  `sns_client_event_msg`, the standard sensor-core event message.
+- `ssccli` (libssc 0.4.4) knows only fixed types (accelerometer, gyroscope,
+  magnetometer, compass, light, proximity, rotation vector) and has no
+  generic lookup by data type, so it cannot ask for `mot_hinge`.
+
+Next: S3a, offline first. Write a small client for service 400 that sends
+one SUID lookup for a given data type (`mot_hinge`, `mot_hingeposture`,
+and `accel` as a control) and prints the SUIDs returned, streaming
+nothing. Then a runbook and approval for running it on the phone. If
+`mot_hinge` resolves, S3b requests its attributes, then one bounded
+stream.
