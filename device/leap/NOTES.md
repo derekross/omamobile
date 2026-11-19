@@ -957,9 +957,21 @@ at most; on images without the display subsystem it returns at once. It
 also ships `/usr/share/omamobile/hypr/device.lua` (each touchscreen bound to
 its own panel), loaded by `omamobile-shell` 0.2.127.1's `phone.lua`; the
 owner's `input.lua` is back to its original. Both installed on
-2026-11-19, not yet booted. To verify: several boots of
-`chain-display-fb6`, each checked for `sddm-helper exited` and for the
-session staying `active`; then remove the audit unit.
+2026-11-19. Verified the same day: four boots of `chain-display-fb6` in a
+row, each with no `sddm-helper exited`, the seat0 session `active` at
+about 42 s, and sddm starting at 9.4-10.1 s (after the handover) instead
+of about 4 s; before the wait most boots lost their session. The audit
+unit is removed.
+
+**Default since 2026-11-19:** `bringup/boot` and `bringup/provision` use
+`~/omamobile-kernel/out-leap-display` (release
+`7.3.0-rc6-omamobile-push1-g74adcc83924d`): its `chain-leap` image is the
+verified `chain-display-fb6` (DTB at kernel `758985b29`), and its modules
+tarball was rebuilt with `KERNELRELEASE` pinned so it carries the final
+panel and touch modules (the earlier tarball is kept beside it with the
+suffix `.20261117`). A later `bin/omamobile kernel` there will take the
+kernel tree's newer commit IDs as its release. The simpledrm builds stay
+in `~/omamobile-kernel/out`.
 
 With no compositor running, msm's fbdev console drives the inner panel
 (photo by the owner, 2026-11-19: the kernel log in full brightness on the
