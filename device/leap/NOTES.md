@@ -105,7 +105,8 @@ session with its goalpost before work starts, and its results go into the
 sections below.
 
 1. Fold state: one panel lit and taking touch at a time (folded: cover
-   only; open: inner only).
+   only; open: inner only), through the sensor DSP (see "Fold state: where
+   it lives").
 2. Screen-off power with the panels really off (the #867 recipe), against
    the 266 mA floor.
 3. Haptics: the PMIC's HV haptics (`qcom,hv-haptics`, PMIH010x) has no
@@ -1022,6 +1023,29 @@ panel and its touchscreen, the cover off. Needs the fold (hall) sensor
 found in the stock tree and exposed (probably as a lid switch), then the
 compositor side: turn the other output off and disable its touchscreen on
 each change.
+
+### Fold state: where it lives (2026-11-19)
+
+- `hall_phone_case_detect` (stock DT: interrupt on tlmm 54, supply L1B
+  1.8 V, `hall_phone_case.ko` on stock) is a case sensor, not the fold:
+  tlmm 54 stayed high through repeated folding, also with L1B held on.
+- A snapshot of every GPIO (216 TLMM, 23 LPI TLMM, the PMIC GPIOs) open
+  and folded showed no difference.
+- Stock's sensor configs (`vendor` partition, `etc/sensors/config/`)
+  explain it: the hinge angle (`android.hardware.sensor.hinge_angle`,
+  `com.motorola.hardware.sensor.hinge_angle`) comes from Motorola's
+  `mot_hinge` algorithm on the sensor DSP, fusing two LSM6DSO IMUs
+  (`lsm6dso_0`/`_1`: I3C, bus instance 1, static addresses 0x6a and
+  0x6b), one per half; states switch near 30, 70, 90, 110 and 135-140
+  degrees. `mot_gpio_flip` has `flip_state_gpio = -1`: no flip GPIO.
+  The same directory has `mmc56x3x` (magnetometer), `bmp5` (pressure) and
+  Motorola's other DSP sensors.
+- So fold state needs the sensor DSP: talk to the ADSP's sensor service
+  (QMI, SSC) from Linux, then either request `mot_hinge` or stream both
+  accelerometers and compute the angle between their gravity vectors. The
+  apps processor cannot drive that I3C bus while the ADSP owns it, and the
+  ADSP must keep running for charging. The owner chose this route over a
+  manual screen switch (daily use is not the priority).
 
 ## Wi-Fi
 
