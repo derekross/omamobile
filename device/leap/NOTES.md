@@ -961,6 +961,14 @@ owner's `input.lua` is back to its original. Both installed on
 `chain-display-fb6`, each checked for `sddm-helper exited` and for the
 session staying `active`; then remove the audit unit.
 
+With no compositor running, msm's fbdev console drives the inner panel
+(photo by the owner, 2026-11-19: the kernel log in full brightness on the
+inner panel, cover dark). Blanking the framebuffer powers the panel down,
+but console messages (here the firewall's `[UFW BLOCK]` lines at the
+default console log level) unblanked it again: an unattended phone with
+no session lights its inner panel. Lowered by hand with `dmesg -n 1`; a
+quiet console log level (and blanking) belongs in the device package.
+
 Known and left alone: at DSI PHY probe, re-parenting the display clocks
 onto the not yet powered DSI PLLs logs `DSI PLL(n) lock failed` with
 clock-framework WARNs; the modeset reprograms the PLLs and both panels
