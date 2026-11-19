@@ -3,8 +3,8 @@
 
 Status (2026-11-19): S0 passive phone inventory complete; the client tools
 are built offline and hexagonrpcd's file handling is reviewed (see Results).
-S1 below is the next phone step. The proposed goalpost awaits the owner's
-choice. Kernel branch `leap`, worktree
+S1 passed: the ADSP advertises the sensor core service. The owner approved
+the goalpost below on 2026-11-19. Kernel branch `leap`, worktree
 `~/omamobile-kernel/linux`, is clean at `758985b29`. No sensor change has
 been built or run; S0 only read existing state. If kernel changes prove
 necessary, use a separate
@@ -20,7 +20,7 @@ release `7.3.0-rc6-omamobile-push1-g74adcc83924d`. A normal boot uses that
 default only when invoked through `bringup/boot`; a hardware reset must
 not be assumed to return to Linux.
 
-## Proposed goalpost
+## Goalpost (approved 2026-11-19)
 
 Obtain a timestamped, repeatable live hinge angle from Linux through the
 existing ADSP sensor framework. Prefer Motorola's hinge algorithm. Pass
@@ -295,3 +295,26 @@ S1's bounded QRTR service query concrete (done below).
 there is no evidence yet that a kernel change is required. Sensor-domain
 startup, file service and the hinge protocol remain untested. The goalpost
 choice remains open; do not treat this inventory as agreement to later gates.
+
+### S1 passed (2026-11-19)
+
+Kernel `7.3.0-rc6-omamobile-push1-g74adcc83924d`, battery 98 %, two fresh
+USB SSH sessions (copy, then lookup). Private log: `logs/leap-sensors-20261119/s1-20261119T225035Z.txt`.
+
+- Service 400 (Snapdragon Sensor Core, version 1, instance 0) is
+  advertised on node 5 (the ADSP), port 21, with no hexagonrpcd running.
+  The sensor domain is up on its own; S2 is not needed for discovery.
+  Whether the sensors that need registry or config files (the hinge
+  algorithm among them) come up without it is still open.
+- The ADSP node also advertises the subsystem control (43), service
+  registry notification (66), SLIMbus control (769), CoreSight tracing
+  (51), test (15) services and an unknown service 5017 v10. Node 1 has the
+  service registry locator (64); node 7 is the Wi-Fi chip.
+- The only remoteproc is the ADSP, `running` before and after the lookup.
+- `qrtr-lookup` and `libqrtr` remain in `/tmp/omamobile-sensors` on the
+  phone until the next boot.
+
+Next: S3a, a bounded sensor discovery with `ssccli` against service 400:
+list sensor types and attributes, look for the hinge sensor, stream
+nothing. It needs libssc on the phone (a package install, or a copy in
+`/tmp`), so it gets its own runbook and approval.
