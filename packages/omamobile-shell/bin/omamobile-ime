@@ -59,7 +59,7 @@ restart_squeekboard() {
   if [[ -n ${OMAMOBILE_IME_OSK_RESTART:-} ]]; then "$OMAMOBILE_IME_OSK_RESTART"; return; fi
   stop_squeekboard
   local sig=${HYPRLAND_INSTANCE_SIGNATURE:-}
-  [[ -n $sig ]] || sig=$(ls "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr" 2>/dev/null | head -1)
+  [[ -n $sig ]] || sig=$(ls "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr" 2>/dev/null | sed -n 1p)
   [[ -n $sig ]] || die "no Hyprland session to start squeekboard in"
   HYPRLAND_INSTANCE_SIGNATURE=$sig hyprctl dispatch 'hl.dsp.exec_cmd("uwsm-app -- squeekboard")' >/dev/null
 }
@@ -104,7 +104,7 @@ EOF
 # squeekboard shows the first of the input sources; Mozc for Japanese only.
 # A failure (fcitx5 not up yet, or restarting) is logged, not fatal: the
 # follower keeps running and applies the next change.
-language() { "$GSETTINGS" get $SCHEMA sources | grep -o "'xkb', '[^']*'" | head -1 | sed "s/.*, '//; s/'$//"; }
+language() { "$GSETTINGS" get $SCHEMA sources | grep -o "'xkb', '[^']*'" | sed -n 1p | sed "s/.*, '//; s/'$//"; }
 apply() {
   local group=English
   [[ $(language) == jp+romaji ]] && group=Japanese
@@ -142,12 +142,13 @@ remove_language() {
 # the user's us.yaml links at terminal/, "off" points them back. Only our own
 # links are changed; a layout file of the user's own is left alone.
 us_layouts() {
-  local from=$1 to=$2 w
+  local from=$1 to=$2 w rc=0
   for w in "" _wide; do
-    [[ $(readlink "$KEYBOARDS/us$w.yaml" 2>/dev/null) == "$SHARE/${from}us$w.yaml" ]] &&
-      ln -sfn "$SHARE/${to}us$w.yaml" "$KEYBOARDS/us$w.yaml"
+    if [[ $(readlink "$KEYBOARDS/us$w.yaml" 2>/dev/null) == "$SHARE/${from}us$w.yaml" ]]; then
+      ln -sfn "$SHARE/${to}us$w.yaml" "$KEYBOARDS/us$w.yaml" || rc=1
+    fi
   done
-  return 0
+  return $rc
 }
 
 status() {
@@ -171,11 +172,18 @@ case ${1:-} in
     # gets it, and squeekboard types straight into the field. So squeekboard
     # is stopped first and started again once fcitx5 answers.
     stop_squeekboard
+    # From here a failure (fcitx5 doesn't start, a link can't be written, no
+    # Hyprland session) would end the script with the keyboard stopped:
+    # start it again and say so. The switch stays on, so the next login
+    # tries again; "off" undoes it.
+    trap 'echo "omamobile-ime: on stopped early, starting the keyboard again (omamobile-ime off undoes the rest)" >&2
+          restart_squeekboard' EXIT
     us_layouts "" terminal/
     "$SYSTEMCTL" --user restart omarchy-fcitx5.service
     for _ in $(seq $((REMOTE_WAIT * 5))); do "$REMOTE" >/dev/null 2>&1 && break; sleep 0.2; done
     sleep "${OMAMOBILE_IME_SETTLE:-1}"
     restart_squeekboard
+    trap - EXIT
     : > "$RESTARTED"
     "$SYSTEMCTL" --user restart omamobile-ime.service
     echo "Japanese input on: pick Japanese (romaji) with the globe key; double-tap the home strip for the keyboard"

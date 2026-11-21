@@ -10,6 +10,7 @@ cat > "$t/bin/systemctl" <<'SH'
 #!/bin/bash
 echo "$*" >> "$IME_LOG"
 echo "systemctl $*" >> "$IME_ORDER"
+[[ -n ${IME_FCITX5_FAIL:-} && $* == "--user restart omarchy-fcitx5.service" ]] && exit 1
 [[ $* == "--user is-active omarchy-fcitx5.service" ]] && echo active
 exit 0
 SH
@@ -40,7 +41,7 @@ k=$t/home/.local/share/squeekboard/keyboards
 S=/usr/share/omamobile/squeekboard/keyboards
 mkdir -p "$k"; ln -s $S/us.yaml "$k/us.yaml"; printf 'mine\n' > "$k/us_wide.yaml"
 
-[[ $(run status | head -1) == "japanese input: off" ]] || fail "off by default"
+[[ $(run status | sed -n 1p) == "japanese input: off" ]] || fail "off by default"
 MOZC=$t/none run on 2>/dev/null && fail "on refuses without fcitx5-mozc"
 [[ ! -e $c/omamobile/fcitx5 ]] || fail "a refused on leaves the switch off"
 
@@ -48,14 +49,14 @@ run on >/dev/null
 [[ -e $c/omamobile/fcitx5 ]] || fail "on sets the switch"
 # fcitx5 asks Hyprland for the input method once, at start: squeekboard must
 # not hold it then, so it is stopped first and started after fcitx5.
-[[ $(grep -v is-active "$t/order" | head -4 | tr '\n' ,) == "osk-stop,systemctl --user restart omarchy-fcitx5.service,osk-start,systemctl --user restart omamobile-ime.service," ]] ||
+[[ $(grep -v is-active "$t/order" | sed -n '1,4p' | tr '\n' ,) == "osk-stop,systemctl --user restart omarchy-fcitx5.service,osk-start,systemctl --user restart omamobile-ime.service," ]] ||
   fail "on starts fcitx5 with squeekboard stopped, then squeekboard: $(tr '\n' , < "$t/order")"
 grep -qx 'DefaultIM=mozc' "$c/fcitx5/profile" && grep -qx '1=Japanese' "$c/fcitx5/profile" || fail "on writes English and Japanese (Mozc) groups"
 grep -qx 'ActiveByDefault=False' "$c/fcitx5/config" || fail "Mozc starts off (the language turns it on)"
 grep -qx -- '--user restart omarchy-fcitx5.service' "$t/log" || fail "on restarts fcitx5"
 grep -qx -- '--user restart omamobile-ime.service' "$t/log" || fail "on starts the language follower"
 [[ $(cat "$t/sources") == "[('xkb', 'us'), ('xkb', 'jp'), ('xkb', 'jp+romaji')]" ]] || fail "on adds Japanese (romaji) last"
-[[ $(run status | head -1) == "japanese input: on" ]] || fail "status reads the switch"
+[[ $(run status | sed -n 1p) == "japanese input: on" ]] || fail "status reads the switch"
 [[ $(readlink "$k/us.yaml") == $S/terminal/us.yaml ]] || fail "on gives English the US terminal layout"
 [[ ! -L $k/us_wide.yaml && $(cat "$k/us_wide.yaml") == mine ]] || fail "on keeps a layout of the user's own"
 
@@ -87,6 +88,13 @@ err=$(GS=$t/bin/gsettings-fail run off 2>&1 >/dev/null) || fail "off fails when 
 grep -q "couldn't take Japanese" <<<"$err" || fail "off warns when the language can't be removed"
 grep -qx -- '--user stop omamobile-ime.service omarchy-fcitx5.service' "$t/log" || fail "off stops fcitx5 even when gsettings fails"
 [[ $(wc -l < "$t/osk") == 1 ]] || fail "off restarts squeekboard even when gsettings fails"
+# A failing on (fcitx5 doesn't start) doesn't leave the keyboard stopped:
+# squeekboard is started again, with a word why.
+: > "$t/order"
+err=$(IME_FCITX5_FAIL=1 run on 2>&1 >/dev/null) && fail "on fails when fcitx5 doesn't start"
+[[ $(sed -n '$p' "$t/order") == osk-start ]] || fail "a failed on starts the keyboard again: $(tr '\n' , < "$t/order")"
+grep -q "on stopped early" <<<"$err" || fail "a failed on says so"
+run off >/dev/null 2>&1
 printf "[('xkb', 'us'), ('xkb', 'jp')]\n" > "$t/sources"
 run bogus 2>/dev/null && fail "unknown commands refused"
 
