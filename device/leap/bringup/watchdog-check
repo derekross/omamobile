@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""One attended arm, keepalive and disarm on an already probed leap watchdog."""
+
+import argparse
+from array import array
+import fcntl
+import os
+from pathlib import Path
+import signal
+import stat
+import sys
+import time
+
+
+# arm64 Linux UAPI, <linux/watchdog.h>. Each request takes an int pointer.
+SETOPTIONS = 0x80045704
+KEEPALIVE = 0x80045705
+GETTIMEOUT = 0x80045707
+GETTIMELEFT = 0x8004570A
+DISABLECARD = 1
+
+
+def control(fd, request, value=0):
+    buf = array("i", [value])
+    fcntl.ioctl(fd, request, buf, True)
+    return buf[0]
+
+
+def check_target(boot_id):
+    def read(name):
+        return Path(name).read_text().strip()
+
+    node = Path("/dev/watchdog0")
+    wd = Path("/sys/class/watchdog/watchdog0")
+    platform = Path("/sys/bus/platform/devices/gunyah-wdt")
+    device = node.lstat()
+    if (Path("/proc/device-tree/compatible").read_bytes().split(b"\0")[0] != b"motorola,leap"
+            or read("/proc/sys/kernel/random/boot_id") != boot_id
+            or os.uname().release != "7.3.0-rc6-omamobile-push1-g74adcc83924d"
+            or not stat.S_ISCHR(device.st_mode)
+            or (wd / "device").resolve(strict=True) != platform.resolve(strict=True)
+            or (platform / "driver").resolve(strict=True).name != "gunyah-wdt"
+            or read(wd / "dev") != f"{os.major(device.st_rdev)}:{os.minor(device.st_rdev)}"):
+        raise SystemExit("unexpected phone, boot, or watchdog")
+    return node
+
+
+def disarm(fd):
+    recovered = False
+    while True:
+        try:
+            control(fd, SETOPTIONS, DISABLECARD)
+            return not recovered
+        except OSError as stop_error:
+            # Keep ownership of the open descriptor until an explicit stop succeeds.
+            # This process runs on the phone independently of the USB connection.
+            try:
+                control(fd, KEEPALIVE)
+            except OSError as ping_error:
+                message = f"URGENT: disarm and keepalive failed: {stop_error}, {ping_error}"
+            else:
+                message = "" if recovered else f"Disarm failed: {stop_error}; feeding locally and retrying stop"
+            if message:
+                try:
+                    print(message, file=sys.stderr, flush=True)
+                except OSError:
+                    pass  # Loss of logging must not stop the feeder.
+            recovered = True
+            time.sleep(1)
+
+
+def check_cycle(fd):
+    try:
+        timeout = control(fd, GETTIMEOUT)
+        if timeout != 32:
+            raise RuntimeError(f"unexpected watchdog timeout: {timeout} s")
+        start = control(fd, GETTIMELEFT)
+        if not 0 < start <= timeout:
+            raise RuntimeError(f"invalid initial countdown: {start} s")
+        time.sleep(3)
+        before = control(fd, GETTIMELEFT)
+        if not 0 < before < start:
+            raise RuntimeError(f"countdown did not decrease: {start}, {before} s")
+        control(fd, KEEPALIVE)
+        after = control(fd, GETTIMELEFT)
+        if not before < after <= timeout:
+            raise RuntimeError(f"keepalive did not refresh countdown: {before}, {after} s")
+    finally:
+        first_stop_succeeded = disarm(fd)
+        os.close(fd)
+        print("explicit disarm succeeded; descriptor closed", flush=True)
+    if not first_stop_succeeded:
+        raise RuntimeError("initial disarm failed; recovered with local feeding")
+    print(f"timeout={timeout} initial={start} before_feed={before} after_feed={after} seconds")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--same-boot", required=True, metavar="BOOT_ID")
+    args = parser.parse_args()
+    target = check_target(args.same_boot)
+    for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, signal.SIG_IGN)
+    check_cycle(os.open(target, os.O_WRONLY | os.O_CLOEXEC | os.O_NOFOLLOW))
