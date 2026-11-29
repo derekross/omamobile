@@ -71,6 +71,28 @@ peripheral, no panel node and the wrong touch controller (S6SY761).
 [tree72]: https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux
 [tree]: https://gitlab.com/sm8250-mainline/linux
 
+## 2026-11-29: haptics (`boot_b`, Arch root on `userdata`)
+
+The AW8695 vibration motor works, from the kernel up to feedbackd,
+with nothing device-specific in the package.
+
+- **Kernel:** the sm8250 tree's `aw8695_haptics` driver (built as a
+  module, `device/kebab/kernel.config`) binds the board's `haptics@5a`
+  on `i2c-11` and registers the input device `aw8695-haptics` with
+  force feedback (rumble). `tools/ff-rumble --name aw8695-haptics`
+  (EVIOCSFF, then an EV_FF write, as feedbackd does): 300 ms at 50% and
+  600 ms at 80% both felt by the owner; no driver errors.
+- **feedbackd 0.8.9:** its own `72-feedbackd.rules` already list
+  `aw8695-haptics` (`FEEDBACKD_TYPE=vibra`, `uaccess`), so unlike the
+  Pixels' CS40L26 no rule of ours is needed. As the session user, with
+  the profile at `full`: `fbcli -E message-new-instant` played the
+  sound and a 150 ms rumble, both noticed by the owner.
+  (`button-pressed` is a 7 ms tap at 20% in the default theme, hard to
+  feel.)
+- **Not tried:** the motor's own effect library and resonance
+  calibration (the driver plays plain rumble), and the strength of
+  feedbackd's patterns on this motor compared with stock.
+
 ## 2026-11-29: the video codec (`boot_b`, Arch root on `userdata`)
 
 `qcom-iris` now starts and decodes in hardware. Until now every boot
