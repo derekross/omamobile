@@ -6,9 +6,10 @@ the phone** (§8, results in §8.5): 8 of 8 unlocks on the first touch,
 about 260-380 ms from touch to match, where the cycle of 2026-11-04 needed
 about five touches. `omamobile-device-hotdog` 0.1.27 and `omamobile-shell`
 0.2.165 (the run used the same changes built from the integration tree as
-0.1.29 and 0.2.161). The goodix-fp `ui_disappear` change is the fork's
-`omamobile-hotdog-pr/04-fingerprint` (`0dddf43fac33`); until a kernel
-carries it, it runs as a module in `updates/`.
+0.1.29 and 0.2.161, commit `f9fb7320`, §8.5). The goodix-fp `ui_disappear`
+change is the fork's `omamobile-hotdog-pr/04-fingerprint`
+(`0dddf43fac33`); until a kernel carries it, it runs as a module in
+`updates/`.
 
 **Status (2026-11-05): works** from the kernel and the package, with no hand
 steps (§7 Results). The rest of this section is the plan as written before
@@ -673,6 +674,15 @@ journal; then the first unlock after the screen comes on works.
 
 ### 8.5 Results (2026-11-29, `7.3.0-rc6-omamobile-crypt1-gf3a11a5f5062`)
 
+- **Builds:** C2 to C4 ran on `omamobile-device-hotdog` 0.1.29 and
+  `omamobile-shell` 0.2.161, local builds from the integration tree at
+  `f9fb7320` (branch `oneplus-7t-pro` of
+  [johannSo/omarchy-mobile-oneplus-7t-pro](https://github.com/johannSo/omarchy-mobile-oneplus-7t-pro/commit/f9fb7320a7a239befbc6257537219d51168e6dc9)).
+  Its fingerprint files (the bridge, the runner, the shell's
+  `omamobile.fingerprint` plugin) are byte for byte the ones in #931 and
+  #932; the device package's build also carried uncommitted pop-up and
+  Waydroid changes, which touch no fingerprint file, and the local version
+  number.
 - **C0:** passed. `omamobile-shell` 0.2.160, `omamobile-device-hotdog`
   0.1.28, no hand copies (every `omamobile.*` plugin a link into the
   package, `pacman -Qkk` clean).
