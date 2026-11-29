@@ -59,7 +59,7 @@ loops=()
 cleanup() {
   local l
   mountpoint -q "$tmp/modem" && umount "$tmp/modem"
-  for l in "${loops[@]}"; do losetup -d "$l" 2>/dev/null; done
+  for l in "${loops[@]}"; do losetup -d "$l" 2>/dev/null || :; done
   rm -rf "$tmp" "$sensors.new"
 }
 trap cleanup EXIT
