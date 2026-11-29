@@ -71,6 +71,46 @@ peripheral, no panel node and the wrong touch controller (S6SY761).
 [tree72]: https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux
 [tree]: https://gitlab.com/sm8250-mainline/linux
 
+## 2026-11-29: the video codec (`boot_b`, Arch root on `userdata`)
+
+`qcom-iris` now starts and decodes in hardware. Until now every boot
+logged `error -40 loading qcom/sm8250/OnePlus/kebab/venus.b19`, then
+`firmware download failed` and `core init failed` (80 error lines a
+boot, the only "new dmesg errors" in the smoke reports).
+
+- **The cause is the kernel's symlink budget, not the files.** -40 is
+  ELOOP, returned for every firmware path, even ones that don't exist,
+  and only for the last segment. `qcom-iris` loads its firmware from the
+  video device's `open()`, so every `request_firmware` runs nested
+  inside that open's path lookup, and nested lookups inherit and hand
+  back its symlink count (`fs/namei.c`, `set_nameidata` and
+  `restore_nameidata`; the limit is 40). Each request tries four
+  firmware paths, each through `/lib -> usr/lib`. The split image costs
+  10 requests (`venus.mbn` and segments 2 to 10: 0 and 1 are inside the
+  `.mdt`, 11 to 18 are empty), which is exactly 40; segment 19 is the
+  41st. The DSPs load the same layout from kernel threads and are fine.
+- **Shown on the phone:** with `/sys/module/firmware_class/parameters/path`
+  set to `/usr/lib/firmware` (tried first, no symlink), an open of
+  `/dev/video0` started the core.
+- **Fix, `omamobile-device-kebab` 0.1.14:** `omamobile-kebab-firmware`
+  writes `venus.mbn` whole (each segment's bytes at its file offset, the
+  layout linux-firmware ships venus in) and drops the `.bNN` files: one
+  request. A split `venus.mbn` found installed makes the unit run again.
+  On the first boot after the upgrade the codec still failed (it was
+  opened at 5.3 s, before the unit rewrote the file at 6.3 s); on the
+  next boot there were no `qcom-iris` errors at all.
+- **Decoding:** `ffmpeg -c:v h264_v4l2m2m` on a 3 s 720p H.264 clip:
+  90 of 90 frames bit-exact against the software decoder, the `iris`
+  interrupt count moving, 0.11 s of CPU against 0.38 s for one software
+  thread. `/dev/video0` is the decoder, `/dev/video1` the encoder (not
+  tried yet); HEVC, VP9 and the encoder are untested.
+- **Seen once the iris errors were gone:** `DSI PLL(N) lock failed` (3 a
+  boot) and a SoundWire `dout-ports` mismatch (2 a boot) were in every
+  earlier boot too, hidden behind the iris lines in the smoke report.
+- **Upstream:** a driver that loads split firmware from `open()` can run
+  out of the caller's symlink budget on any distribution where
+  `/lib` is a symlink. Worth reporting with this arithmetic.
+
 ## 2026-11-29: NV backup, then the storage rules (`boot_b`, Arch root on `userdata`)
 
 **Read-only backup first** (CONTRIBUTING.md 3.3), before any more Wi-Fi,
