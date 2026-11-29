@@ -354,6 +354,18 @@ states 0-7 and 19 dBm in state 8; band 7 (-122 dBm) 22 dBm in states 0-6 and
 20 dBm in 7 and 8; band 8 (-116 dBm) 21-22 dBm in every state. The tables
 exist and work on the high bands. The band mask was restored, the phone back
 on band 20, SAR state 0.*
+*NV check after R4, 2026-11-29, same kernel (no radio work since R5), against
+the 11-14 set (MODEM-PLAN §1): `modemst1`, `modemst2`, `fsg`, `fsc`,
+`oem_stanvbk` and `oem_dycnvbk` match, each `ro` 1 and none mounted.
+`persist` (also `ro` 1, not mounted) differs from its 11-14 checksum in 9
+bytes, all in its superblock: the mount count went from 16 to 17 and the last
+mount and write times changed; every one of its 577 files and directories
+has the same size and mtime (debugfs listings of both, read-only), so no file
+in it changed. Something mounted it writable once since 11-14, and what is
+not known yet. Its clock read 1970-01-15, the raw RTC time our boots start
+with (this boot started at 1970-01-29), so most likely one of our boots about
+two weeks earlier, around 11-15, and not R4 or R5. The R4(c) band change
+didn't reach the modem's partitions, as `rmtfs -r` keeps them read-only.*
 
 **R5. The backoff end to end (phone and laptop).** Install 0.1.25, then
 measure the phone's Wi-Fi from the laptop: the laptop's card in monitor mode
