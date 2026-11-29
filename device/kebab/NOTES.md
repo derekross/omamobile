@@ -19,21 +19,29 @@ further hand writes are made until then**; tests use `fastboot boot`
 | `dtbo_b` | 2026-11-27, `fastboot erase dtbo_b` | nothing (erased): Android's downstream `dtbo` broke every mainline DTB | `dtbo_a` and `dtbo_b`, read before the erase |
 | `userdata` | 2026-11-28, `fastboot flash userdata` (sparse image) | Omarchy's root image for this port; the Android build's data is gone | none (user data, not restorable) |
 | `boot_b` | 2026-11-28, `fastboot flash boot_b`, three times: the 7.2.0 root-handoff image, then the same with the boot splash, then with the sensor DTB | the sensor image (sha256 `5f6605ea…`), header v2, kernel `7.2.0-omamobile-push1-00084-g3c5440e9dd3c` | the original `boot_b` (a downstream Android boot image), checked by SHA-256; each earlier image of ours as well |
-| slot flags | `fastboot --set-active=a`/`=b` by hand while testing | B active; B and A not successful, not unbootable | - |
+| slot flags (GPT partition attributes) | 2026-11-27 and 2026-11-28, by the bootloader: on every `fastboot --set-active=a`/`=b` (several while moving between the slots, not counted), on each `fastboot flash boot_b`, and by ABL itself when it marked a slot unbootable after a failed mainline boot during first light. On this Qualcomm A/B phone the flags live in the partition table (CONTRIBUTING.md 3.1), so each of these rewrote it | B active; B and A not successful, not unbootable; retry-count B 7, A 6 (last read 2026-11-28, after five normal boots from `boot_b`) | - |
 
 Not written by this port: `boot_a`, `dtbo_a`, `vbmeta_a`/`vbmeta_b`,
 `super`, the bootloader and radio firmware, `persist`, `modemst*`, `fsg`,
-`devinfo`.
+`devinfo`; the partition table only as the slot flags above. Read, never
+written, at boot by `omamobile-device-kebab`'s firmware unit: `modem_a`
+(mounted read-only), `vendor_a` and `odm_a` (inside `super`, through a
+read-only loop device), `dsp_a` and `persist` (through `debugfs`). A
+read-only backup of the radio and calibration partitions (the
+descriptor's `NV_PARTS`) was taken on 2026-11-29 with `tools/nv-backup`
+and is kept off the repository.
 
 **Slot A does not hold stock OxygenOS.** A third-party Android build runs
 there, installed by its own installer before this port began; this phone
 is the owner's development phone and stock is not being restored. That too
 is the maintainer's to rule on.
 
-Slot flags are changed by hand with `fastboot --set-active` to move between
-the slots: B for these tests, A to get Android back. A failed mainline boot
-marks the active slot unbootable (`slot-unbootable:<slot>:yes`) and ABL then
-falls to the other slot; `--set-active` clears that.
+During bring-up the slot flags were changed by hand with `fastboot
+--set-active` to move between the slots: B for these tests, A to get
+Android back. A failed mainline boot marked the active slot unbootable
+(`slot-unbootable:<slot>:yes`) and ABL then fell to the other slot;
+`--set-active` cleared that. None of this is done any more until the
+maintainer has ruled.
 
 ## Where the kernel and device tree come from
 
@@ -63,25 +71,71 @@ peripheral, no panel node and the wrong touch controller (S6SY761).
 [tree72]: https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux
 [tree]: https://gitlab.com/sm8250-mainline/linux
 
-## 2026-11-29: two open questions (no boot; source and notes only)
+## 2026-11-29: NV backup, then the storage rules (`boot_b`, Arch root on `userdata`)
 
-- **Is the Wi-Fi chip behind the IOMMU?** In the source, yes: the SoC
-  dtsi's `pcie0` (`sm8250.dtsi`, the PCIe link the QCA6390 sits on) has
-  `iommu-map = <0x0 &apps_smmu 0x1c00 0x1>, <0x100 &apps_smmu 0x1c01 0x1>`,
-  so the root port and bus 1 (the QCA6390) each get their own stream ID on
-  the application SMMU, and the board DTS leaves that untouched;
-  `CONFIG_ARM_SMMU=y`. [I] on the phone: not yet read back from
-  `/sys/class/net/wlp1s0/device/iommu_group` (the phone was off the link
-  when this was written). That read and the group's `type` go here next.
+**Read-only backup first** (CONTRIBUTING.md 3.3), before any more Wi-Fi,
+DSP or charger work: `tools/nv-backup -d kebab DIR` over USB SSH, of the
+descriptor's `NV_PARTS` and `NV_BACKUP_EXTRA` (20 partitions, 1.1 GiB),
+each found once by `PARTNAME`, `ro=1` and unmounted, each copy verified
+against a second read on the phone; then `tools/nv-backup --check`: all
+`SAME`. Kept off the repository.
+
+- **What booted before it:** this kernel
+  (`7.2.0-omamobile-push1-00084-g3c5440e9dd3c`) from `boot_b` since
+  2026-11-28, before that `fastboot boot`s of our kernels from 2026-11-27,
+  and before those the third-party Android on slot A. Linux has never
+  started the modem: there is no modem remote processor, no `rmtfs`, and
+  only `userdata` is mounted.
+- **Against an older full copy** (2026-11-20, taken from that Android,
+  before this port): the modem's EFS (`modemst1`/`2`, `fsg`), `modem_a`/`b`
+  and the rest are the same; `persist`, `param` and two of the 5G
+  modem's EFS copies (`mdm1m9kefs1`/`2`) differ. Android booted on slot A
+  between the two, and its modem stack writes these, so this is what
+  section 3.3 warns of, not something shown to come from Linux; from now
+  on `--check` against today's backup tells.
+- **`tools/nv-backup` on macOS** needs bash 4 (Homebrew's) and GNU
+  `chmod --`, `stat -c %s` and an unpadded `wc -w`; it ran with small
+  shims for those. Worth a fix in the tool.
+
+**Then the storage rules** (`omamobile-device-kebab` 0.1.13, installed
+into the running root with `pacman -U`, then a reboot): `/dev/sda` stays
+gone, only `userdata` is writable, `udevadm` shows `UDISKS_IGNORE=1` on the
+Android partitions (`userdata` has only udisks2's own `UDISKS_AUTO=0`),
+and `udevadm test` of `modemst1` runs `blockdev --setro`. The firmware
+unit said "already installed" and left no hang marker; the DSPs (ADSP,
+CDSP, SLPI) are running. `tools/phone-smoke`: no failed units; the only
+new dmesg errors are the video codec's firmware load (venus, known).
+
+**By hand on the phone, until the sensors' packaging lands:** 0.1.11 and
+later no longer ship the sensors' udev rule or enable `hexagonrpcd-sdsp`,
+so to keep auto-rotate the rule is in `/etc/udev/rules.d/` and the unit is
+enabled from `/etc`. Both go when the package carries them again.
+
+## 2026-11-29: two open questions (`boot_b`, Arch root on `userdata`; read-only)
+
+- **Is the Wi-Fi chip behind the IOMMU?** Yes. [V] source and the built
+  DTB: the SoC dtsi's `pcie0` (`sm8250.dtsi`, the PCIe link the QCA6390
+  sits on) has `iommu-map = <0x0 &apps_smmu 0x1c00 0x1>, <0x100 &apps_smmu
+  0x1c01 0x1>`, so the root port and bus 1 (the QCA6390) each get their
+  own stream ID on the application SMMU (`iommu@15000000`); the board DTS
+  leaves that untouched; `CONFIG_ARM_SMMU=y`. [V] on the phone
+  (`7.2.0-omamobile-push1-00084-g3c5440e9dd3c`): `wlp1s0` is
+  `0000:01:00.0` under `1c00000.pcie`, its `iommu` link is
+  `smmu.0x0000000015000000`, and it is in IOMMU group 28, type `DMA`
+  (translated, not identity), together with the root port `0000:00:00.0`.
 - **The power-off about 30 s into the first standalone boot** (2026-11-28,
   `boot_b` entry) is still unexplained. It happened once, with USB
-  unplugged; the journal shows an orderly shutdown with no logged cause
-  (no UPower critical action; logind ignores the power key). It has not
-  recurred in the later boots from `boot_b` (with and without
-  USB). Untested ideas: the shell's power-key handling seeing a long press
-  from the boot's power-on, or the bootloader's off-mode charging logic.
-  Next time: `journalctl -b -1 -u systemd-logind -o short-monotonic` and
-  the shell's log right after such a boot.
+  unplugged, on the first boot with `omamobile-device-kebab` 0.1.3's
+  display wait; the journal shows an orderly shutdown with no logged cause
+  (no UPower critical action). logind ignores the power key
+  (`HandlePowerKey=ignore`, from Omarchy's own `omarchy-settings`
+  drop-in `10-ignore-power-button.conf`; the shell handles the key). The
+  root's journal holds 21 boots; two end in a power-off, the rest in a
+  reboot or a cut. Since an orderly shutdown comes from Linux, the next
+  suspects are the shell's power-key handling seeing the long press that
+  powered the phone on, and a thermal zone's critical trip
+  (`orderly_poweroff`). Next time: `journalctl -b -1 -o short-monotonic`
+  around the shutdown, the shell's log, and `dmesg` for `thermal`.
 
 ## 2026-11-28: working on the phone without the USB cable (`boot_b`)
 
@@ -350,8 +404,10 @@ Android boot image) was taken to the laptop and checked by SHA-256.
   wrapper (`reboot-to bootloader`, LINUX_REBOOT_CMD_RESTART2) reaches ABL's
   fastboot mode with no buttons.
 
-Way back: `fastboot boot` of the same image, or `fastboot flash boot_b`
-of the saved copy; slot A was not written.
+Way back: `fastboot boot` of the same image. Writing the saved copy back
+with `fastboot flash boot_b` is a hand write too, so it waits for the
+maintainer's ruling unless the phone can't boot otherwise. Slot A was not
+written.
 
 ## 2026-11-28: microphones (`fastboot boot`, Arch root on `userdata`)
 
