@@ -48,6 +48,16 @@ Item {
     return test.overlay ? walk(test.overlay.contentItem) : 0
   }
 
+  // The cards' copies that are live ones.
+  function liveCopies() {
+    function walk(item) {
+      var n = item.captureSource !== undefined && item.captureSource !== null && item.live === true ? 1 : 0
+      for (var i = 0; i < item.children.length; i++) n += walk(item.children[i])
+      return n
+    }
+    return test.overlay ? walk(test.overlay.contentItem) : 0
+  }
+
   function drop(w) {
     ToplevelManager.toplevels.values = ToplevelManager.toplevels.values.filter(function(x) { return x !== w })
   }
@@ -350,6 +360,107 @@ Item {
     // window closed, the card that took its place when the current one did.
     // root.windows is a new array on every change, and the new model used to
     // drop recents back to the newest card.
+    // A swipe to the left: the finger down right of the middle, moved by
+    // step px every 16 ms, moves times, then lifted at once or after rest ms.
+    function swipeLeft(step, moves, rest) {
+      var y = overlay.height / 2, x = overlay.width / 2 + 120
+      var t = touchEvent(overlay.contentItem)
+      t.press(0, overlay.contentItem, x, y).commit()
+      for (var j = 1; j <= moves; j++) { wait(16); t.move(0, overlay.contentItem, x - j * step, y).commit() }
+      if (rest) wait(rest)
+      t.release(0, overlay.contentItem, x - moves * step, y).commit()
+    }
+
+    function fiveWindows() {
+      var list = []
+      for (var i = 0; i < 5; i++) list.push(fakeWindow.createObject(top, { appId: "app" + i }))
+      return list
+    }
+
+    // The cards are still pictures, and every card's is taken as the view
+    // opens: none is left to be made, and its picture taken, mid-swipe.
+    function test_every_card_is_a_still_taken_as_the_view_opens() {
+      var list = fiveWindows()
+      openWith(list)
+      var cards = cardsList()
+      tryVerify(function() { return cards.count === 5 })
+      tryVerify(function() {
+        for (var i = 0; i < list.length; i++) if (top.copiesOf(list[i]) !== 1) return false
+        return true
+      }, 2000, "a picture of every window, the ones off screen too")
+      compare(top.liveCopies(), 0, "none of them a live copy")
+    }
+
+    // From the finger's release to a centred card in one move: the view
+    // never turns back on the way, as the list's own flick did when its
+    // snap slid the nearest card to the centre afterwards.
+    function test_a_swipe_ends_on_a_centred_card_in_one_move() {
+      openWith(fiveWindows())
+      var cards = cardsList()
+      tryVerify(function() { return cards.count === 5 && cards.currentItem !== null })
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000)
+      swipeLeft(25, 8, 0)
+      // Sampled each frame until it rests: never back, and never slower
+      // and then faster again (a second move starting as the first ends).
+      var last = cards.contentX, started = false, slowed = false, turns = 0, restarts = 0, trace = []
+      for (var i = 0; i < 60; i++) {
+        wait(16)
+        var moved = cards.contentX - last
+        trace.push(Math.round(moved))
+        if (moved < -0.5) turns++
+        if (moved > 2) {
+          if (started && slowed) restarts++
+          started = true
+          slowed = false
+        } else if (started && moved < 0.5) {
+          slowed = true
+        }
+        last = cards.contentX
+      }
+      if (turns || restarts) console.log("steps per 16 ms: " + trace.join(" "))
+      compare(turns, 0, "the view never moved back")
+      compare(restarts, 0, "and never stopped and set off again")
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "on a centred card")
+    }
+
+    // A fast flick carries past the next card; a finger that rests before
+    // it lifts throws nothing, and the nearest card is the one.
+    function test_a_flick_carries_and_a_rested_finger_does_not() {
+      openWith(fiveWindows())
+      var cards = cardsList()
+      tryVerify(function() { return cards.count === 5 && cards.currentItem !== null })
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000)
+      swipeLeft(45, 5, 0)                     // 225 px at about 2800 px/s
+      verify(cards.currentIndex >= 2, "a fast flick goes on past the next card: " + cards.currentIndex)
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "and ends centred")
+
+      sw.close()
+      openWith(fiveWindows())
+      cards = cardsList()
+      tryVerify(function() { return cards.count === 5 && cards.currentItem !== null })
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000)
+      swipeLeft(45, 8, 200)                   // a longer drag at the same speed, then the finger rests
+      compare(cards.currentIndex, 1, "a drag that ends in a rest goes no further than the nearest card")
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "centred")
+    }
+
+    // A finger put down on a gliding list stops it there.
+    function test_a_finger_stops_the_glide() {
+      openWith(fiveWindows())
+      var cards = cardsList()
+      tryVerify(function() { return cards.count === 5 && cards.currentItem !== null })
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000)
+      swipeLeft(45, 5, 0)
+      wait(48)
+      var y = overlay.height / 2, x = overlay.width / 2
+      var t = touchEvent(overlay.contentItem)
+      t.press(0, overlay.contentItem, x, y).commit()
+      var held = cards.contentX
+      wait(300)
+      verify(Math.abs(cards.contentX - held) < 1, "the view stays where the finger caught it")
+      t.release(0, overlay.contentItem, x, y).commit()
+    }
+
     function test_closing_a_window_keeps_the_place() {
       var a = fakeWindow.createObject(top, { appId: "a" }), b = fakeWindow.createObject(top, { appId: "b" }),
           c = fakeWindow.createObject(top, { appId: "c" }), d = fakeWindow.createObject(top, { appId: "d" })
