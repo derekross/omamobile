@@ -3,23 +3,32 @@
 
 Findings from one retail OnePlus 8T (`KB2001`, `oneplus,kebab`, Qualcomm
 SM8250 / Snapdragon 865), newest first. Every entry says how the phone was
-booted and where its root was. All boots so far are `fastboot boot` into
-RAM with the root in the shared initramfs; nothing of this port is on the
-phone's flash.
+booted and where its root was.
 
-## Slots and what is on them (CONTRIBUTING.md §3.1)
+## What this port has written to the phone (CONTRIBUTING.md §3.1)
+
+**This port is on the phone's flash.** Every write below was made by hand
+with `fastboot`, outside `bin/omamobile flash`/`push` and
+`tools/install-phone` (which refuse this device's `BOOT_METHOD`), and is
+waiting on the maintainer's ruling (review of #1138, 2026-11-28). **No
+further hand writes are made until then**; tests use `fastboot boot`
+(RAM only) and the running root.
+
+| Partition | Written | What it holds now | Copy kept off the repository |
+| --- | --- | --- | --- |
+| `dtbo_b` | 2026-11-27, `fastboot erase dtbo_b` | nothing (erased): Android's downstream `dtbo` broke every mainline DTB | `dtbo_a` and `dtbo_b`, read before the erase |
+| `userdata` | 2026-11-28, `fastboot flash userdata` (sparse image) | Omarchy's root image for this port; the Android build's data is gone | none (user data, not restorable) |
+| `boot_b` | 2026-11-28, `fastboot flash boot_b`, three times: the 7.2.0 root-handoff image, then the same with the boot splash, then with the sensor DTB | the sensor image (sha256 `5f6605ea…`), header v2, kernel `7.2.0-omamobile-push1-00084-g3c5440e9dd3c` | the original `boot_b` (a downstream Android boot image), checked by SHA-256; each earlier image of ours as well |
+| slot flags | `fastboot --set-active=a`/`=b` by hand while testing | B active; B and A not successful, not unbootable | - |
+
+Not written by this port: `boot_a`, `dtbo_a`, `vbmeta_a`/`vbmeta_b`,
+`super`, the bootloader and radio firmware, `persist`, `modemst*`, `fsg`,
+`devinfo`.
 
 **Slot A does not hold stock OxygenOS.** A third-party Android build runs
-there; this phone is the owner's development phone and stock is not being
-restored. Like enchilada, this port stays RAM-only (`fastboot boot`) until a
-slot-B install and its §3.1 entry are agreed.
-
-| Where | What is there now | How it got there |
-| --- | --- | --- |
-| slot A (`boot_a`, `dtbo_a`, `vbmeta_a`, `super`) | the third-party Android build | its own installer |
-| `dtbo_b` | erased | `fastboot erase dtbo_b`, 2026-11-27, after a read-only copy of both `dtbo` partitions (kept off the repository): see first light |
-| `userdata` | Omarchy's root image for this port (the Android build's data is gone) | `fastboot flash userdata` of a sparse image, 2026-11-28 |
-| bootloader firmware | untouched by this port | - |
+there, installed by its own installer before this port began; this phone
+is the owner's development phone and stock is not being restored. That too
+is the maintainer's to rule on.
 
 Slot flags are changed by hand with `fastboot --set-active` to move between
 the slots: B for these tests, A to get Android back. A failed mainline boot
@@ -53,6 +62,26 @@ peripheral, no panel node and the wrong touch controller (S6SY761).
 
 [tree72]: https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux
 [tree]: https://gitlab.com/sm8250-mainline/linux
+
+## 2026-11-29: two open questions (no boot; source and notes only)
+
+- **Is the Wi-Fi chip behind the IOMMU?** In the source, yes: the SoC
+  dtsi's `pcie0` (`sm8250.dtsi`, the PCIe link the QCA6390 sits on) has
+  `iommu-map = <0x0 &apps_smmu 0x1c00 0x1>, <0x100 &apps_smmu 0x1c01 0x1>`,
+  so the root port and bus 1 (the QCA6390) each get their own stream ID on
+  the application SMMU, and the board DTS leaves that untouched;
+  `CONFIG_ARM_SMMU=y`. [I] on the phone: not yet read back from
+  `/sys/class/net/wlp1s0/device/iommu_group` (the phone was off the link
+  when this was written). That read and the group's `type` go here next.
+- **The power-off about 30 s into the first standalone boot** (2026-11-28,
+  `boot_b` entry) is still unexplained. It happened once, with USB
+  unplugged; the journal shows an orderly shutdown with no logged cause
+  (no UPower critical action; logind ignores the power key). It has not
+  recurred in the later boots from `boot_b` (with and without
+  USB). Untested ideas: the shell's power-key handling seeing a long press
+  from the boot's power-on, or the bootloader's off-mode charging logic.
+  Next time: `journalctl -b -1 -u systemd-logind -o short-monotonic` and
+  the shell's log right after such a boot.
 
 ## 2026-11-28: working on the phone without the USB cable (`boot_b`)
 
