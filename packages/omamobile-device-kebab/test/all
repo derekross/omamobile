@@ -47,6 +47,35 @@ awk '/date -Is > "\$marker"/{m=NR} /echo start > "\$r\/state"/{s=NR} END{exit !(
 ! grep -q '| head -1' bin/omamobile-kebab-firmware
 grep -qF 'losetup -d "$l" 2>/dev/null || :' bin/omamobile-kebab-firmware
 echo ok hang-marker
+# venus goes in whole (one firmware request); a split image found installed
+# makes the unit run again
+grep -q 'squash "$tmp/new/venus.mbn"' bin/omamobile-kebab-firmware
+grep -q 'mdt_whole "$dest/venus.mbn"' bin/omamobile-kebab-firmware
+grep -q 'rm -f "$dest"/venus.b\[0-9\]\[0-9\]' bin/omamobile-kebab-firmware
+t=$(mktemp -d)
+awk '/^mdt_whole\(\) \{/,/^firmware_complete\(\) \{/' bin/omamobile-kebab-firmware | sed '$d' > "$t/funcs.sh"
+python3 - "$t" <<'PY'
+import struct, sys
+d = sys.argv[1]
+# ELF32 header + 3 program headers: segment 0 inside the file, segments 1
+# and 2 in .b01 and .b02 at offsets past its end
+hdr = bytearray(52 + 3 * 32)
+hdr[:4] = b"\x7fELF"; hdr[4] = 1
+struct.pack_into("<I", hdr, 28, 52)
+struct.pack_into("<HH", hdr, 42, 32, 3)
+segs = [(0, len(hdr)), (0x200, 5), (0x300, 7)]
+for i, (off, fs) in enumerate(segs):
+    struct.pack_into("<8I", hdr, 52 + 32 * i, 1, off, 0, 0, fs, fs, 0, 0)
+open(d + "/x.mbn", "wb").write(hdr)
+open(d + "/x.b00", "wb").write(hdr)
+open(d + "/x.b01", "wb").write(b"AAAAA")
+open(d + "/x.b02", "wb").write(b"BBBBBBB")
+PY
+bash -c '. "$1/funcs.sh"; cd "$1"; ! mdt_whole x.mbn; squash x.mbn; mdt_whole x.mbn' _ "$t"
+[ ! -e "$t/x.b00" ] && [ ! -e "$t/x.b01" ] && [ ! -e "$t/x.b02" ]
+python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); sys.exit(0 if b[0x200:0x205]==b"AAAAA" and b[0x300:0x307]==b"BBBBBBB" and len(b)==0x307 else 1)' "$t/x.mbn"
+rm -rf "$t"
+echo ok venus-whole
 # the sensor daemons and their dependencies come in a later version
 ! grep -qE 'hexagonrpcd|omamobile-autorotate|iio-sensor-proxy' PKGBUILD
 echo ok sensors

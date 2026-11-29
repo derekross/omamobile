@@ -40,9 +40,56 @@ part() {  # the block device of a GPT partition by name
   done
   return 1
 }
+# mdt_whole NAME.mbn: 0 when every segment's data is inside the file itself
+# (one firmware request loads it), 1 when it needs its .bNN files
+mdt_whole() {
+  python3 - "$1" <<'PY'
+import struct, sys
+b = open(sys.argv[1], "rb").read()
+phoff, = struct.unpack_from("<I", b, 28)
+size, num = struct.unpack_from("<HH", b, 42)
+for i in range(num):
+    _, off, _, _, filesz, _, _, _ = struct.unpack_from("<8I", b, phoff + i * size)
+    if filesz and off + filesz > len(b):
+        sys.exit(1)
+PY
+}
+# squash NAME.mbn: put each .bNN segment into NAME.mbn at its file offset
+# (pil-squasher's layout); the .bNN files then go. qcom-iris loads its
+# firmware from the video device's open(), inside that open's path lookup,
+# whose 40-symlink budget every firmware request (four paths, each through
+# /lib -> usr/lib) shares: the split venus image needs 11 requests, and its
+# last segment failed with ELOOP. Whole, it is one request.
+squash() {
+  python3 - "$1" <<'PY'
+import os, struct, sys
+mbn = sys.argv[1]
+b = open(mbn, "rb").read()
+phoff, = struct.unpack_from("<I", b, 28)
+size, num = struct.unpack_from("<HH", b, 42)
+segs = [struct.unpack_from("<8I", b, phoff + i * size) for i in range(num)]
+out = bytearray(max([len(b)] + [s[1] + s[4] for s in segs]))
+out[:len(b)] = b
+for i, (_, off, _, _, filesz, _, _, _) in enumerate(segs):
+    if not filesz or off + filesz <= len(b):
+        continue
+    part = "%s.b%02d" % (mbn[:-4], i)
+    data = open(part, "rb").read()
+    if len(data) != filesz:
+        sys.exit("%s: %d bytes, the header says %d" % (part, len(data), filesz))
+    out[off:off + filesz] = data
+open(mbn + ".whole", "wb").write(out)
+os.replace(mbn + ".whole", mbn)
+for i in range(num):
+    part = "%s.b%02d" % (mbn[:-4], i)
+    if os.path.exists(part):
+        os.remove(part)
+PY
+}
 firmware_complete() {
   local n
   for n in a650_zap "${names_modem[@]}"; do [[ -s $dest/$n.mbn ]] || return 1; done
+  mdt_whole "$dest/venus.mbn"
 }
 sensors_complete() {
   [[ -s $sensors/sensors/sns_reg.conf && -s $sensors/sensors/sns_reg_version &&
@@ -113,6 +160,7 @@ if ((need_fw)); then
     cp "$f" "$tmp/new/$n.mbn"
     for b in "${f%.*}".b[0-9][0-9]; do cp "$b" "$tmp/new/$n.${b##*.}"; done
   done
+  squash "$tmp/new/venus.mbn" || { say "could not join venus.mbn's segments"; exit 1; }
 
   logical vendor_a
   dump.erofs --cat --path=/firmware/a650_zap.mdt "$loop" > "$tmp/new/a650_zap.mbn"
@@ -124,6 +172,8 @@ if ((need_fw)); then
   [[ -s $tmp/new/a650_zap.mbn ]] || { say "no a650_zap.mdt in vendor_a"; exit 1; }
 
   install -d "$dest"
+  # venus is whole now: segment files an older version left would be stale
+  rm -f "$dest"/venus.b[0-9][0-9]
   install -m644 "$tmp"/new/* "$dest/"
   say "installed $(ls "$tmp/new" | wc -l) files into $dest"
 fi
