@@ -130,7 +130,7 @@ fi
 
 if ((need_sensors)); then
   # Built beside the destination and moved into place, so hexagonrpcd never
-  # serves half a tree. The layout is hexagonrpcd's (packages/hexagonrpcd).
+  # serves half a tree. The layout is hexagonrpcd's (hexagonrpc, #931).
   s=$sensors.new
   rm -rf "$s"
   mkdir -p "$s/sensors" "$s/socinfo" "$s/dsp"

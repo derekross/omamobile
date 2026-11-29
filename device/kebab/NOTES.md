@@ -212,7 +212,12 @@ DSP's files, `hexagonrpcd-sdsp` and `iio-sensor-proxy` start, and
 modules, into `updates/`), `omamobile-device-kebab` 0.1.8 (sensor files at
 boot, the udev rule, `hexagonrpcd-sdsp` enabled) and
 `omamobile-autorotate` (split out of `omamobile-sensors` 0.2.4: the Pixels'
-proxy conflicts with iio-sensor-proxy, auto-rotate does not). The kernel
+proxy conflicts with iio-sensor-proxy, auto-rotate does not). **Since
+2026-11-29 (review of #1138)** that packaging is being split up:
+`hexagonrpcd` comes from #931's `hexagonrpc` (our `sns_reg_version` patch
+to follow on it), the `omamobile-sensors` split is a PR of its own, the
+driver and its node move to the kernel fork, and the device package keeps
+only the file staging until those land (0.1.11). The kernel
 warnings at boot (`clk_core_disable` from udev workers) were there before
 the driver, 17 per boot.
 
@@ -227,7 +232,7 @@ the driver, 17 per boot.
   that driver's parsing, ported to mainline as an out-of-tree module (same
   binding; child nodes renamed without unit addresses, as the driver
   matches on the name's start).
-- **hexagonrpcd** (`packages/hexagonrpcd`) serves
+- **hexagonrpcd** (then `packages/hexagonrpcd`, 0.4.0 with two patches) serves
   `/usr/share/qcom/sm8250/OnePlus/kebab` (its own guess from the device
   tree), filled read-only from the phone: `sensors/config` from `odm_a`'s
   `/etc/sensor/config` (the 8T's configs are on `odm`, not `vendor`),

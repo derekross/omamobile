@@ -36,9 +36,8 @@ grep -q '((retry)) && rm -f "$marker"' bin/omamobile-kebab-firmware
 awk '/date -Is > "\$marker"/{m=NR} /echo start > "\$r\/state"/{s=NR} END{exit !(m && s && m < s)}' bin/omamobile-kebab-firmware
 ! grep -q '| head -1' bin/omamobile-kebab-firmware
 echo ok hang-marker
-grep -q 'IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"' udev/81-omamobile-kebab-sensors.rules
-grep -q "ACCEL_MOUNT_MATRIX" udev/81-omamobile-kebab-sensors.rules
-grep -q "hexagonrpcd-sdsp.service" PKGBUILD
+# the sensor daemons and their dependencies come in a later version
+! grep -qE 'hexagonrpcd|omamobile-autorotate|iio-sensor-proxy' PKGBUILD
 echo ok sensors
 echo ok firmware
 python3 -c 'import json,sys; v=json.load(open("shell/bar-cutout.json")); sys.exit(0 if isinstance(v.get("left"), (int, float)) and v["left"] > 0 else 1)'
