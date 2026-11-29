@@ -123,11 +123,27 @@ Signs of a bad boot:
   mounts and the initramfs stays up with SSH.
 
 Nothing is written in a bad boot (the root is never mounted), and `boot_a`
-boots from ABL have not shown it. The common factor of UFS and the display
+boots from ABL didn't show it until 2026-11-29 (below). The common factor of UFS and the display
 failing together points at something shared: RPMh votes, the interconnect,
 or the clocks ABL leaves running after its fastboot screen. The bad boot
 of 2026-11-12 was sent within seconds of fastboot appearing, so the time
 spent in fastboot is not the whole story.
+
+**2026-11-29: bad boots from `boot_a` (ABL), not RAM boots, five in a
+row** (`7.3.0-rc6-omamobile-crypt1-gf3a11a5f5062`, `androidboot.mode=normal`,
+the fingerprint runbook's reboots, FINGERPRINT-PLAN §8.5). Restarts tried:
+one `systemctl reboot`, two sysrq `b` from the initramfs with the encrypted
+root still locked, and one cold start (Power held until off); one clean
+boot came between the first and the second. UFS was fine in all of them
+(`scsi host0` at 7-8 s, no link errors), and `msm` initialized at 22-37 s.
+The panel failed later: either its init (`sending COMPRESSION_MODE failed:
+-110`, `sending dcs data c3 00 failed: -110`) at about 96-106 s, black
+screen, or no init error and then `frame done timeout` from about 120 s,
+with noise on the panel. Blanking and unblanking fb0 in the initramfs did
+not bring the panel back (`intf1 ctl start interrupt wait failed`). The
+boot after the owner's restart, following a few minutes in the bad state,
+was clean. The phone had just run the shell's test suite for about 25
+minutes. So it isn't only RAM boots, and not only after fastboot.
 
 - **To do:** compare a good and a bad boot's `dmesg` (ufshcd and DPU probe
   times, `sync_state` messages, which clocks and regulators are on);
