@@ -6,6 +6,16 @@ cmp reboot-to.c ../../device/kebab/initramfs/reboot-to.c
 cmp reboot ../../device/kebab/reboot
 sh -n reboot
 echo ok wrapper
+# the storage rules: every LUN, by the kernel's PARTNAME, and the
+# NV_PARTS list exactly as the descriptor has it
+r=udev/10-omamobile-storage.rules
+grep -q 'KERNEL=="sda", MODE="0000"' $r
+grep -q 'KERNEL=="sd\[a-f\]\[0-9\]\*", ENV{PARTNAME}!="userdata", ENV{UDISKS_IGNORE}="1"' $r
+! grep -v '^#' $r | grep -q ID_PART_ENTRY_NAME
+nv=$(sed -n 's/^NV_PARTS="\(.*\)"$/\1/p' ../../device/kebab/device.conf | tr ' ' '|')
+[ -n "$nv" ] && grep -qF "ENV{PARTNAME}==\"$nv\", RUN+=\"/usr/bin/blockdev --setro \$devnode\"" $r
+grep -q '10-omamobile-storage.rules' PKGBUILD
+echo ok storage-rules
 echo ok sources
 for f in ucm2/OnePlus/kebab/kebab.conf ucm2/OnePlus/kebab/HiFi.conf; do
   [ -s "$f" ] || { echo "missing $f"; exit 1; }

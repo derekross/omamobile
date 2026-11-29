@@ -40,6 +40,9 @@ package() {
     "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
   install -Dm644 "$startdir/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # The storage guard, continued in Arch (CONTRIBUTING.md 3.2)
+  install -Dm644 "$startdir/udev/10-omamobile-storage.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/10-omamobile-storage.rules"
   # The phone's own firmware from its Android partitions, at boot
   install -Dm755 "$startdir/bin/omamobile-kebab-firmware" \
     "$pkgdir/usr/bin/omamobile-kebab-firmware"
