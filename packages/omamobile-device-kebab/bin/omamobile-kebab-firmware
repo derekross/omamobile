@@ -99,7 +99,7 @@ if ((need_fw)); then
   mkdir "$tmp/modem"
   mount -t vfat -o ro,nodev,nosuid,noexec "$modem" "$tmp/modem"
   for n in "${names_modem[@]}"; do
-    f=$(find "$tmp/modem" -maxdepth 2 -iname "$n.mdt" | head -1)
+    f=$(find "$tmp/modem" -maxdepth 2 -iname "$n.mdt" -print -quit)
     [[ -n $f ]] || { say "no $n.mdt on modem_a"; exit 1; }
     cp "$f" "$tmp/new/$n.mbn"
     for b in "${f%.*}".b[0-9][0-9]; do cp "$b" "$tmp/new/$n.${b##*.}"; done
