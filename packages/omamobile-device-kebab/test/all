@@ -28,6 +28,14 @@ grep -q "mount -t vfat -o ro" bin/omamobile-kebab-firmware
 grep -q "debugfs -R \"rdump /sensors/registry/registry" bin/omamobile-kebab-firmware
 grep -q "sensors_complete" bin/omamobile-kebab-firmware
 echo ok sensor-files
+# the remote processor starts run under a synced hang marker, cleared by --retry
+grep -q '^marker=$state/kebab-remoteproc-start-started' bin/omamobile-kebab-firmware
+grep -q 'date -Is > "$marker"' bin/omamobile-kebab-firmware
+grep -q 'sync -f "$marker"' bin/omamobile-kebab-firmware
+grep -q '((retry)) && rm -f "$marker"' bin/omamobile-kebab-firmware
+awk '/date -Is > "\$marker"/{m=NR} /echo start > "\$r\/state"/{s=NR} END{exit !(m && s && m < s)}' bin/omamobile-kebab-firmware
+! grep -q '| head -1' bin/omamobile-kebab-firmware
+echo ok hang-marker
 grep -q 'IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"' udev/81-omamobile-kebab-sensors.rules
 grep -q "ACCEL_MOUNT_MATRIX" udev/81-omamobile-kebab-sensors.rules
 grep -q "hexagonrpcd-sdsp.service" PKGBUILD

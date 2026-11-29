@@ -13,12 +13,21 @@
 # Run at boot by omamobile-kebab-firmware.service; each part does nothing
 # when its files are already there. linux-firmware supplies the rest
 # (a650_sqe.fw, a650_gmu.bin, ath11k). Nothing of it is in the repository.
-#   omamobile-kebab-firmware [--force] [DEST [SENSORS_DEST]]
+# Starting a remote processor that came up before its firmware was there is
+# the one step that touches hardware, so it runs under a hang marker
+# (CONTRIBUTING.md 3.4): written and synced before the first start, removed
+# after the last. If the phone hangs there, the next boot finds the marker
+# and skips the starts (the files are still installed); after checking that
+# boot's log, "omamobile-kebab-firmware --retry" clears it and tries again.
+#   omamobile-kebab-firmware [--force|--retry] [DEST [SENSORS_DEST]]
 #   (DEST default: the firmware dir; SENSORS_DEST: hexagonrpcd's directory,
 #   or DEST/hexagonfs when only DEST is given, so a test leaves the system be)
 set -euo pipefail
-force=0
+force=0 retry=0
 [[ ${1:-} == --force ]] && { force=1; shift; }
+[[ ${1:-} == --retry ]] && { retry=1; shift; }
+state=/var/lib/omamobile
+marker=$state/kebab-remoteproc-start-started
 dest=${1:-/usr/lib/firmware/qcom/sm8250/OnePlus/kebab}
 if [[ -n ${1:-} ]]; then sensors=${2:-$dest/hexagonfs}; else sensors=/usr/share/qcom/sm8250/OnePlus/kebab; fi
 names_modem=(adsp cdsp slpi venus)
@@ -43,7 +52,7 @@ sensors_complete() {
 need_fw=1 need_sensors=1
 ((!force)) && firmware_complete && need_fw=0
 ((!force)) && sensors_complete && need_sensors=0
-if ((!need_fw && !need_sensors)); then say "already installed"; exit 0; fi
+if ((!need_fw && !need_sensors)); then say "already installed"; ((retry)) || exit 0; fi
 
 tmp=$(mktemp -d)
 loops=()
@@ -167,8 +176,24 @@ fi
 # Remote processors that came up before their firmware was there (only for
 # the system's firmware directory: a test DEST leaves the running phone alone)
 [[ $dest == /usr/lib/firmware/qcom/sm8250/OnePlus/kebab ]] || exit 0
+((retry)) && rm -f "$marker"
+if [[ -e $marker ]]; then
+  say "the last remote processor start ($(cat "$marker" 2>/dev/null)) never finished; not starting any this boot"
+  say "after checking the previous boot's log, retry with: omamobile-kebab-firmware --retry"
+  exit 0
+fi
+todo=()
 for r in /sys/class/remoteproc/remoteproc*; do
   [[ $(cat "$r/state" 2>/dev/null) == offline ]] || continue
   [[ $(cat "$r/firmware" 2>/dev/null) == qcom/sm8250/OnePlus/kebab/* ]] || continue
+  todo+=("$r")
+done
+((${#todo[@]})) || exit 0
+mkdir -p "$state"
+date -Is > "$marker"
+sync -f "$marker" 2>/dev/null || sync
+for r in "${todo[@]}"; do
   echo start > "$r/state" 2>/dev/null && say "started $(cat "$r/name")" || say "$(cat "$r/name") did not start"
 done
+rm -f "$marker"
+sync -f "$state" 2>/dev/null || sync
