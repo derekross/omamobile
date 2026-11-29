@@ -124,7 +124,11 @@ Backups (off-repo, they hold the IMEI):
 - **The reference: `~/android/reference/hotdog/nv-2026-11-14`** (`modemst1`,
   `modemst2`, `fsg`, `fsc`, `oem_stanvbk`, `oem_dycnvbk`, `persist`, each
   checked against a second read on the phone). Every check before radio work
-  is against this set. Our boots since have kept these partitions `ro`.
+  is against this set. Our boots since have kept these partitions `ro`,
+  with one exception found on 2026-11-29: `persist` was mounted writable
+  once, most likely around 11-15, by something not yet known. Its files are
+  unchanged; only its superblock's mount count and times differ
+  (SENSORS-PLAN R4, the NV check after it).
 - Before it: `~/android/reference/hotdog/partitions` (2026-10-31 23:30). It
   was taken after the first MSM restore (2026-10-31, OxygenOS 10.0.14) and
   before the second (2026-11-01, about 12:30; BRINGUP-M1 "Slots"), and
