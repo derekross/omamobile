@@ -54,15 +54,50 @@ through the PM8150B Type-C port (role switch, FSA4480 mux), Adreno 650,
 QCA6390 Wi-Fi and Bluetooth, the remoteprocs. The same tree carries the
 OnePlus 8 Pro (`sm8250-oneplus-instantnoodlep.dts`).
 
-`tools/build-kebab-kernel` fetches mainline `v7.2` from GitHub and only
-the tree's commits since then from its own (slow) server, appends
-`device/kebab/dts/omamobile.dtsi` to the board DTS, and builds `defconfig`
-+ `kernel/configs/omamobile.config` + `device/kebab/kernel.config` in an
-arm64 container. It reports any option that comes out different from
-what the fragment asks.
+**The kernel tree is our fork** (since 2026-11-29; review of #1138):
+[`oianmol/linux-omamobile`, branch `kebab-sm8250-7.2`, tag
+`kebab-v1-20261129`][fork] (`7921e86b51b6`). Its base is one commit holding
+the sm8250 tree's `sm8250-7.2.0_git20261010` exactly (tag commit
+`3c5440e9dd3c`, tree `08923486dac3`: the base commit's tree id is the
+tag's), and on top, upstream-style and signed off:
 
-`device/kebab/dts/omamobile.dtsi` holds our one change: `pd-disable` on
-the Type-C connector (2026-11-28 entry).
+1. `arm64: dts: qcom: sm8250-oneplus-kebab: run the Type-C port without PD`
+   (`pd-disable` and the `typec-power-opmode` TCPM needs with it; the
+   2026-11-28 entries);
+2. `soc: qcom: add the OnePlus sensor hardware table in SMEM`
+   (`CONFIG_QCOM_OPLUS_SENSOR_DEVINFO`, the sensors entry below);
+3. `arm64: dts: qcom: sm8250-oneplus-kebab: describe the sensor hardware
+   table` (the board's `oplus,sensor-devinfo` node).
+
+Nothing of the kernel or the device tree is in this repository; the
+kernel's options are `defconfig` + `kernel/configs/omamobile.config` +
+`device/kebab/kernel.config`. Built so far with GCC 13 in an arm64 Ubuntu
+24.04 container (the project's pinned clang is an x86-64 build):
+
+```
+git clone -b kebab-v1-20261129 https://github.com/oianmol/linux-omamobile linux-kebab
+cd linux-kebab        # on a case-sensitive file system
+make ARCH=arm64 O=$OUT defconfig
+scripts/kconfig/merge_config.sh -m -O $OUT $OUT/.config \
+  <repo>/kernel/configs/omamobile.config <repo>/device/kebab/kernel.config
+make ARCH=arm64 O=$OUT olddefconfig
+make ARCH=arm64 O=$OUT -j8 Image.gz qcom/sm8250-oneplus-kebab.dtb modules
+```
+
+Checked against what ran before (2026-11-29): the fork's DTB decompiles
+identically to the one on `boot_b` (which carried the same changes as an
+appended DTS fragment), and its `.config` differs only by
+`CONFIG_QCOM_OPLUS_SENSOR_DEVINFO=m`. A `fastboot boot` of it (RAM only;
+`7.2.0-omamobile-push1-g7921e86b51b6`, the `boot_b` image with only the
+kernel replaced) reached the session with no failed units; the in-tree
+driver filled SMEM item 130 at 5.5 s, the accelerometer and proximity
+sensor registered, and the six `clk_core_disable` warnings were the same
+as on `boot_b`'s kernel.
+
+Until 2026-11-29 this repository built the kernel itself
+(`tools/build-kebab-kernel`, which fetched the tags unpinned and appended
+`device/kebab/dts/omamobile.dtsi`, and built the sensor driver out of tree
+from `device/kebab/kernel/`).
 
 Until 2026-11-27 the kernel was the [sm8250-mainline tree][tree]'s
 `sm8250/v6.13`, with a copy of its DTS; that DTS had USB as a plain
@@ -70,6 +105,7 @@ peripheral, no panel node and the wrong touch controller (S6SY761).
 
 [tree72]: https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux
 [tree]: https://gitlab.com/sm8250-mainline/linux
+[fork]: https://github.com/oianmol/linux-omamobile/tree/kebab-v1-20261129
 
 ## 2026-11-29: haptics (`boot_b`, Arch root on `userdata`)
 
@@ -246,7 +282,9 @@ changed.
 
 ## 2026-11-28: building the boot image from the repository
 
-The boot image no longer needs hand steps:
+The boot image no longer needs hand steps. (Since 2026-11-29 the kernel
+builds from the fork instead of `tools/build-kebab-kernel`; see "Where
+the kernel and device tree come from". The other two steps are unchanged.)
 
 ```
 tools/build-kebab-kernel                                   # OUT=out/kebab/kernel
@@ -332,7 +370,7 @@ proxy conflicts with iio-sensor-proxy, auto-rotate does not). **Since
 2026-11-29 (review of #1138)** that packaging is being split up:
 `hexagonrpcd` comes from #931's `hexagonrpc` (our `sns_reg_version` patch
 to follow on it), the `omamobile-sensors` split is a PR of its own, the
-driver and its node move to the kernel fork, and the device package keeps
+driver and its node are in the kernel fork, and the device package keeps
 only the file staging until those land (0.1.11). The kernel
 warnings at boot (`clk_core_disable` from udev workers) were there before
 the driver, 17 per boot.

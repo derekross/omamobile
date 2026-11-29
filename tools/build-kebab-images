@@ -7,7 +7,7 @@
 # keep refusing the phone). Offsets, page size and the command line come
 # from device/kebab/device.conf; the kernel, DTB and initramfs from a
 # kernel build directory:
-#   tools/build-kebab-kernel                    -> KERNEL_OUT
+#   the kernel fork, built (device/kebab/NOTES.md) -> KERNEL_OUT
 #   DEVICE=kebab KERNEL_OUT=... bin/omamobile initramfs
 #   KERNEL_OUT=... tools/build-kebab-images     -> KERNEL_OUT/images/boot.img
 # mkbootimg.py is the pinned one (tools/toolchain.lock), fetched on its own
