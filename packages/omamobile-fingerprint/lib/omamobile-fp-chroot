@@ -78,6 +78,7 @@ fp_device() {
   c=$(tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null || true)
   case $c in
     *google,zumapro-tegu*) echo tegu ;;
+    *google,zumapro-stallion*) echo stallion ;;
     *google,gs201-panther*) echo panther ;;
     *) echo cheetah ;;
   esac
@@ -106,6 +107,17 @@ case $DEVICE in
     # ("On: WxH@Hz") and captures at pointer down, so the circle comes first
     PANEL=1080x2424 PANEL_HZ=120 PANEL_STATE="On: 1080x2424@120" LHBM_FIRST=1
     PANEL_NAME=google-tg4c MAP_STORES=1 ;;
+  stallion)
+    # the Pixel 10a: the 9a's HAL family and Rust KeyMint against g7b.app,
+    # its STAEA panel (the bootloader's "google-staea", driven by
+    # panel-google-tg4c at 120 Hz like the 9a's) and FocalTech touchscreen
+    # (focaltech_ft3658's FT3683U); Trusty's stores as block devices, as on
+    # the 9a
+    TA=g7b.app
+    KEYMINT=/vendor/bin/hw/android.hardware.security.keymint-service.rust.trusty
+    PANEL=1080x2424 PANEL_HZ=120 PANEL_STATE="On: 1080x2424@120" LHBM_FIRST=1
+    PANEL_NAME=google-staea MAP_STORES=1
+    TOUCH_NAME="FocalTech FT3683U" ;;
   panther)
     # the Pixel 7: the 7 Pro's TA and HALs (its vendor image ships the same
     # files), its own panel (ABL's exynos_drm.panel_name) and touchscreen
@@ -115,7 +127,7 @@ case $DEVICE in
     PANEL=1080x2400 PANEL_HZ=60 PANEL_STATE=on LHBM_FIRST=0
     PANEL_NAME=sdc-s6e3fc3-p10 MAP_STORES=0
     TOUCH_NAME="FocalTech FT3658" ;;
-  *) echo "omamobile-fp: unknown device '$DEVICE' (cheetah, tegu, panther)" >&2; exit 1 ;;
+  *) echo "omamobile-fp: unknown device '$DEVICE' (cheetah, tegu, stallion, panther)" >&2; exit 1 ;;
 esac
 PANEL_NAME=${OMAMOBILE_FP_PANEL_NAME:-$PANEL_NAME}
 PROPS_DEVICE=${OMAMOBILE_FP_PROPS_DEVICE:-/usr/lib/omamobile-fp/props-$DEVICE.conf}

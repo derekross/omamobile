@@ -273,6 +273,16 @@ known_errors=(
   'cpu cpu[0-9]+: EM: invalid perf\. state'
   # the GPU's supply belongs to the ACPM firmware, not a Linux regulator
   'panthor .*no regulator \(mali\) found'
+  # zumapro (Pixel 9a, 10a): six pin controllers whose banks are EINT capable
+  # have no interrupt in the device tree, so their GPIO interrupts are not set
+  # up; nothing on these boards uses them
+  'samsung-pinctrl [0-9a-f]+\.pinctrl: irq number not available'
+  # zumapro: the USB-C port is a sink only (no VBUS source for host mode, as
+  # on the 7 Pro), and the MAX77779's TCPC driver asks for one all the same
+  'maxtcpc [0-9]+-0025: Failed to get vbus regulator handle'
+  # the ST54L reports an RF field (RF_FIELD_INFO_NTF, 0x107), a notification
+  # the kernel's NCI core logs instead of handling
+  'nci: nci_ntf_packet: unknown ntf opcode 0x107'
   # ABL appends console=null; no GPT auto-mounting on these phones
   'Warning: unable to open an initial console'
   "systemd-gpt-auto-generator' failed"
