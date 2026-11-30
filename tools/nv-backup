@@ -58,6 +58,19 @@
 # partitions are regular files); NV_CHUNK_BS and NV_CHUNK_BLOCKS, dd's block
 # size and blocks per chunk (default 1048576 and 8); NV_RETRY_DELAY, seconds
 # between tries (default 2).
+#
+# It runs on Linux and macOS: the associative arrays need bash 4 or newer
+# (macOS's /bin/bash is 3.2, so it re-runs itself under a newer bash from
+# PATH or Homebrew), and on this computer it uses only what BSD and GNU
+# tools share: no "chmod --", no "stat -c", and wc's counts are read as
+# numbers (BSD pads them with spaces).
+if ((BASH_VERSINFO[0] < 4)); then
+  for b in $(type -ap bash) /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    [[ -x $b ]] && "$b" -c '((BASH_VERSINFO[0] >= 4))' 2>/dev/null && exec "$b" "$0" "$@"
+  done
+  printf 'nv-backup: needs bash 4 or newer, and this is bash %s (on macOS: brew install bash)\n' "$BASH_VERSION" >&2
+  exit 1
+fi
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 ROOT=$PWD
@@ -83,6 +96,8 @@ while (($#)); do
   shift
 done
 [[ $mode == list || -n $dir ]] || die "usage: tools/nv-backup [-d CODENAME] DIR | --check DIR | --list"
+# BSD chmod takes no "--", so DIR never starts with "-"
+[[ $dir != -* ]] || dir=./$dir
 
 # The default runs through bash, so a bundle whose files lost their
 # execute bit in a download still works
@@ -138,6 +153,8 @@ for p in $nv_parts $extra_parts; do
   seen+="$p "
   parts+=("$p")
 done
+# A file's size in bytes (BSD stat has no -c; wc -c reads it on both)
+bytes() { local n; n=$(wc -c < "$1") && echo $((n)); }
 is_nv() { [[ " $nv_parts " == *" $1 "* ]]; }
 
 if [[ $mode == list ]]; then
@@ -233,7 +250,7 @@ if [[ $mode == check ]]; then
   differ=()
   for p in "${parts[@]}"; do
     want=$(grep -E "^[0-9a-f]{64}  $p\\.img\$" "$dir/SHA256SUMS" | cut -d' ' -f1 || true)
-    if [[ $(wc -w <<<"$want") != 1 ]]; then
+    if (($(wc -w <<<"$want") != 1)); then
       is_nv "$p" || { note "$p: not in this backup (copied, may change)"; continue; }
       die "$dir/SHA256SUMS needs one '<sha256>  $p.img' line"
     fi
@@ -264,7 +281,7 @@ else
   mkdir -m 700 -- "$dir"
   existed=0
 fi
-chmod 700 -- "$dir"
+chmod 700 "$dir"
 umask 077
 # A failed run removes only what it wrote (and the directory, if it made
 # it), so running it again with the same DIR is safe
@@ -290,7 +307,7 @@ for p in "${parts[@]}"; do
     for ((n = 1; ; n++)); do
       # dd opens if= read-only; one chunk streams to this computer
       if phone "dd if=$R/dev/$d bs=$chunk_bs skip=$((off / chunk_bs)) count=$chunk_blocks iflag=fullblock status=none" > "$part" &&
-         [[ $(stat -c %s -- "$part") == "$want" ]]; then
+         [[ $(bytes "$part") == "$want" ]]; then
         break
       fi
       ((n < tries)) || die "reading $p at byte $off failed $tries times; nothing is kept. Check the USB cable and run again; if it keeps happening, ask"
@@ -301,7 +318,7 @@ for p in "${parts[@]}"; do
   done
   rm -f -- "$part"
   ((retried == 0)) || note "$p: $retried chunk read(s) failed and were read again"
-  got=$(stat -c %s -- "$img")
+  got=$(bytes "$img")
   [[ $got == "$size" ]] || die "$p.img is $got bytes, the partition $size; nothing is kept: run again"
   copy=$(sha256sum < "$img" | cut -d' ' -f1)
   on_phone=$(phone_sha "$d") || die "can't read $p's SHA-256 on the phone; nothing is kept: run again"
@@ -332,15 +349,15 @@ printf '%s\n' "${sums[@]}" > "$dir/SHA256SUMS"
   echo "checked: $nv_parts"
   echo "copied, may change: ${extra_parts:-none}"
 } > "$dir/NV-BACKUP"
-chmod 700 -- "$dir"
-chmod 600 -- "$dir"/*
+chmod 700 "$dir"
+chmod 600 "$dir"/*
 (cd "$dir" && sha256sum -c --quiet --strict SHA256SUMS) || die "$dir doesn't check against its own SHA256SUMS"
 # Verified: from here on nothing may remove it (a closed stdout during the
 # banner below must not take a good backup with it)
 trap - EXIT
 
 say "Backup done: $dir"
-note "$(wc -l < "$dir/SHA256SUMS") partitions, each verified against the phone; SHA256SUMS, partitions.txt, NV-BACKUP"
+note "$(($(wc -l < "$dir/SHA256SUMS"))) partitions, each verified against the phone; SHA256SUMS, partitions.txt, NV-BACKUP"
 cat <<EOF
 
   $(printf '\e[1;31mThis backup is private.\e[0m') It holds this phone's IMEI, serial numbers and

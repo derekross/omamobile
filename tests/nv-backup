@@ -17,7 +17,8 @@
 # partition on UFS_RW, a descriptor that isn't data); a copy that differs
 # from the phone; --check (SAME, a changed NV_BACKUP_EXTRA partition only
 # reported, a changed NV partition failing, a damaged local copy); and the
-# tool run from a release bundle, with the bundle's device.conf.
+# tool run from a release bundle, with the bundle's device.conf; and a
+# backup and --check with BSD tools (macOS's chmod, stat and wc).
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 SRC=$PWD
@@ -337,3 +338,34 @@ out=$("$bd/tools/nv-backup" "$t/from-bundle" 2>&1) || fail "the bundled tool tak
 if out=$("$bd/tools/nv-backup" -d cheetah "$t/from-bundle-2" 2>&1); then fail "the bundled tool refuses another device"; fi
 grep -c 'is for testdev, not cheetah' <<<"$out" >/dev/null || fail "says the bundle is for another device: $out"
 pass "the bundled tool reads the bundle's device.conf"
+
+# --- With BSD tools (macOS) on this computer ---------------------------------------
+# Stand-ins that behave like macOS's: chmod refuses "--", stat has no -c,
+# and wc pads its counts with spaces. A backup and --check still work.
+bsd=$t/bsd-bin
+mkdir -p "$bsd"
+real_chmod=$(command -v chmod) real_stat=$(command -v stat) real_wc=$(command -v wc)
+cat > "$bsd/chmod" <<SH
+#!/bin/bash
+for a; do [[ \$a != -- ]] || { echo "chmod: --: No such file or directory" >&2; exit 1; }; done
+exec $real_chmod "\$@"
+SH
+cat > "$bsd/stat" <<SH
+#!/bin/bash
+for a; do [[ \$a != -c ]] || { echo "stat: illegal option -- c" >&2; exit 1; }; done
+exec $real_stat "\$@"
+SH
+cat > "$bsd/wc" <<SH
+#!/bin/bash
+$real_wc "\$@" | sed 's/^ */       /'
+SH
+chmod +x "$bsd"/*
+[[ $(PATH=$bsd:$PATH wc -l <<<x) == "       1" ]] || fail "the wc stand-in pads its count as BSD's does"
+out=$(PATH=$bsd:$PATH "$r/tools/nv-backup" -d testdev "$t/nv-bsd" 2>&1) || fail "a backup with BSD tools: $out"
+[[ $(wc -l < "$t/nv-bsd/SHA256SUMS") == 7 ]] || fail "a backup with BSD tools copies seven partitions"
+[[ $(stat -c %a "$t/nv-bsd") == 700 ]] || fail "with BSD tools the backup directory is mode 700"
+for f in "$t/nv-bsd"/*; do [[ $(stat -c %a "$f") == 600 ]] || fail "with BSD tools ${f##*/} is mode 600"; done
+grep -c '    7 partitions, each verified' <<<"$out" >/dev/null || fail "with BSD tools the count reads as a number: $out"
+out=$(PATH=$bsd:$PATH "$r/tools/nv-backup" -d testdev --check "$t/nv-bsd" 2>&1) || fail "--check with BSD tools: $out"
+grep -c "NV partitions match" <<<"$out" >/dev/null || fail "--check with BSD tools matches: $out"
+pass "a backup and --check with BSD tools (macOS): no chmod --, no stat -c, padded wc counts"
