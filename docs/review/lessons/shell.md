@@ -3,6 +3,84 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1262. A phone tool that makes its own device node is checked for the
+  mount it makes it on, because `/run` is `nodev` in our initramfs and on the
+  root.** Main's `tools/mark-slot-b` puts its block node in
+  `/run/omamobile-mark-slot-b`; `initramfs/init` mounts `/run` `nosuid,nodev`
+  and systemd does the same, so the node can't be opened on any phone, and the
+  tool's fake-SSH test can't show it. A second Pixel 3a owner found it on a
+  first real run. *Check:* `git grep -n 'mknod' <head> -- tools bin packages`
+  and, for each, the directory it uses against `grep -n 'nodev'
+  initramfs/init` and `findmnt -no OPTIONS <dir>` on a systemd host; ask for a
+  test that runs the node step on a `nodev` tmpfs (`unshare -rm`, then `mount
+  -t tmpfs -o nodev`) and expects a refusal or the other path. Extends L-697
+  and L-454. *From:* #1070, round 73, 2026-11-29.
+- **L-1261. A message built from `${v:+...}${v:-...}` is read for the `:-`
+  half, which expands to the value itself when it is set.** #1069's "DNS to
+  <server>" line came out with the server twice, and its test matched the line
+  as a substring, so it passed. *Check:* `git diff <base> <head> | grep -n
+  '\${[a-z_]*:-[^}]*}'` next to a `:+` of the same name, run the line with the
+  variable set and empty, and ask the test to match the whole line. Extends
+  L-454. *From:* #1069, round 73, 2026-11-29.
+- **L-1260. A contributor's "I'll turn my local override off for that boot" is
+  read for every line of the package file the override shadows, and a tool's
+  check of modprobe policy reads `modprobe -c`, not the files.** #282's author
+  unblocked `max77759_charger` through a same-named file in `/etc/modprobe.d`,
+  which replaces every line of husky's `omamobile-max77759.conf`, and that
+  file also blacklists `tcpci_maxim`, which the host-mode tool checks
+  separately. The tool's own "is the charger blocked" check greps both
+  modprobe directories, so the package's shadowed `/usr/lib` file still
+  satisfies it. *Check:* `git show
+  origin/main:packages/omamobile-device-<x>/vendor/modprobe.d/<file>` for
+  every line, and ask for `modprobe -c | grep` of each module and `lsmod` from
+  the boot the go covers; ask for the tool's check to read `modprobe -c`.
+  Extends L-609, L-810 and L-867. *From:* #282, round 72, 2026-11-29.
+- **L-1259. A function that starts returning a new kind of string is grepped
+  for every caller, render tests behind a switch included.** #1158 made
+  `cellularIcon()` return `cell-bars:N` for a drawn stand-in, and five UI
+  places were updated, but `test/bar-render.qml` (run only with
+  `OMAMOBILE_BAR_RENDER`) still put it into a text glyph. *Check:* `git grep
+  -n '<function name>(' <head> -- packages` for every caller, and for each one
+  that feeds `text:`, say whether it draws the new form. Extends L-955 and
+  L-462. *From:* #1158, round 72, 2026-11-29.
+- **L-1258. A `cacheBuffer` raised so that every delegate exists up front is
+  priced in the delegate's heaviest resource times the most windows a phone
+  keeps open.** #1152's `pitch * 12` makes about 25 cards at open, each with a
+  full-window capture buffer, where the default made a handful; the
+  description measured up to five windows. *Check:* for a `cacheBuffer` or
+  `reuseItems` change, name what each delegate holds (a capture, an image, a
+  process), estimate it at the reference phone's resolution, and put a memory
+  read with many windows open into the phone test. Extends L-1109 and C-65.
+  *From:* #1152, round 72, 2026-11-29.
+- **L-1257. A tool that starts sourcing a helper is run from a bundle-shaped
+  folder, and every open PR whose test copies that tool alone is run on a
+  scratch merge once it lands.** #1137's `tools/lib/out-dir.sh` is the
+  bundle's first file two levels deep: `bundle-manifest`, `install-phone`, the
+  external installer's `is_path`, `release-upload`'s rsync and
+  `tools/release`'s extra-files reader each had to accept it, and only the
+  last needed a change. Once it was on main (`672314f8`), #1070's new bundle
+  case, which copies `tools/extract-vendor-firmware` alone into a scratch
+  folder, failed two checks on the merge while GitHub still showed
+  "mergeable". *Check:* `git show <head>:tools/<f>` for each of
+  `make-bundle`'s `provision_tools` into `<scratch>/bundle/tools/`, run each
+  tool's refusal four ways (by path, through `bash`, through a symlink, from
+  another directory) under `env -i`, and grep each reader's path rule, the
+  installer's `core/src/manifest.rs` included; after such a commit lands, `git
+  grep -n 'cp .*<tool>' <head> -- tests packages/*/test` in the open heads
+  that touch the tool, and run their suites on a scratch merge. Extends L-497,
+  L-421, L-195 and L-968. *From:* #1137, round 71, 2026-11-28, and #1070 with
+  `672314f8`, round 72, 2026-11-29.
+- **L-1256. Two open PRs that each change one condition of the same gesture
+  are run together on the phone, even when `merge-tree` is clean.** #1150
+  shortens the pill's hold to 200 ms, and #887 removes the 120 px route and
+  adds a slop; neither conflicts, and together they make the hold the only way
+  into recent apps, at a shorter wait, which neither PR's test or run covers.
+  *Check:* for a PR that edits a gesture's timer or threshold, `gh pr list
+  --search '<the handler or timer id>'` and grep the open heads' diffs of the
+  same file for `interval`, `threshold`, `slop` and the handler's other
+  branches; when two touch the same gesture, put the combined run into both
+  phone tests. Extends L-925 and L-104. *From:* #1150 with #887, round 71,
+  2026-11-28.
 - **L-1240. A QML "in view" check names the item it measures against.**
   `intro->mapToScene(QPointF(0, 0)).y() >= 0` in #1030's test only says the
   intro starts inside the window; the page sits under a title row, so a cut of
@@ -335,82 +413,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   tests set (`CONFIG_FILE`), list the blocks it skips, and ask the PR that
   edits one for a sysfs override and a case per branch, the old one included.
   Extends L-234 and L-454. *From:* #935, round 63, 2026-11-20.
-- **L-1017. A marker file that makes the lock path stand aside is checked for
-  every way its writer can die.** #932's "dark for the ear" marker is removed
-  in a Python `finally`, which SIGTERM skips, and `omamobile-keys
-  dark-unlocked` trusts the bare file. *Check:* for each `[[ -e <marker> ]] &&
-  exit 0` added before `omarchy-system-lock`, find the writer's signal
-  handlers and its start-up cleanup, and ask for a liveness check on the
-  reader's side. Extends L-161 and L-734. *From:* #932, round 63, 2026-11-20.
-- **L-1005. A "skip the expensive poll" fast path is walked against every duty
-  of the full poll, not only the one it is meant to save.** #915's quiet poll
-  saved the refusal checks and, with them, skipped the `suspend_stats` read
-  that is the daemon's documented fallback for an unannounced resume. *Check:*
-  list what the full iteration reads and does before the point the fast path
-  jumps past, mark each "still covered by" or "skipped", and for each skipped
-  one inject its event into the PR's own harness with the fast path active and
-  compare the reaction time on main and on the head. Extends L-715, L-573 and
-  L-468. *From:* #915, round 63, 2026-11-20.
-- **L-995. A delayed child start is injected with a `sitecustomize.py` on
-  `PYTHONPATH` that keys on `sys.argv[0]`.** #948's test starts Python tools
-  with its own environment, so a three-line `sitecustomize` outside the
-  worktree that sleeps only when `argv[0]` ends in the tool's name delayed
-  just the tool: main's test then failed with the reported return code and the
-  head passed, with neither file touched. *Check:* for a "the child wasn't
-  ready yet" fix, run base and head with the child's start delayed past the
-  old sleep, and compare the base's failure with the reported one by its
-  values. Extends L-706. *From:* #948, round 63, 2026-11-20.
-- **L-994. A script that restarts a unit is checked against that unit's own
-  start limits.** sddm ships `StartLimitBurst=2` in 30 s; the `systemctl
-  restart` of #947's default-on guard counts against it, so a restart right
-  after sddm's own two leaves the display manager stopped. *Check:* `systemctl
-  cat <target>` (or the package's unit file) for `StartLimit*`, `Restart=` and
-  `PartOf=` before accepting a script that restarts it. Extends L-174 and
-  L-670. *From:* #947, round 63, 2026-11-20.
-- **L-993. `n=$(grep -c PATTERN FILE)` in a `set -e` test ends the test
-  silently when the count is 0.** In #947 the assertion `(( n == 1 )) || fail
-  "..."` on the next line never ran: with the feature removed the suite exited
-  1 with no `not ok` line. *Check:* `grep -n '=\$(grep -c' <test>` in new test
-  code, and run the mutation that makes the count 0; ask for `|| true` inside
-  the substitution. Extends L-14 and L-41. *From:* #947, round 63, 2026-11-20.
-- **L-992. A watchdog that restarts a service "once per cooldown" is run
-  against a failure the restart doesn't cure, for an hour of its clock, and
-  the restarts are counted.** #947's guard bounds the rate (one per 600 s) and
-  its test asserts three restarts in 30 minutes as correct; the 300 s grace
-  applies only to the first, since the loop is seen again within seconds.
-  *Check:* feed the PR's own fake journal a loop of an hour, count the restart
-  calls and read each one's reason; ask for a per-boot cap and for what the
-  device is left with at the cap. Extends L-302 and L-377. *From:* #947, round
-  63, 2026-11-20.
-- **L-991. A guard written as a header is compiled alone and run against
-  made-up environments, and its "as written" branches get the inputs
-  canonicalisation would have changed.** #930's `home_guard.h` has no Qt in
-  it, so a five-line `main` and `env -i` cases showed that it refuses the real
-  home in every spelling, and where it disagrees with its own runner: a
-  `TMPDIR` through a symlink makes `test/all` refuse itself, and a
-  non-existent path with `..` in it passes. *Check:* for a path guard, list
-  which inputs are resolved and which are compared as text, then feed it a
-  symlinked parent and a `..` path for each text-compared one; a refusal test
-  in the committed suite uses a fixture outside a scratch `TMPDIR`, never the
-  real home. Extends L-454 and L-664. *From:* #930, round 63, 2026-11-20.
-- **L-990. A QML `Text` given a fixed height for N lines is sized `N *
-  Math.ceil(lineSpacing)`, and a probe counts `lineCount` at several font
-  sizes.** #894 reserved `Math.ceil(lineSpacing * 3)`; Qt lays each line out
-  at a whole pixel height, so at seven of ten sizes the third line no longer
-  fit and `maximumLineCount: 3` with `elide` silently showed two. The render
-  test checks button geometry only, and the request ("reserve three lines")
-  was ours. *Check:* copy the `Text` into a `qmltestrunner` case, set a string
-  long enough for N+1 lines, and read `lineCount` and `contentHeight` against
-  `height` at sizes 10 to 20 with the shell's font; ask the phone run for a
-  string that needs all N lines. Extends L-618 and L-229. *From:* #894, round
-  63, 2026-11-20.
-- **L-986. A test that identifies a process by a `/proc/<pid>/fd` link
-  compares paths the container spells differently.** #954's keeper check
-  wanted `fd/0` to read `/dev/ptmx`; in CI's container `/dev/ptmx` is a
-  symlink to `pts/ptmx`, the same pty reads `/dev/pts/ptmx`, and the test
-  failed every time there while passing on every desktop. *Check:* for a test
-  that reads `/proc/*/fd`, `/proc/*/exe` or `/dev` paths, run its scenario
-  once in the project container (no network, the scratch folder mounted
-  read-only) and print what it sees before blaming the code or the runner;
-  `bash -c 'exec 9<>/dev/ptmx; readlink /proc/$$/fd/9'` shows the two
-  spellings. Extends L-674 and L-454. *From:* #954, round 63, 2026-11-20.

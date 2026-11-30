@@ -3,6 +3,28 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1056. `status = "disabled"` on a Samsung pin bank node removes the bank
+  from the driver's view; it does not park its interrupts.** Kernel #273
+  disabled `&gpa8` "to hold the TCPC's interrupt inactive".
+  `samsung_banks_node_get()` iterates available children only, so the bank
+  logs "Missing node for bank gpa8 - invalid DTB" and registers its GPIO chip
+  without a node, and `dtbs_check` says nothing. *Check:* `grep -n -B10
+  'status = "disabled"' <board files> | grep '&gp[a-z][0-9]* {'`; compare with
+  the merged same-SoC sibling's bank, and ask for the dmesg line. Extends
+  L-306 and L-239. *From:* kernel #273, round 63, 2026-11-20.
+- **L-1022. `DTC_FLAGS_<board> += -@` is a size change on boards with a
+  bootloader limit.** Kernel #249's Makefile line grew one board's DTB by 37 %
+  (106 to 145 kB). *Check:* build the board's DTB with and without the flag
+  using the build's own `dtc`, and put the two sizes in the review when the
+  device's notes mention a kernel or image size limit. *From:* kernel #249,
+  round 63, 2026-11-20.
+- **L-1010. A userspace frequency floor is checked against the thermal cap in
+  the governor's range code.** For #922's devfreq `min_freq`,
+  `devfreq_get_freq_range()` clamps the minimum to the maximum, so the cooling
+  device wins. *Check:* read the range function on the published branch for
+  which of QoS min and max wins, and find the board's cooling map for the
+  device; for cpufreq the same question is `freq_qos`. *From:* #922, round 63,
+  2026-11-20.
 - **L-997. New `dev_pm_ops` in a shared driver are read hook by hook for what
   runs before the board test.** Kernel #267's suspend hook gated its float
   step on the husky table but disabled the guard work for every board, and its
@@ -388,26 +410,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   the core completes requests from it (`ntf.c`, `rsp.c`); prefer leaving the
   request pending until the notification arrives. Extends L-61. *From:* kernel
   #131, round 29.
-- **L-330. A board that reuses a shared pin group for a different part
-  inherits the reference phone's pulls.** Panther's touch node uses gs201's
-  `ts_irq` (`PULL_NONE`, cheetah's), while Google's `gs201-panther-touch.dtsi`
-  overrides `&ts_irq` to pull-up for the FT3658. *Check:* for each shared
-  pinctrl label a board PR references, `grep -n '&<label> {'` in the device's
-  stock touch, common and board dtsi files; an override goes in the board DTS,
-  never in the shared group. Extends L-75 and the tegu GPA5 pull gotcha.
-  *From:* kernel #134, round 29.
-- **L-329. Before telling a contributor that a controller DMAs, read the board
-  node in our DT and the driver's DMA condition.** gs201's USI SPI nodes have
-  no `dmas`, so `spi-s3c64xx` runs in polling mode (`polling` is set when the
-  node has no `dmas` property); stock adds `dmas` in its board files. For a
-  DMA-safe buffer inside a struct on arm64, `____cacheline_aligned` (64 bytes)
-  is below `ARCH_DMA_MINALIGN` (128): suggest `__aligned(ARCH_DMA_MINALIGN)`.
-  *Check:* `dmas` in our board's node, the driver's `can_dma` path, then the
-  alignment macro. See C-20. *From:* kernel #109 and #133, round 29.
-- **L-308. An out-of-tree module installed under `updates/` disappears with
-  every kernel push.** #136's runbook put a regulator module in
-  `/usr/lib/modules/$(uname -r)/updates`, and the charger and TCPC wait for
-  that regulator through DT supply links, so the next `push` boots without
-  them. *Check:* grep runbooks for `updates/`, trace the DT consumers of the
-  module's nodes, and require the runbook to say what boots without it and to
-  reinstall it after each `push`. *From:* #136, round 28.

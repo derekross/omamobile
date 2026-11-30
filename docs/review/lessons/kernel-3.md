@@ -3,6 +3,29 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-330. A board that reuses a shared pin group for a different part
+  inherits the reference phone's pulls.** Panther's touch node uses gs201's
+  `ts_irq` (`PULL_NONE`, cheetah's), while Google's `gs201-panther-touch.dtsi`
+  overrides `&ts_irq` to pull-up for the FT3658. *Check:* for each shared
+  pinctrl label a board PR references, `grep -n '&<label> {'` in the device's
+  stock touch, common and board dtsi files; an override goes in the board DTS,
+  never in the shared group. Extends L-75 and the tegu GPA5 pull gotcha.
+  *From:* kernel #134, round 29.
+- **L-329. Before telling a contributor that a controller DMAs, read the board
+  node in our DT and the driver's DMA condition.** gs201's USI SPI nodes have
+  no `dmas`, so `spi-s3c64xx` runs in polling mode (`polling` is set when the
+  node has no `dmas` property); stock adds `dmas` in its board files. For a
+  DMA-safe buffer inside a struct on arm64, `____cacheline_aligned` (64 bytes)
+  is below `ARCH_DMA_MINALIGN` (128): suggest `__aligned(ARCH_DMA_MINALIGN)`.
+  *Check:* `dmas` in our board's node, the driver's `can_dma` path, then the
+  alignment macro. See C-20. *From:* kernel #109 and #133, round 29.
+- **L-308. An out-of-tree module installed under `updates/` disappears with
+  every kernel push.** #136's runbook put a regulator module in
+  `/usr/lib/modules/$(uname -r)/updates`, and the charger and TCPC wait for
+  that regulator through DT supply links, so the next `push` boots without
+  them. *Check:* grep runbooks for `updates/`, trace the DT consumers of the
+  module's nodes, and require the runbook to say what boots without it and to
+  reinstall it after each `push`. *From:* #136, round 28.
 - **L-307. A per-function object diff ends each function at its symbol size
   and normalises absolute branch targets.** With inline alternatives, arm64's
   readl replacement pool sits after the last function in `.text`, so new
@@ -409,30 +432,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   0.98 ms of slack, not 2.46 ms. *Check:* the vendor function with the panel
   driver's `underrun_param`, DSC and lane rate, at every rate. Extends L-61.
   *From:* kernel #88, round 22.
-- **L-211. A board that names one panel for a model shipped with several
-  needs the identification path.** Tegu's connector lists three panels chosen
-  by ABL's `panel_name`, with different rate-switch sequences. *Check:* the
-  device's `*-connector.dtsi` and `BUILD.bazel` panel list; ask owners for the
-  panel name, and gate commands in userspace where the kernel can't read the
-  ID. Extends L-117 and L-169. *From:* kernel #90, round 22.
-- **L-212. A panel backlight's range matches the vendor's brightness
-  capability.** #89 exposed 0-4095 with a 4095 default; Google's normal range
-  ends at 3628, and 0x0FFF is HBM2, pushed on the first wake. *Check:*
-  `brightness_capability` and `default_brightness` in the vendor panel file
-  against the driver's `max` and default. *From:* kernel #89, round 22.
-- **L-213. A driver that changes PMIC or charger state on userspace request
-  restores it at `.shutdown` and reads it back at probe.** #92's inhibit
-  survived reboot, and probe's "auto" default made `auto` a no-op. *Check:*
-  for every write path, what the next boot finds and how userspace undoes it.
-  *From:* kernel #92, round 22.
-- **L-350. A flag that hands off ownership is set under the lock its
-  consumer holds, after rechecking completion.** #152's first "abandon" flag
-  was set outside `rx_lock`, so an answer drained just before the timeout
-  still leaked the slot. *Check:* for any timed-out-request cleanup, find the
-  lock the completion path holds and the order of check and set. *From:*
-  kernel #152, 2026-10-31.
-- **L-351. A helper node under `/chosen` fails dtbs_check.** dtschema's
-  `chosen.yaml` allows only `framebuffer*` and `pinctrl-N` children (#154's
-  `panel`). *Check:* run dt-validate on the DTB for any node a PR adds under
-  `/chosen`; a node at the root validates, and fw_devlink still skips it.
-  *From:* kernel #154, 2026-10-31.

@@ -1,8 +1,99 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Review lessons: The gates themselves (part 2 of 3)
+# Review lessons: The gates themselves (part 2 of 4)
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-953. A local gate run mounts `origin/main`'s tools, not the shared
+  clone's working tree, and the export needs `kernel/configs/` beside
+  `tools/`.** The clone's checked-out `main` was behind and its
+  `tools/kernel-pr-check` predated #851, so our gate failed kernel #266 on a
+  file CI had passed an hour before; with only main's `tools/` mounted,
+  `--build` then stopped at "the kernel config doesn't configure", which reads
+  like a PR or base fault. *Check:* before the container run, `git -C <clone>
+  diff --stat origin/main -- tools kernel/configs`; if it isn't empty, `git
+  archive origin/main tools kernel | tar -x` into the review's own folder and
+  mount that. Extends L-30, L-41 and L-145. *From:* kernel #266 and #261,
+  round 62, 2026-11-18.
+- **L-952. A picture added under `docs/screenshots/` is grepped for a
+  document that uses it, and compared with the head it sits on.** Main has
+  documentation pictures there, so the directory alone doesn't make a picture
+  review evidence; #895's and #892's five were linked only from the PR bodies,
+  and #951's showed a layout from two weeks before its head, which
+  `tools/pr-check` passes. *Check:* `git grep -n '<basename>' <head> --
+  '*.md'`; no hit means "attach it to the PR"; otherwise compare one visible
+  detail with the file it illustrates. Extends L-682. *From:* #895, #892 and
+  #951, rounds 62 and 63, 2026-11-20.
+- **L-946. A "this test now bites" answer is checked by repeating last
+  round's mutation, not by reading the new case.** Round 61 found that `if
+  false` in place of #860's supply-name check left the suite green; the reply
+  added a fixture line, and the same mutation then failed with a named case.
+  *Check:* keep the exact mutation from the round that found the gap (the
+  `sed` line) in the review file, and run it again on the new head before
+  writing "met". Extends L-419 and L-183. *From:* #860, round 62, 2026-11-18.
+- **L-942. A change to `tools/phone-smoke`'s guard rows is run on a fake root
+  shaped like the reference phone: `sda` at `ro` 0, the device package's
+  installed `device.conf`, and a release on each slot.** #714's stricter row
+  passed its own test and CI, and on a Pixel-shaped root it failed a healthy
+  slot B phone on the main disk, failed a slot A release on its own boot
+  images, and passed a writable `boot_b` on slot A that main refuses. *Check:*
+  build the fixture from `initramfs/init`'s whole-disk comment and
+  `device/cheetah/device.conf`, run main's and the head's tool with
+  `--slot-from`, and compare the storage row for slot A, slot B and the other
+  slot's image writable. Extends L-685, L-8 and L-145. *From:* #714, round 61,
+  2026-11-18.
+- **L-912. A new `source=` URL or host is verified by hash in review and then
+  reported as a decision about the host, not about the hash.** #697's forge
+  archive and both of #888's sources matched their sums, so the code is
+  pinned; what the maintainer decides is whether the build machine fetches
+  from that host nightly and what a regenerated archive does to the publish.
+  *Check:* `git grep -n '<host>' origin/main -- 'packages/*/PKGBUILD' rootfs
+  tools` for whether the host is new; download each source into its own empty
+  scratch folder, compare the sum, delete; say whether the file is a signed
+  release or a forge-generated archive, and what fails, and for whom, when the
+  sum stops matching. Extends L-333, L-512 and L-420. *From:* #697 and #888,
+  round 61, 2026-11-18.
+- **L-896. A rewrite of a value a gate decides on, or of a matcher, is proved
+  by running old and new over one generated corpus aimed at the boundaries,
+  not by its own test list.** For #884 that was 4,000 seeded files around the
+  64-byte window, NULs and newlines (0 differences, then the selected `case`
+  arm under two locales); for #906 both scanners, extracted with `git show
+  <rev>:<tool>`, read 19,137 lines, and the removed values were all
+  timestamps. *Check:* extract both forms, generate inputs from the grammar's
+  pieces that straddle every boundary the comment names, and compare value and
+  decision; for a matcher require that what was removed is within the exempt
+  set and what was added is what the description names, and lift any cap on
+  printed findings (`tools/release` shows the first 40) in the extracted copy;
+  then run the PR's suite with the base's tool to see the new case fail.
+  Extends L-145, L-155 and L-636. *From:* #884 and #906, rounds 61 and 63,
+  2026-11-20.
+- **L-895. A change to a download path gets a five-row table before anything
+  else: host and URL, pinned version and sum, fetch options, when the sum is
+  checked, and what is consumed afterwards, each on the base and on the head;
+  and each checksum line is deleted once to see a test fail.** On #883 the
+  table showed a moved, unchanged URL and a check that only got earlier, and
+  both deletions failed the suite, which let a download-path PR merge quickly.
+  *Check:* `git diff base...head | grep -n 'https\?://\|sha256\|SUM='`, then
+  the table, then one mutation per verification line. Extends L-632 and L-145.
+  *From:* #883, round 61, 2026-11-18.
+- **L-894. A "message only" change to a refusal is confirmed by running the
+  base's tool through the head's suite and reading which checks fail.** #882's
+  suite takes the tool's path from a variable; with main's tool four checks
+  failed, all about the refusal's text, which showed in one run that the
+  decision paths were untouched and that the new checks bite. *Check:* where a
+  suite takes the tool's path from a variable, run it with `git show
+  <base>:<tool>` saved to scratch; where it doesn't, copy the base's tool over
+  the merge's in a scratch worktree, run, and restore. Extends L-145 and
+  L-454. *From:* #882, round 61, 2026-11-18.
+- **L-891. When a build moves its inspection from the published artifact to
+  the artifact's source, ask what still ties the two together, and delete that
+  line to see whether a test notices.** #876 pointed the root image's smoke
+  test at `rootfs.img` and left the `.img.zst` with `sha256sum -c` against a
+  checksum taken from the same file and `zstd -t`; removing `zstd -t` left
+  `tests/build-rootfs` green. *Check:* for each artifact a build publishes,
+  name the check that reads its content and the bytes its verdict covers;
+  where the verdict is about another file, ask for a compare (`zstd -dc A |
+  cmp - B` needs no disk) and a fixture case for it. Extends L-422, L-635 and
+  L-684. *From:* #876, round 61, 2026-11-18.
 - **L-890. A tool that gains a delete in a shared cache or state folder is
   checked against every test that runs the real tool without redirecting that
   folder.** #875 added a removal from `$ALARM_CACHE/pkg`;
@@ -304,101 +395,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   'error while loading shared libraries'`, and compare the install step's
   package versions in a passing and a failing run. Extends L-42. *From:* #131,
   #136, #137, #138, round 28.
-- **L-310. #129's prebuilt option check can't see a behaviour-only change.**
-  #135 changed the fingerprint bridge's scaling and call order with no new
-  option, so its test passed with main's stale prebuilt. *Check:* rebuild the
-  base source and confirm it matches the installed prebuilt byte for byte,
-  then build the head and confirm the hashes differ; better, have the Makefile
-  embed the source's sha256 and `test/all` compare it. Extends L-268. *From:*
-  #135, round 28.
-- **L-309. `dt-validate` runs on the host from a scratch venv when the
-  container has no dtschema.** `python3 -m venv $S/venv && $S/venv/bin/pip
-  install dtschema` gave working `dt-mk-schema` and `dt-validate`. *Check:*
-  build the DTB in the container, validate base and head on the host, and feed
-  a known failure to prove the validator bites; that turns "bindings unchecked
-  until CI" into a local check. Extends L-103 and L-156. *From:* kernel #98,
-  round 27.
-- **L-293. An empty diff is checked for empty inputs.** Comparing the gs201
-  DTBs before and after kernel #123 with the host's `dtc` printed no
-  difference, because the host has no `dtc` and both sides decompiled to
-  nothing. *Check:* confirm each side of a comparison is non-empty (or use the
-  build's own `scripts/dtc/dtc`) before reading "no change". Extends L-102.
-  *From:* kernel #123, 2026-10-28.
-- **L-288. A stack with several tops is gated once on a combined commit.**
-  Combine the heads with `git merge-tree --write-tree` and `commit-tree` into
-  one commit (the gate skips merge commits in its commit checks) and gate
-  that, which covers how the tops interact; gate the landing PR on its own
-  too, since its DTB differs. Extends L-196. *From:* the tegu stack, round 26.
-- **L-281. A re-push can leave CI at `action_required`, so "rebased, CI should
-  be green" means nothing until the run is approved.** #79's re-push sat with
-  no checks reported. *Check:* `gh run list --branch <head>` on every
-  follow-up round, and say in the draft that the maintainer will approve the
-  run. Extends L-59 and L-38. *From:* #79, round 26.
-- **L-271. An AI author address on an early commit of a squash-merged PR lands
-  on main as `Co-authored-by:`,** even after later commits fix the identity,
-  and `tools/pr-check` checks only `Signed-off-by:`. *Check:* `git log
-  --format='%an <%ae>' base..head` on omamobile PRs; ask for a
-  self-squash or strip the trailer at merge. *From:* #98, round 25.
-- **L-262. An AGENTS or CONTRIBUTING line links only tracked files.** #125
-  linked `docs/HANDOFF.md`, which doesn't exist, and a script under the
-  gitignored `logs/`. *Check:* `git ls-files --error-unmatch <path>` for every
-  path the line names; `tools/pr-check` could do this for both files. *From:*
-  #125, round 25.
-- **L-246. A base build is asked only for targets the base has, with `make
-  -k`, and a stopped base build is reported, never hidden.** On kernel #108
-  the gate asked the base for a new board's DTB it had no source for; make
-  stopped and `|| true` hid it, so how far the base got depended on `-j`,
-  existing warnings on unbuilt boards (husky's eUSB2 supplies) read as new,
-  and a message the new board's siblings already carry (`soc_id`) counted as
-  new. *Check:* a new board's messages are compared with its siblings' at the
-  base. Fixed in `tools/kernel-pr-check` (#119) and at the cause (kernel
-  #121). Extends L-30. *From:* kernel #108, 2026-10-28.
-- **L-247. Normalise `adrp` symbol labels and trailing blanks before naming
-  changed functions.** `llvm-objdump -r` labels an `adrp` page with whichever
-  symbol starts it, so any layout shift renames it: #94's first diff named
-  five untouched functions. *Check:* `/adrp/ s/ <[^>]*>//; s/[[:space:]]+$//`
-  in the normaliser. Extends L-153. *From:* kernel #94, round 23.
-- **L-30. A gate failure can be the tool's own.** `tools/kernel-pr-check`
-  compared device-tree warnings with their line numbers, so a PR that added
-  two comment lines above an existing warning failed as if it were new
-  (fixed 2026-10-22: positions are stripped). *Check:* reproduce any gate
-  failure by hand before blaming the PR, and report a tool fault as a
-  finding for the maintainer. *From:* kernel #11, round 2.
-- **L-38. "No checks reported" is not a pass.** A pull request pushed
-  before a CI workflow reached its base branch never ran it. *Check:*
-  compare the push time with the workflow commit; until CI runs, call its
-  checks (`dtbs_check`, the package suites) unchecked. *From:* kernel #10,
-  #12.
-- **L-40. Tools resolve their path arguments before they `cd`.** Our own
-  `kernel-pr-check` changed into `-C` and then passed the same relative path
-  on, so CI's `-C linux` looked for `linux/linux` and failed every kernel
-  PR; a relative `--build` would have built, and deleted, inside the kernel
-  checkout. *Check:* call a tool from another directory with relative
-  arguments, as CI does, and test that once. *From:* #30, kernel #12.
-- **L-41. A gate that wraps another tool must show why that tool failed.**
-  Filtering a sub-tool's output to its `not ok` lines hid a `cd` error, so
-  CI failed with no reason. *Check:* when a CI failure has no `not ok` line,
-  reproduce it the way the workflow runs it before blaming the PR (L-30).
-  *From:* #30, kernel #12.
-- **L-42. A package test that fails on a PR that doesn't touch the package
-  is reproduced on main first.** #24's red CI was a race in
-  `omamobile-shell`'s portal test (a log read then truncated, losing a line
-  written between), and a retry block that exited silently. *From:* #24,
-  round 3.
-- **L-59. "No checks reported" can mean CI is waiting for approval.** A
-  first-time contributor's runs stop at `action_required` until the
-  maintainer approves them (`gh run list --status action_required`). Approve,
-  then judge (extends L-38). *From:* kernel #18-#31.
-- **L-60. Mesa changes are checked through the generated packers.** Mesa has
-  no package test, so CI's green says nothing about it: run `gen_pack.py` on
-  each touched `vN.xml` before and after, and grep every caller of a changed
-  builder. *From:* #32.
-- **L-64. A package file `cmp`-tested against cheetah's copy can carry
-  checks the original lacks.** felix's test caught `HandlePowerKey=poweroff`;
-  cheetah's own test passed with it. *Check:* mutation-test the original too,
-  and give both packages the content checks. *From:* #33.
-- **L-69. Compare a renumbered or reworded patch series by the source it
-  produces.** Apply the old and the new series to two fresh copies of the
-  release and `diff -r` the trees: empty means the earlier review (and any
-  test of the earlier build) still applies (L-45 for package patches).
-  *From:* #32, round 2.

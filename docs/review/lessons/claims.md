@@ -3,6 +3,55 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1282. A "the run's build is byte for byte this PR" claim is checked over
+  every file the feature ships, not only the ones the claim names.** #931's
+  §8.5 named the bridge, the runner and the shell plugin, all identical at the
+  head; the same feature's `modprobe.d` options file lacked the
+  `app_signed_names` line that kernel #283's driver needs, so the run had been
+  on a driver without that check. *Check:* list the feature's files at the
+  head (`git diff --name-only origin/main...<head> | grep <feature>`), `git
+  rev-parse <tested commit>:<f> <head>:<f>` for each, and for any difference
+  name the behaviour it changes on each kernel the PR pairs with. Extends
+  L-131, L-646 and L-981. *From:* #931, round 73, 2026-11-29.
+- **L-1281. A firmware-name choice justified by "the vendor's value means X"
+  is read against the vendor's search loop, not only its table.** #1161's
+  comment said Google's `"NA"` SKU is the no-SKU value; `dhd_custom_google.c`
+  defines no-SKU as `"DEFAULT"`, and the choice was right only because
+  `dhd_get_platform_naming_for_nvram_clmblob_file()` tries the chip names
+  before the SKU-only one. The order also names the one fact still open (a
+  `_<chip>_<rev>` file would win). *Check:* fetch the vendor's naming function
+  on the device's branch, write out every candidate name in the order it is
+  tried for the phone's SKU and revision, and ask for the image's listing of
+  the names that would come first. Extends L-374 and L-943. *From:* #1161,
+  round 72, 2026-11-29.
+- **L-1280. A UI sentence that states what the system does is checked against
+  the system on main, and ordered after the PR that makes it true.** #1148's
+  heading says the DNS choice covers cellular, which on main is true of the
+  chosen provider and false of the carrier's server, still asked in the clear
+  until #1147 merges. *Check:* for each label or help text a PR adds that
+  names a behaviour ("covers", "always", "never", "only"), find the code on
+  main that does it and the open PR that changes it (`gh pr list --search
+  '<the noun>'`), and write the merge order into both reviews. Extends L-1183
+  and L-774. *From:* #1148 with #1147, round 71, 2026-11-28.
+- **L-1279. A contributor's accidental "without the fix" run is read as
+  evidence about main, and the review says which phones main leaves in that
+  state.** #837's author ran a build without the branch for three days and
+  recorded mobile data down for up to a night after IPv6-only reconnects; the
+  PR had been read for two rounds as a fix for the 9a, while main keeps such a
+  bearer on every phone that runs sitd, the 7 Pro included. *Check:* for any
+  "without it" report, find the code on main that produces the failure (`git
+  grep -n '<the log line>' origin/main`), list the device packages that start
+  that daemon, and move the PR's pending run up the maintainer's list
+  accordingly. Extends L-1128 and L-1235. *From:* #837, round 71, 2026-11-28.
+- **L-1278. A driver-specific meaning of "0" in a radio limit is read in that
+  driver before a "0 clears it" step is accepted.** #931's SAR daemon gives
+  Wi-Fi back with `iw ... set sar_specs power 0:0 1:0`; in ath10k that is "no
+  limit" only because `ath10k_mac_txpower_recalc()` tests `if (connected &&
+  ar->tx_power_2g_limit)`, while nl80211 itself treats the value as a power in
+  0.25 dBm. *Check:* for every "write 0 to undo" against a kernel interface,
+  `git grep -n '<limit field>' drivers/<the phone's driver>` and read the test
+  that applies it; name the drivers on which 0 would mean the lowest setting.
+  Extends L-61 and L-542. *From:* #931, round 71, 2026-11-28.
 - **L-1237. A descriptor set to `ram-only` turns "later writes go through the
   project's tools" into "no tool will write it", and the review says so.** On
   #993 the decision asked for project tools for every later `boot`/`userdata`
@@ -361,57 +410,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   section that keeps or breaks it, and say whether it merges now as interim
   text or is rewritten at the event. Extends L-774 and L-519. *From:* #843
   with ACTIVE-SLOT-PLAN, round 62, 2026-11-18.
-- **L-945. A merge that waits for "X is in a published package" is checked
-  against the published index, not against X's merge.** Kernel #259 waits for
-  device-panther 0.1.17 to be published; #827 merged at 02:06Z, and 13 hours
-  later the development index was still the one from the morning before, with
-  0.1.16. *Check:* fetch `<channel>/aarch64/omamobile.db` into an empty
-  scratch folder, `bsdtar -tf` it for the package, and read the
-  `Last-Modified` header; say the date in the review. Extends L-259 and L-590.
-  *From:* #788 with #827 and kernel #259, round 61, 2026-11-18.
-- **L-943. A firmware map "following the DTS" is checked against
-  `firmware-name` on the published branch and through the driver that builds
-  the request.** #714's `extract-vendor-firmware -d dipper` staged into
-  `qcom/sdm845/dipper/` while `github/omamobile` asks for
-  `qcom/sdm845/Xiaomi/dipper/`, and the README repeated the tool's paths as
-  the DTS's. On #917, btqca prefixes `qca/` to the DT's name and takes the
-  rampatch from its own table unless a second name is given, so two files
-  staged at the DT's literal path would never be opened; two more had no
-  `firmware-name` at all. *Check:* `git grep -n firmware-name github/omamobile
-  -- arch/arm64/boot/dts/<vendor>/<board>*` next to the tool's `MAP`, then
-  read the driver's `snprintf`/`request_firmware` for that property and its
-  default when the property is absent. Extends L-149, L-187 and L-242. *From:*
-  #714, round 61; #917, round 63, 2026-11-20.
-- **L-941. A draft kernel PR that says "nothing was built from this commit"
-  is checked against the device's notes on omamobile's main, and a commit
-  they pin is compared with the head by blob.** Kernel #249's body disclaims
-  any test, while `device/dipper/NOTES.md` records two RAM boots of the same
-  node and pins the PR at an older head; the dtsi blob was identical, so the
-  evidence carries and the message can cite it. *Check:* `git grep -n
-  '#<N>\|<file>' origin/main -- device/<codename>` in omamobile, then
-  `git rev-parse <pinned>:<file> <head>:<file>`. Extends L-106, L-373 and
-  L-131. *From:* kernel #249, round 61, 2026-11-18.
-- **L-939. An Omarchy patch tested on a phone that has not yet updated is
-  evidence for the legacy family, and a copy in `legacy-4.0.6/` is the sign.**
-  #879's run was on Omarchy 4.0.6-1 six days after stable moved to 4.5; the
-  4.5 patch that reaches release phones had not run anywhere. *Check:* read
-  `pacman -Q omarchy` in the PR's evidence against `rootfs/packages.pinned`;
-  any new file under `legacy-4.0.6/` is checked against AGENTS' rule for that
-  directory, and the 4.5 copy gets its own run. Extends L-555 and L-361.
-  *From:* #879, round 61, 2026-11-18.
-- **L-929. A data file's licence is read at the commit the PKGBUILD pins, not
-  on the default branch, and again when the pin moves.** #888's word list came
-  from a repository whose README said CC-BY-SA-3.0 at the pinned 2019 commit
-  and 4.0 from 2020; the PR cited 4.0. The pin then moved to the first commit
-  that states 4.0, and the unchanged sha256 was the proof that only the
-  provenance changed. *Check:* fetch the README or LICENSE and the file at
-  `<pinned commit>` into an empty scratch folder, grep the licence sentence
-  and compare the sum with the PKGBUILD's; when the cited licence appears only
-  later and the bytes are equal, ask for a pin at a commit that states it.
-  Extends L-221. *From:* #888, rounds 61 and 62, 2026-11-18.
-- **L-928. A patch that rewrites an upstream file is grepped for removed
-  copyright and author lines.** #888's patch 0005 replaced most of a GPL file
-  and dropped its three notices while 238 lines of the original remained.
-  *Check:* `grep -n '^-.*\(Copyright\|Author\|SPDX\|based on\)'
-  patches/*.patch`; any hit is a request to keep the notice and add to it.
-  Extends L-62 and L-221. *From:* #888, round 61, 2026-11-18.
