@@ -514,17 +514,31 @@ Same kernel. No change was needed for either.
   source. The pack is two cells in series: `voltage_now` reads about 8.0 V.
 - **Charging:** with the Type-C port online (`tcpm-source-psy`, 5 V,
   `current_max` 3 A from the laptop) the battery charges at about +376 mA,
-  about 3 W: the PM8150B's charger runs on the limits the bootloader left,
-  with no Linux driver.
-- **Not enabled on purpose:** `qcom_pm8150b_charger` (`CHARGER_QCOM_SMB5`)
-  is built and the OnePlus 8 Pro's DTS enables `&pm8150b_charger` with
-  `monitored-battery`, but the 8 Pro's battery is one cell and the 8T's is
-  two in series, and the 8T's board DTS leaves the node disabled. Driving
-  a charger that assumes one cell on a 2S pack isn't something to try
-  without the 8T's charging path written down first (the PM8150B, the
-  BQ25970 charge pump, and how the downstream kernel splits the work), so
-  faster charging waits for that. `qcom_fg` and `bq25970_charger` are
-  built but not loaded for the same reason.
+  about 3 W, on whatever the bootloader left set up, with no Linux charger
+  driver. Which chip does the charging under Linux is not measured yet.
+- **The 8T's charge path differs from the 8 Pro's** (corrected
+  2026-11-30: this entry first said the PM8150B charges and named a
+  BQ25970 in the path). In OnePlus's SM8250 kernel source, a two-cell
+  board suspends the PM8150B's own USB input (`oplus_battery_msm8250.c`):
+  stock still uses the PM8150B for Type-C, PD, charger-type detection and
+  its ADCs, but not to charge the battery. Normal charging and OTG go
+  through an MPS two-cell charger on I2C (0x5c) that OnePlus's driver and
+  device tree call the MP2650 (its comments also say MP2762A), which
+  mainline has no driver for; a DA9313 2:1 divider and the Warp (VOOC)
+  microcontroller sit on another I2C bus. The copy of the phone's own
+  `dtbo_b` read before it was erased describes the same parts. Neither
+  that device tree nor OnePlus's 8T device tree has a BQ25970 (that is
+  the 8 Pro's wireless charge pump).
+- **Not loaded on purpose:** `qcom_pm8150b_charger` (`CHARGER_QCOM_SMB5`),
+  `qcom_fg`, `bq25970_charger` and `bq25980_charger` are built, but none is
+  for hardware the 8T uses (OnePlus's kernel also disables the PM8150B's
+  fuel gauge on the 8T), and no node in the 8T's DTB enables them, so
+  nothing loads them. The 8T's board DTS leaves `&pm8150b_charger`
+  disabled. Enabling it as the 8 Pro's DTS does would turn back on the
+  input that OnePlus's kernel keeps suspended on a two-cell pack, with a
+  float voltage worked out for one cell, so it stays disabled on the 8T.
+  Faster charging waits for a written plan for the MP2650 and the
+  maintainer's review of it.
 
 Light/dark mode needs nothing device-specific: Omamobile's quick settings
 "Dark theme" tile switches between Omarchy's dark and light themes, and a
@@ -535,8 +549,9 @@ long press opens the theme switcher.
 Same kernel, with `SND_SOC_TFA987X`, `CHARGER_QCOM_SMB5`,
 `BATTERY_QCOM_FG`, `CHARGER_BQ25970` and `INPUT_AW8695_HAPTICS` added as
 modules (no MODVERSIONS, so they load into the running kernel of the same
-release; the charger, gauge and haptics are built, not yet tried, and
-`CHARGER_QCOM_SMB5` builds no module in this tree).
+release; the charger, gauge and haptics are built, not yet tried; see the
+battery entry, corrected 2026-11-30, for why the charger modules stay
+unloaded).
 
 - **Firmware.** The ADSP, CDSP, SLPI and venus images come from the
   phone's own `modem` partition (`/image/<name>.mdt` and `.bNN`), each
