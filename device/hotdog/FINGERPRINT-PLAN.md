@@ -678,11 +678,18 @@ journal; then the first unlock after the screen comes on works.
   `omamobile-shell` 0.2.161, local builds from the integration tree at
   `f9fb7320` (branch `oneplus-7t-pro` of
   [johannSo/omarchy-mobile-oneplus-7t-pro](https://github.com/johannSo/omarchy-mobile-oneplus-7t-pro/commit/f9fb7320a7a239befbc6257537219d51168e6dc9)).
-  Its fingerprint files (the bridge, the runner, the shell's
-  `omamobile.fingerprint` plugin) are byte for byte the ones in #931 and
+  Its bridge, ION shim, runner, unit and the shell's
+  `omamobile.fingerprint` plugin are byte for byte the ones in #931 and
   #932; the device package's build also carried uncommitted pop-up and
   Waydroid changes, which touch no fingerprint file, and the local version
-  number.
+  number. One fingerprint file differs:
+  `vendor/modprobe.d/omamobile-fp-hotdog.conf` at `f9fb7320` has no
+  `app_signed_names=gfp9558:fingerprint` line (added here in device-hotdog
+  0.1.23, 2026-11-27), and the run kernel's `qcom_qseecom_compat` (built
+  2026-11-20) has no `app_signed_names` parameter: its driver is from
+  before linux-omamobile#283's signed-name check. So this run tests the
+  capture cycle only, not the signed-name pair; that rests on the
+  2026-11-27 RAM boot (§7).
 - **C0:** passed. `omamobile-shell` 0.2.160, `omamobile-device-hotdog`
   0.1.28, no hand copies (every `omamobile.*` plugin a link into the
   package, `pacman -Qkk` clean).
