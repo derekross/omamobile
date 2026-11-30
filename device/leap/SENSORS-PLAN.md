@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: sensor-DSP bring-up for fold state
 
-Status (2026-11-24). S2 remains open. In the [first attach on the fresh boot](#continuation-trial-2026-11-23-utc),
-the corrected file server wrote a 231-byte scratch file, then exited on
-unsupported method 33. Qualcomm's file interface assigns method 33 to
-rename. Sensor discovery did not run. [Rename and remove](#rename-and-remove-2026-11-24)
-are now implemented inside the scratch registry and passed offline. The
-next step is a fresh RAM boot for one attended attach with the new kit,
-which needs the owner's approval.
+Status (2026-11-30). S2 remains open. In the [rename trial](#rename-trial-2026-11-30),
+the file server stayed up while the sensor PD rebuilt its registry through
+335 renames, which left the content unchanged. About 130 ms after the last
+rename, the ADSP's sensor process faulted at the same address as on
+2026-11-19. Linux survived because ADSP recovery was disabled and
+`kernel.panic` was 0. The crash is therefore not tied to a second attach,
+the property answer or refused registry writes. The next step is offline:
+find what the sensor PD does after it builds the registry. No attach is
+planned until that narrows the cause.
 
 The owner approved the goalpost below on 2026-11-19. The sensor work uses
 the existing kernel. The recorded kernel branch is `leap`, worktree
@@ -967,3 +969,76 @@ Its 551 manifest entries verified and only `bin/hexagonrpcd` differs from
 renames inside the scratch registry. The next attach still needs a fresh
 RAM boot, the preflight, NV check and watchdog coverage on that boot, and
 the owner's approval. S2 still requires live `registry` and `accel` replies.
+
+### Rename trial (2026-11-30)
+
+**Charging on the laptop.** The phone reached the bootloader at about
+3.5 V. In the bootloader, the laptop's USB-C ports supplied only default
+USB current, and the battery fell about 70 mV in 90 minutes. A portable
+charger raised it. Under Linux on the same laptop port, the gauge reported
+UCSI at 3.0 A and the battery charging at about +2.2 A. The RAM boot went
+ahead at 3,827 mV after the owner approved `--force-low-battery`, with a
+stop rule of 3.55 V or 15%. The rule was not needed, because the phone
+charged from 13% to 50% before the attach.
+
+**Preflight and NV.** On `7.3.0-rc6-omamobile-push1-g74adcc83924d`, five
+NV partitions matched the 2026-11-19 snapshot. `persist` differed, after a
+failed stock boot and recovery loop while the phone charged. A fresh
+read-only snapshot of all six partitions is in
+`~/android/reference/leap-backup-20261130-nv`. Each copy matched a second
+live read. It is the new reference. A file comparison of both `persist`
+images found the same 577 files. Two `secnvm/` files changed content. Three
+`data/pfm/licenses/` files changed only their timestamps. The sensor
+registry did not change. The health checks passed.
+
+**Watchdog.** The verified `gunyah_wdt.ko` loaded once from tmpfs and bound
+`gunyah-wdt` as `/dev/watchdog0` (244:0). One attended cycle reported
+32/29/32 s, and the first explicit disarm succeeded. Fresh SSH confirmed
+the same boot after 40 seconds.
+
+**Attach.** The kit was copied to a fresh root-owned mode-0700 directory,
+and all 551 entries verified on the phone. The 2026-11-23 monitor and
+supervisor ran unchanged. Both journals and the USB heartbeat were live
+before the attach. The supervisor fed the watchdog, set `kernel.panic=0`
+and set ADSP recovery to `disabled`, then started the rename build.
+
+The sensor PD asked for `oemconfig.so` (absent). It read
+`vendor.sensor.use_prc_config`, which was answered `false`. It tried
+`/vendor/etc/sensors/config/sns_presence_detect.json` (absent). Over about
+1.1 s it then wrote and renamed 335 registry files through `fstempfile`.
+That included `parsed_file_list.csv` and `registry/sns_reg_config`. The
+scratch registry afterwards held the same 400 files. Only
+`sns_reg_config` differed, and only in each config's recorded timestamp:
+stock's `1230768000` (2009-01-01) against the served files' modification
+times. So the PD re-parsed because the timestamps differed, and it
+produced the same registry as stock.
+
+About 130 ms after the last rename, the PD faulted:
+
+```text
+PDM: service 'qsh_process' crash: 'EX:qsh_process:0x4:SNS_SEE_H_1_4:0x10000027:PC=0xb246f600'
+qcom_q6v5_pas 6800000.remoteproc: fatal error received: err_qdi.c:1215:EX:qsh_process:0x4:SNS_SEE_H_1_4:0x10000027:PC=0xb246f600:LR=0xb205ad4c
+remoteproc remoteproc0: crash detected in adsp: type fatal error
+```
+
+The program counter and link register match the 2026-11-19 crash.
+Discovery did not run. The supervisor saw the ADSP down and disarmed the
+watchdog. As designed, it left recovery disabled and `kernel.panic` at 0.
+Linux, SSH and the display survived. Charging and the gauge stopped with
+the ADSP. The daemon unit was stopped by hand and the journal synced.
+The owner then took the phone to the bootloader with the buttons
+(4,072 mV). Stock did not start.
+
+**What this rules out.** This was the first attach of a fresh boot. The
+property was answered `false`, and the registry writes succeeded and left
+the content unchanged. So none of the 2026-11-19 candidates explains the
+crash. The 2026-11-22 and 2026-11-23 attaches ended in the daemon before
+this point. Every attach that got past registry setup crashed at this PC.
+
+**Next, offline.** Find what runs in `SNS_SEE` after the registry is
+built. Candidates are a sensor driver probing hardware that Linux has not
+set up (rails, I3C, interrupts or GPIOs), and the camera `qsh_camera_*`
+sensors, whose registry groups were among the last written. Serving the
+configs with stock's timestamps would avoid the re-parse and make the next
+attach closer to stock. Private logs are in
+`logs/leap-sensors-20261122/run.mgrTsRqC/`.
