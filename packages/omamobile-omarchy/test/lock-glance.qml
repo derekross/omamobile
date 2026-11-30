@@ -11,6 +11,7 @@ import Quickshell.Services.Mpris
 import "plugins/lock"
 import "plugins/lock/LockGlance.js" as Glance
 import "TestEnv.js" as TestEnv
+import qs.Commons as Commons
 
 Item {
   id: harness
@@ -188,10 +189,23 @@ Item {
       writeFile(".local/state/omamobile/weather.json", "")
       writeFile(".config/omarchy/shell.json", "")
       writeFile(".local/state/omarchy/toggles/credential-password", "")
+      setSensor("")
+      harness.width = 480
+      harness.height = 1040
       harness.view = createTemporaryObject(lockComponent, harness)
       verify(harness.view)
       settle()
     }
+
+    // The fingerprint bridge's sensor (patch 0038), "" for no file.
+    function setSensor(text) {
+      var files = Quickshell.files
+      files["/run/omamobile-fp-ui/state.json"] = text
+      Quickshell.files = files
+      Quickshell.diskChanged()
+    }
+    function topOf(name) { return one(name).mapToItem(harness.view, 0, 0).y }
+    function bottomOf(name) { var i = one(name); return i.mapToItem(harness.view, 0, i.height).y }
 
     // A wake, and past the moment after it in which a touch only wakes.
     function show() {
@@ -1003,6 +1017,71 @@ Item {
       settle()
       compare(one("lockGlanceMedia").visible, false)
       compare(one("lockPinMedia").visible, false)
+    }
+  
+
+    // Patch 0038: a phone that asks for it (OMAMOBILE_LOCK_AROUND_SENSOR=1)
+    // has the PIN view laid out around the bridge's sensor, here on the
+    // Pixel 7 Pro's 480 x 1040 and the Pixel 10a's 360 x 808.
+    function aroundSensor() {
+      Quickshell.vars = Object.assign({}, Quickshell.vars, { OMAMOBILE_LOCK_AROUND_SENSOR: "1" })
+    }
+    function test_pin_view_around_the_sensor_data() {
+      return [
+        { tag: "7 Pro", w: 480, h: 1040, sensor: { x: 717, y: 2360, r: 121, w: 1440, h: 3120 } },
+        { tag: "10a", w: 360, h: 808, sensor: { x: 540, y: 1756, r: 101, w: 1080, h: 2424 } },
+      ]
+    }
+    function test_pin_view_around_the_sensor(data) {
+      harness.width = data.w
+      harness.height = data.h
+      var s = data.sensor
+      aroundSensor()
+      setSensor(JSON.stringify({ op: "idle", x: s.x, y: s.y, r: s.r, w: s.w, h: s.h }))
+      settle()
+      verify(harness.view.sensorKnown, "the lock read the sensor")
+      var sensorTop = data.h * (s.y - s.r) / s.h, sensorBottom = data.h * (s.y + s.r) / s.h
+      verify(bottomOf("lockGlanceHint") <= sensorTop, "the glance's hint is above the sensor: "
+             + bottomOf("lockGlanceHint") + " > " + sensorTop)
+      toPin()
+      verify(bottomOf("lockKeypad") <= sensorTop, "the pad ends above the sensor")
+      verify(topOf("lockEmergencyCall") >= sensorBottom, "emergency call is below the sensor")
+      verify(bottomOf("lockEmergencyCall") <= data.h, "and on the screen")
+      var field = one("lockPinField")
+      var left = field.mapToItem(harness.view, 0, 0).x
+      verify(left >= 0 && left + field.width <= data.w, "the field fits the width: " + left + " + " + field.width)
+      verify(bottomOf("keypadFingerprintHint") <= topOf("lockPinField"), "the hint is above the field")
+      verify(bottomOf("lockPinClock") <= topOf("keypadFingerprintHint"), "the small clock is above the hint")
+      verify(topOf("lockPinClock") >= harness.view.pinClockTop, "the small clock is below the status line")
+      verify(bottomOf("lockPinField") <= topOf("lockKeypad"), "the field is above the pad")
+    }
+
+    // Without the setting the bridge's file is not read and nothing moves,
+    // on a wide screen or a narrow one.
+    function test_without_the_setting_is_laid_out_as_before_data() {
+      return [ { tag: "7 Pro", w: 480, h: 1040 }, { tag: "10a", w: 360, h: 808 } ]
+    }
+    function test_without_the_setting_is_laid_out_as_before(data) {
+      harness.width = data.w
+      harness.height = data.h
+      setSensor(JSON.stringify({ op: "idle", x: 540, y: 1756, r: 101, w: 1080, h: 2424 }))
+      settle()
+      compare(harness.view.layoutAroundSensor, false)
+      compare(harness.view.sensorKnown, false, "the file is not read")
+      compare(harness.view.keypadBottomMargin, Math.round(data.h * 0.34))
+      compare(harness.view.fieldWidth, 381)
+      compare(harness.view.pinClockTop, Commons.Style.space(24))
+      compare(harness.view.pinTopReserve, Commons.Style.space(48))
+    }
+
+    function test_no_sensor_file_is_laid_out_as_before() {
+      aroundSensor()
+      settle()
+      compare(harness.view.sensorKnown, false)
+      compare(harness.view.keypadBottomMargin, Math.round(1040 * 0.34))
+      setSensor("not json")
+      settle()
+      compare(harness.view.sensorKnown, false, "a file that makes no sense is no file")
     }
   }
 }
