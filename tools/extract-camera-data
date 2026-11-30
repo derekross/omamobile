@@ -43,6 +43,16 @@ context is run once per rate and its PHY transaction recorded, with the
 receive equaliser at the HAL's defaults for a camera without a preset
 (see ZumaproPhy). For the PHY file alone, give --sensor none.
 
+The Pixel 10a (stallion) carries the same three cameras as the 9a (an
+S5KGN8 main camera, an IMX712 ultrawide and an IMX712 front camera) and a
+zumapro HAL of its own. Checked against the 10a's CP4A.261105.040.A1
+(liblyric_hwl.so sha256 06f1f194...): its mode records, PHY context and
+PHY transaction moved (see IMX712_REC_LAYOUTS, the s5kgn8 part, ZP_LAYOUTS
+and ZumaproPhy), and the tool finds each layout from the code. Run it once
+per sensor (--sensor s5kgn8 --no-phy, --sensor imx712 --no-phy) and once
+with --sensor none for zumapro-dcphy.bin: the default list includes the
+7 Pro's IMX386, which this HAL doesn't have.
+
 Usage:
   tools/extract-camera-data --apex PATH/com.google.pixel.camera.hal.apex [-d DIR]
   tools/extract-camera-data --hal PATH/liblyric_hwl.so [-d DIR]
@@ -515,10 +525,20 @@ GN1_DROP = (0x0100, 0x6010)  # the driver writes streaming and the soft reset
 
 
 def _section(emu, name):
+    """A section's address and size. ".text" includes a ".text_pinned" laid
+    out right before it: the CP4A.261105.040.A1 HAL puts part of its code,
+    the GN8's init selector among it, there."""
     sec = emu.elf.get_section_by_name(name)
     if sec is None:
         die(f"no {name} section")
-    return sec["sh_addr"], sec["sh_size"]
+    addr, size = sec["sh_addr"], sec["sh_size"]
+    pinned = emu.elf.get_section_by_name(".text_pinned") if name == ".text" else None
+    if pinned is not None:
+        p_addr, p_end = pinned["sh_addr"], pinned["sh_addr"] + pinned["sh_size"]
+        if p_addr < addr and addr - p_end < 0x1000:
+            size += addr - p_addr
+            addr = p_addr
+    return addr, size
 
 
 def read_regs16(emu, b, e):
@@ -694,12 +714,16 @@ SAMSUNG_PARTS = {
     # init list starts with the soft reset through the direct page (10 ms
     # after it), its mode records have the IMX712's 1264-byte layout, and
     # each record carries the link's raw10 throughput, which gives the C-PHY
-    # rate on its three trios (see samsung_mode_info).
+    # rate on its three trios (see samsung_mode_info). In the 10a's
+    # CP4A.261105.040.A1 HAL the records grew to the IMX712's 1432 bytes,
+    # the pixel rate and the throughput 8 bytes further on ("layouts":
+    # record size to its pixel rate and throughput offsets).
     # RGGB [V: the colour bars on the Pixel 9a read red at (0,0), blue at (1,1)]
     "s5kgn8": dict(chip=0x08E8, bayer=0, again=(0x20, 0x200), margin=16,
                    out="s5kgn8-main.bin",
                    reset=[(0xFCFC, 0x4000), (0x6010, 0x0001)],
-                   rec=(1264, 0x148), link_rec=0x150, trios=3),
+                   rec=(1264, 0x148), link_rec=0x150, trios=3,
+                   layouts={1264: (0x148, 0x150), 1432: (0x150, 0x158)}),
 }
 SAMSUNG_THIS_SIZE = 0x4000
 SAMSUNG_PAGE = 0xFCFC           # direct-access page; 0x4000 holds the CCS registers
@@ -771,8 +795,11 @@ def samsung_providers(emu, near, holder_off):
                 continue
             page = adrp_page(words[j], text + 4 * j)
             found.append(page + ((add[0] >> 10) & 0xFFF) + 0x10)
-    if not found:
-        found = _samsung_providers_built(emu, words, text, ctors)
+    # Both ways: in the CP4A.261105.040.A1 HAL the 'operator new' search
+    # finds only the IMX712's settings object (its driver shares the
+    # constructor), and the GN8's is built away from it. The parts' own
+    # checks pick each part's lists.
+    found += _samsung_providers_built(emu, words, text, ctors)
     return sorted(set(found))
 
 
@@ -892,7 +919,10 @@ def samsung_ccs(regs, page=SAMSUNG_CCS_PAGE):
 
 
 def samsung_candidates(emu, chip, rec_size=SAMSUNG_REC_SIZE, name=None):
-    """(init, [(record address, mode list)]) per driver variant."""
+    """(init, [(record address, mode list)], record size) per driver
+    variant; rec_size is one size or a collection of the sizes a part's
+    records may have."""
+    sizes = {rec_size} if isinstance(rec_size, int) else set(rec_size)
     fn = samsung_model_fn(emu, chip)
     tables = gn1_vtables(emu, fn)
     if not tables:
@@ -927,14 +957,14 @@ def samsung_candidates(emu, chip, rec_size=SAMSUNG_REC_SIZE, name=None):
             if not recs:
                 continue
             offs = [off for off, _ in recs]
-            stride = offs[1] - offs[0] if len(offs) > 1 else rec_size
-            if stride != rec_size or any(b - a != stride for a, b in
-                                                 zip(offs, offs[1:])):
+            stride = offs[1] - offs[0] if len(offs) > 1 else min(sizes)
+            if stride not in sizes or any(b - a != stride for a, b in
+                                          zip(offs, offs[1:])):
                 strides.add(stride)
                 continue
             first = offs[0] % stride
             out.append((init, [(begin + off - first, [(r, v, 0) for r, v in regs])
-                               for off, regs in recs]))
+                               for off, regs in recs], stride))
         return out
 
     out = find_layout(emu, name or f"0x{chip:04x}", tables, probe)
@@ -991,8 +1021,8 @@ def samsung_mode_info(emu, init, rec, regs, part=None):
 def build_samsung(hal, part):
     p = SAMSUNG_PARTS[part]
     emu = Emu(hal)
-    cands = samsung_candidates(emu, p["chip"], p.get("rec", (SAMSUNG_REC_SIZE,))[0],
-                               part.upper())
+    sizes = tuple(p["layouts"]) if "layouts" in p else p.get("rec", (SAMSUNG_REC_SIZE,))[0]
+    cands = samsung_candidates(emu, p["chip"], sizes, part.upper())
     cands = [c for c in cands if len(c[0]) >= 100]
     if not cands:
         die(f"{part}: init and mode lists not found")
@@ -1001,7 +1031,12 @@ def build_samsung(hal, part):
     cands.sort(key=lambda c: -len(c[1]))
     if len(cands) > 1 and len(cands[0][1]) == len(cands[1][1]):
         die(f"{part}: {len(cands)} drivers with {len(cands[0][1])} modes, can't choose")
-    init, recs = cands[0]
+    init, recs, stride = cands[0]
+    if "layouts" in p:
+        pr_off, link_off = p["layouts"][stride]
+        p = dict(p, rec=(stride, pr_off), link_rec=link_off)
+        print(f"{part.upper()} mode records: {stride} bytes, pixel rate at 0x{pr_off:x}, "
+              f"link throughput at 0x{link_off:x}")
     n = len(p["reset"])
     if [(r, v) for r, v, _ in init[:n]] != p["reset"]:
         die(f"{part}: the init list doesn't start with the expected soft reset")
@@ -1051,10 +1086,11 @@ def write_fw_v2(path, chip_id, bayer, again, margin, init, modes, link_freq=None
 
 IMX712_CHIP_ID = 0x0712
 IMX712_BAYER = 3                # BGGR, as the modes read out
-# The HAL's mode records [HAL layout]: 1264 bytes apart; the record's own
-# pixel rate (pixels/s) as a 32-bit word at 0x148 agrees with the CCS PLL.
-IMX712_REC_SIZE = 1264
-IMX712_REC_PIXEL_RATE = 0x148
+# The HAL's mode records [HAL layout], by how far apart they are: the
+# record's own pixel rate (pixels/s) is a 32-bit word at the given offset
+# and agrees with the CCS PLL. 1264 bytes with the rate at 0x148 in the 9a's
+# CP3A.261005.002.A1; 1432 with it at 0x150 in the 10a's CP4A.261105.040.A1.
+IMX712_REC_LAYOUTS = {1264: 0x148, 1432: 0x150}
 
 
 def build_imx712(hal):
@@ -1093,9 +1129,13 @@ def build_imx712(hal):
         die(f"IMX712: {len(found)} drivers with lists, expected one: unknown HAL version")
     init, begin, recs = found[0]
     offs = [off for off, _ in recs]
-    if any(b - a != IMX712_REC_SIZE for a, b in zip(offs, offs[1:])):
-        die("IMX712 mode records not 1264 bytes apart: unknown HAL version")
-    first = offs[0] % IMX712_REC_SIZE
+    strides = {b - a for a, b in zip(offs, offs[1:])}
+    if len(strides) != 1 or next(iter(strides)) not in IMX712_REC_LAYOUTS:
+        die(f"IMX712 mode records {sorted(strides)} bytes apart: unknown HAL version")
+    rec_size = next(iter(strides))
+    rate_off = IMX712_REC_LAYOUTS[rec_size]
+    print(f"IMX712 mode records: {rec_size} bytes, pixel rate at 0x{rate_off:x}")
+    first = offs[0] % rec_size
     modes = []
     for off, regs in recs:
         if any(v > 0xFF for _, v in regs):
@@ -1106,7 +1146,7 @@ def build_imx712(hal):
         if not info:
             continue
         rec = begin + off - first
-        hal_rate = struct.unpack("<I", emu.read(rec + IMX712_REC_PIXEL_RATE, 4))[0]
+        hal_rate = struct.unpack("<I", emu.read(rec + rate_off, 4))[0]
         if abs(hal_rate - info["pixel_rate"]) > info["pixel_rate"] // 1000:
             die(f"IMX712 mode {info['width']}x{info['height']}: pixel rate "
                 f"{info['pixel_rate']} vs the HAL's {hal_rate}: unknown HAL version")
@@ -1342,7 +1382,7 @@ def write_phy(path, sects):
         f.write(blob)
 
 
-# --- zumapro (Tensor G4, Pixel 9a) DC-PHY receive settings -------------------
+# --- zumapro (Tensor G4, Pixel 9a and 10a) DC-PHY receive settings -----------
 #
 # The zumapro HAL doesn't write the PHY through a setup function with the
 # rate as an argument, as gs201's does. Its CSIS PHY/link context
@@ -1354,20 +1394,26 @@ def write_phy(path, sects):
 # build. So the pass runs that function on a stand-in object, once per
 # rate, and records the transaction's entries.
 #
-# HAL layout of the context object (checked against the function's code):
-ZP_LINK = 0x480          # s32 link number, then s32 lanes or trios
-ZP_RATE = 0x488          # s64 MIPI rate, bits (or symbols) per second
-ZP_CPHY = 0x4A8          # u8 C-PHY
-ZP_CTLE_EN = 0x4C8       # u8 receive CTLE enable
-ZP_LINK_BASE = 0x4B8     # u64 the link's offset in csis-link-phy
-ZP_PHY_BASE = 0x4C0      # u64 the PHY's offset in csis-link-phy
-ZP_DEVICE = 0x538        # the LWIS device the transaction goes to
-ZP_ZUMAPRO = 0x680       # u8 ro.board.platform is "zumapro" (the Pixel 9a)
+# HAL layouts of the context object (checked against the function's code).
+# link: s32 link number, then s32 lanes or trios; rate: s64 MIPI rate, bits
+# (or symbols) per second; cphy: u8 C-PHY; ctle_en: u8 receive CTLE enable;
+# link_base, phy_base: u64 the link's and the PHY's offsets in csis-link-phy;
+# device: the LWIS device the transaction goes to; zumapro: u8 the board is
+# zumapro; ctle: the CTLE preset's optional<u32> fields, in the protobuf's
+# order: control_rout, nc_coef, cap_control, rsel_control, bias_control (the
+# HAL logs them as CntRout, NcCoef, CapCnt, RselCnt, BiasCon).
+def _zp_layout(shift, zumapro):
+    return dict(link=0x480 + shift, rate=0x488 + shift, cphy=0x4A8 + shift,
+                ctle_en=0x4C8 + shift, link_base=0x4B8 + shift,
+                phy_base=0x4C0 + shift, device=0x538 + shift, zumapro=zumapro,
+                ctle=tuple(o + shift for o in (0x4CC, 0x4D4, 0x4DC, 0x4E4, 0x4EC)))
+
+
+ZP_LAYOUTS = {
+    "Pixel 9a HAL": _zp_layout(0, 0x680),
+    "Pixel 10a HAL (CP4A)": _zp_layout(0x58, 0x6D0),
+}
 ZP_OBJ_SIZE = 0x1000
-# the CTLE preset's optional<u32> fields, in the protobuf's order:
-# control_rout, nc_coef, cap_control, rsel_control, bias_control
-# (the HAL logs them as CntRout, NcCoef, CapCnt, RselCnt, BiasCon)
-ZP_CTLE_FIELDS = (0x4CC, 0x4D4, 0x4DC, 0x4E4, 0x4EC)
 # A transaction entry: {u32 type, u32 block, u64 offset, u64 value, 16 bytes
 # zero}; a plain write to block 1 (csis-link-phy) is type 2.
 ZP_ENTRY = struct.pack("<II", 2, 1)
@@ -1441,11 +1487,18 @@ def _cbz_target(w, pc):
     return pc + 4 * imm
 
 
+def _tbz_target(w, pc):
+    imm = (w >> 5) & 0x3FFF
+    if imm & 0x2000:
+        imm -= 0x4000
+    return pc + 4 * imm
+
+
 def zp_locate(emu):
     """The PHY/link setup function (it reads both settle debug properties)
     and the CTLE defaults block of the caller (it ends where the caller
     logs " Disable Rx CTLE settings"). Returns (fn, end, frag, frag_end,
-    frag_base_reg, cfg_delta)."""
+    frag_base_reg, cfg_delta, layout)."""
     fns = [{find_function_start(emu, a) for a in str_xrefs(emu, p)} - {None}
            for p in (ZP_SETTLE_PROP, ZP_SETTLE_PROP2)]
     both = fns[0] & fns[1]
@@ -1459,14 +1512,18 @@ def zp_locate(emu):
         ld = _ldst_imm(struct.unpack_from("<I", emu.data, a)[0])
         if ld and ld[1] == 19:
             loads.add(ld[:3])
-    need = {("ldrw", 19, ZP_LINK), ("ldrx", 19, ZP_RATE), ("ldrb", 19, ZP_CPHY),
-            ("ldrb", 19, ZP_CTLE_EN), ("ldrx", 19, ZP_PHY_BASE),
-            ("ldrx", 19, ZP_LINK_BASE), ("ldrx", 19, ZP_DEVICE),
-            ("ldrb", 19, ZP_ZUMAPRO)}
-    if not need <= loads:
+    layouts = [(name, L) for name, L in ZP_LAYOUTS.items() if {
+        ("ldrw", 19, L["link"]), ("ldrx", 19, L["rate"]), ("ldrb", 19, L["cphy"]),
+        ("ldrb", 19, L["ctle_en"]), ("ldrx", 19, L["phy_base"]),
+        ("ldrx", 19, L["link_base"]), ("ldrx", 19, L["device"]),
+        ("ldrb", 19, L["zumapro"])} <= loads]
+    if len(layouts) != 1:
         die("zumapro PHY function: its object layout differs: unknown HAL version")
+    name, L = layouts[0]
+    print(f"zumapro PHY: object layout of the {name}")
     # The caller's defaults: ldrb wE, [xR, #en]; ldrb wC, [xR, #cphy];
-    # cbz wE, T; cbz wC, T; T clears the enable ("str wzr, [xR, #en]").
+    # cbz wE, T; cbz wC, T (tbz wC, #0, T in the 10a's HAL); T clears the
+    # enable ("str wzr, [xR, #en]").
     xr = str_xrefs(emu, ZP_CTLE_OFF_LOG)
     found = []
     for x in xr:
@@ -1475,10 +1532,15 @@ def zp_locate(emu):
             l1, l2 = _ldst_imm(w[0]), _ldst_imm(w[1])
             if not (l1 and l2 and l1[0] == l2[0] == "ldrb" and l1[1] == l2[1]):
                 continue
-            if w[2] & 0xFF00001F != 0x34000000 | l1[3] or \
-                    w[3] & 0xFF00001F != 0x34000000 | l2[3]:
+            if w[2] & 0xFF00001F != 0x34000000 | l1[3]:
                 continue
-            t2, t3 = _cbz_target(w[2], a + 8), _cbz_target(w[3], a + 12)
+            if w[3] & 0xFF00001F == 0x34000000 | l2[3]:          # cbz wC
+                t3 = _cbz_target(w[3], a + 12)
+            elif w[3] & 0xFFF8001F == 0x36000000 | l2[3]:        # tbz wC, #0
+                t3 = _tbz_target(w[3], a + 12)
+            else:
+                continue
+            t2 = _cbz_target(w[2], a + 8)
             if t2 != t3 or not a < t2 < x:
                 continue
             clear = 0xB9000000 | ((l1[2] // 4) << 10) | (l1[1] << 5) | 31
@@ -1489,21 +1551,21 @@ def zp_locate(emu):
         die(f"zumapro CTLE defaults: {len(found)} candidates, expected one: "
             "unknown HAL version")
     frag, frag_end, reg, en, cphy = found[0]
-    if en - cphy != ZP_CTLE_EN - ZP_CPHY:
+    if en - cphy != L["ctle_en"] - L["cphy"]:
         die("zumapro CTLE defaults: the caller's layout differs: unknown HAL version")
-    return fn, end, frag, frag_end, reg, cphy - ZP_CPHY
+    return fn, end, frag, frag_end, reg, cphy - L["cphy"], L
 
 
 class ZumaproPhy:
     def __init__(self, emu):
         self.emu = emu
         (self.fn, self.end, self.frag, self.frag_end, self.frag_reg,
-         self.delta) = zp_locate(emu)
+         self.delta, self.L) = zp_locate(emu)
         gn1_run_initialisers(emu, self.fn)      # the links' lane tables
         self.cfg = emu._alloc(ZP_OBJ_SIZE + self.delta)
         self.obj = self.cfg + self.delta
         self.dev = emu._alloc(ZP_OBJ_SIZE)
-        self.entries = None
+        self.entries = self.tx = None
 
         def no_property(uc):                     # every debug property unset
             uc.mem_write(uc.reg_read(A.UC_ARM64_REG_X8), struct.pack("<QQ", 2, 0))
@@ -1522,46 +1584,63 @@ class ZumaproPhy:
         x0, x1 = uc.reg_read(A.UC_ARM64_REG_X0), uc.reg_read(A.UC_ARM64_REG_X1)
         if x0 == self.dev and not self.started:
             # the transaction builder: start with an empty one
-            uc.mem_write(uc.reg_read(A.UC_ARM64_REG_X8), bytes(0x70))
+            self.tx = uc.reg_read(A.UC_ARM64_REG_X8)
+            uc.mem_write(self.tx, bytes(0x70))
             uc.reg_write(A.UC_ARM64_REG_PC, addr + 4)
             self.started = True
             return
         if x1 == self.dev and self.started:
             uc.emu_stop()                        # the PHY transaction is submitted
             self.done = True
+            if not self.entries and x0 == self.tx:
+                # The 10a's HAL adds each write in a helper that fills the
+                # transaction's entry vector in place ({begin, end} at 8):
+                # read the entries from there.
+                begin, end = struct.unpack("<QQ", bytes(uc.mem_read(self.tx + 8, 16)))
+                if end < begin or (end - begin) % 40 or end - begin > 0x10000:
+                    die("zumapro PHY: the transaction's entries: unknown HAL version")
+                for a in range(begin, end, 40):
+                    if not self._entry(bytes(uc.mem_read(a, 40))):
+                        die("zumapro PHY: a transaction entry that isn't a csis-link-phy "
+                            "write: unknown HAL version")
             return
         try:
             e = bytes(uc.mem_read(x1, 40))
         except unicorn.UcError:
             return
+        self._entry(e)
+
+    def _entry(self, e):
         if e[:8] == ZP_ENTRY:
             off, val = struct.unpack_from("<QQ", e, 8)
             if any(e[24:]) or val >> 32:
                 die("zumapro PHY: a transaction entry that isn't a plain write")
             self.entries.append((off, val))
+            return True
+        return False
 
     def run(self, kind, link, lanes, rate, ctle=None):
         """One rate: the PHY transaction's writes as [(offset, value)],
         offsets from the PHY block's base. ctle: a camera's preset (five
-        values, ZP_CTLE_FIELDS order); the HAL uses one only on C-PHY and
+        values, the layout's ctle order); the HAL uses one only on C-PHY and
         clears it on D-PHY."""
-        emu, uc = self.emu, self.emu.uc
+        emu, uc, L = self.emu, self.emu.uc, self.L
         uc.mem_write(self.cfg, bytes(ZP_OBJ_SIZE + self.delta))
-        uc.mem_write(self.obj + ZP_CPHY, bytes([kind == DCPHY_CPHY]))
+        uc.mem_write(self.obj + L["cphy"], bytes([kind == DCPHY_CPHY]))
         if ctle and kind == DCPHY_CPHY:
-            uc.mem_write(self.obj + ZP_CTLE_EN, b"\1")
-            for off, v in zip(ZP_CTLE_FIELDS, ctle):
+            uc.mem_write(self.obj + L["ctle_en"], b"\1")
+            for off, v in zip(L["ctle"], ctle):
                 uc.mem_write(self.obj + off, struct.pack("<IB", v, 1))   # optional<u32>
         else:
             # the caller's defaults with no CTLE preset for the camera
             uc.reg_write(A.UC_ARM64_REG_X0 + self.frag_reg, self.cfg)
             uc.reg_write(A.UC_ARM64_REG_SP, STACK_BASE + STACK_SIZE - 0x1000)
             uc.emu_start(self.frag, self.frag_end, count=10_000)
-        uc.mem_write(self.obj + ZP_LINK, struct.pack("<ii", link, lanes))
-        uc.mem_write(self.obj + ZP_RATE, struct.pack("<q", rate * 1_000_000))
-        uc.mem_write(self.obj + ZP_LINK_BASE, struct.pack("<QQ", ZP_LINK_STAND_IN, 0))
-        uc.mem_write(self.obj + ZP_DEVICE, struct.pack("<Q", self.dev))
-        uc.mem_write(self.obj + ZP_ZUMAPRO, b"\1")
+        uc.mem_write(self.obj + L["link"], struct.pack("<ii", link, lanes))
+        uc.mem_write(self.obj + L["rate"], struct.pack("<q", rate * 1_000_000))
+        uc.mem_write(self.obj + L["link_base"], struct.pack("<QQ", ZP_LINK_STAND_IN, 0))
+        uc.mem_write(self.obj + L["device"], struct.pack("<Q", self.dev))
+        uc.mem_write(self.obj + L["zumapro"], b"\1")
         uc.reg_write(A.UC_ARM64_REG_X8, emu._alloc(0x40))
         self.entries, self.started, self.done = [], False, False
         emu.call(self.fn, self.obj)
