@@ -353,16 +353,20 @@ cmd_capture() {
     fi
     # Run one command as root: adb's own shell, or through su
     capture_as_root() { if [[ -n $su ]]; then adb shell "su -c '$1'"; else adb shell "$1"; fi; }
+    # The reads that keep their errors in their file may each fail in part:
+    # a stock build can deny a file (Samsung's denies /proc/cmdline to the
+    # shell) or lack a directory (no /vendor_dlkm), and the rest still runs
+    partial() { echo "  ($1 is incomplete: the phone refused part of it, the error is inside)"; }
     adb shell getprop > "$dir/getprop.txt"
     adb shell 'ls -l /dev/block/by-name/' > "$dir/partitions-by-name.txt"
-    adb shell cat /proc/cpuinfo /proc/meminfo /proc/cmdline > "$dir/proc.txt" 2>&1
-    adb shell 'ls -lR /vendor/lib/modules /vendor_dlkm/lib/modules' > "$dir/vendor-modules.txt" 2>&1
+    adb shell cat /proc/cpuinfo /proc/meminfo /proc/cmdline > "$dir/proc.txt" 2>&1 || partial proc.txt
+    adb shell 'ls -lR /vendor/lib/modules /vendor_dlkm/lib/modules' > "$dir/vendor-modules.txt" 2>&1 || partial vendor-modules.txt
     if [[ -n "$root" ]]; then
       say "Root available: device tree, kernel log, modules, interrupts, memory map"
       capture_as_root 'cat /sys/firmware/fdt' > "$dir/live.dtb"
       capture_as_root dmesg > "$dir/dmesg.txt"
-      capture_as_root 'cat /proc/modules /proc/interrupts /proc/iomem' > "$dir/proc-root.txt" 2>&1
-      capture_as_root 'ls /vendor/firmware' > "$dir/vendor-firmware.txt" 2>&1
+      capture_as_root 'cat /proc/modules /proc/interrupts /proc/iomem' > "$dir/proc-root.txt" 2>&1 || partial proc-root.txt
+      capture_as_root 'ls /vendor/firmware' > "$dir/vendor-firmware.txt" 2>&1 || partial vendor-firmware.txt
       # The grant outlasts the capture: root over adb on an everyday phone
       [[ -z $su ]] || echo "  (done with root: revoke Shell in Magisk's Superuser tab if you granted it for this capture)"
     else

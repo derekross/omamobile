@@ -94,14 +94,16 @@ for f in usr/bin/reboot-to \
          usr/lib/modprobe.d/omamobile-akita-clk-acpm.conf \
          usr/bin/omamobile-usb-rescue \
          usr/lib/systemd/system/omamobile-usb-rescue.service \
+         usr/bin/omamobile-bt-addr usr/lib/systemd/system/omamobile-bt-addr@.service \
+         usr/lib/udev/rules.d/80-omamobile-bt-addr.rules \
          usr/share/omamobile/device.conf \
          usr/share/omamobile/device-akita/version \
          usr/share/licenses/omamobile-device-akita/LICENSE \
          etc/pacman.d/omamobile-mirrorlist; do
   [[ -f $tmp/root/$f ]] || fail "install stages $f"
 done
-[[ $(find "$tmp/root" -type f -o -type l | wc -l) -eq 15 ]] \
-  || fail "install stages exactly these fifteen files (the rescue's wants link is one of them): $(cd "$tmp/root" && find . -type f -o -type l | sort | tr '\n' ' ')"
+[[ $(find "$tmp/root" -type f -o -type l | wc -l) -eq 18 ]] \
+  || fail "install stages exactly these eighteen files (the rescue's wants link is one of them): $(cd "$tmp/root" && find . -type f -o -type l | sort | tr '\n' ' ')"
 grep -qx 'MemorySleepMode=s2idle' "$tmp/root/usr/lib/systemd/sleep.conf.d/10-omamobile.conf" \
   || fail "suspend must use s2idle: the kernel's default is deep, which zuma can't wake from yet"
 grep -qx 'AllowHibernation=no' "$tmp/root/usr/lib/systemd/sleep.conf.d/10-omamobile.conf" \
@@ -163,3 +165,20 @@ net=vendor/systemd/network/20-usb-gadget.network
 metric=$(sed -n '/^\[Route\]/,/^\[/{s/^Metric=//p}' "$net")
 [[ ${metric:-0} -gt 700 ]] || fail "usb0's gateway goes after Wi-Fi (600) and mobile data (700)"
 pass "USB is the last gateway"
+
+# The Bluetooth address: the 9a's script, rule and unit (the same BCM4383),
+# with only the placeholder the script's comment describes changed.
+# Only from the repository, as the cheetah comparisons above.
+tegu=../omamobile-device-tegu
+if [[ -d $tegu ]]; then
+  diff <(sed "s/(43:89:00:00:..)/(43:83:A3:..)/" "$tegu/bin/omamobile-bt-addr") bin/omamobile-bt-addr >/dev/null ||
+    fail "bin/omamobile-bt-addr is the 9a's with the 8a's placeholder named"
+  for f in vendor/systemd/system/omamobile-bt-addr@.service vendor/udev/rules.d/80-omamobile-bt-addr.rules; do
+    cmp -s "$tegu/$f" "$f" || fail "$f is the 9a's"
+  done
+  pass "the Bluetooth address script, rule and unit are the 9a's"
+fi
+bash -n bin/omamobile-bt-addr || fail "the Bluetooth address script parses"
+grep -q 'chosen/config/bt_addr' bin/omamobile-bt-addr || fail "the Bluetooth address comes from the bootloader's DT"
+grep -q 'DRIVERS=="hci_uart_bcm"' vendor/udev/rules.d/80-omamobile-bt-addr.rules || fail "the rule matches the BCM UART controller only"
+pass "the Bluetooth address is read at run time, with the 9a's script"

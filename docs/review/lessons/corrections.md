@@ -3,6 +3,17 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **C-67 (2026-11-28). Round 70 told #1103's author that AF_ALG serves
+  cryptsetup's LUKS2 keyslot area and that without it cryptsetup would fall
+  back to dm-crypt;** with the OpenSSL backend that both Alpine's and Arch's
+  cryptsetup use, `crypt_cipher_init()` takes OpenSSL first and the kernel's
+  sockets only for a cipher OpenSSL lacks, so neither is involved for
+  `aes-xts-plain64`. The contributor found it while looking for the debug line
+  we asked for. *Lesson:* before writing what a userspace library does without
+  a kernel option, `ldd` the library the distribution ships to find its crypto
+  backend, read that backend's init function at the packaged tag
+  (`lib/crypto_backend/crypto_<backend>.c` at `v<ver>`), and name the fallback
+  order in the review. Extends C-4 and C-30. *From:* #1103, rounds 70 and 71.
 - **C-66 (2026-11-27). Round 68 told kernel #164's maintainer that nothing in
   the stack reached the 7 Pro beyond #63 and #103, because the commit's
   subject names the Tensor G4 chips;** #164 rewrote `gpio-s2mpg13.c`, which
@@ -45,6 +56,10 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   <c>^`), then `git format-patch -1 --stdout <new> | scripts/checkpatch.pl
   --strict -`. Extends L-1098, L-743 and C-4. *From:* kernel #249, rounds 64
   to 66.
+  Again on kernel #316 (rounds 70 and 71): commit ids we cited bare in a
+  suggested message were copied as written and failed checkpatch's
+  `GIT_COMMIT_ID` twice; a commit we cite is written as `git log -1
+  --abbrev=12 --format='commit %h ("%s")' <id>` prints it.
 - **C-62 (2026-11-23). Round 63 told #931 that its `depends` entry `libssc`
   had no provider;** it is in Arch's `extra` (the phone installed it from Arch
   Linux ARM's), and `iio-sensor-proxy` depends on it. L-639's grep of our tree
@@ -158,6 +173,10 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   `env -i PATH=/usr/bin bash --noprofile --norc -c 'source <lib>; <call>'`;
   a result that contradicts the PR's own tests is re-run that way before it
   is written down. Extends L-454 and L-681. *From:* #898, round 62.
+  Again in round 71 (#833) and round 72 (#1153): a PR's own test line and a
+  regex probe, typed into the review shell, met the wrapped `grep`, and one
+  returned 0 for a line `/usr/bin/grep` matches; lines copied from a test are
+  run the same `env -i` way.
 - **C-49 (2026-11-18, a near miss). With `TMPDIR` set to a path with a `..`
   component, `tests/install-phone` and `tests/install-guided` failed on
   main's own files, and we nearly reported a regression from the morning's

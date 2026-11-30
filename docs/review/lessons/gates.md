@@ -1,8 +1,106 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Review lessons: The gates themselves (part 1 of 3)
+# Review lessons: The gates themselves (part 1 of 4)
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1272. A gate run that says "share no history" or "Not a valid commit
+  name" is checked with `git cat-file -t <id>` before it is read, and review
+  commands take ids from `git rev-parse`, never a short id completed by
+  hand.** In round 73's first `kernel-pr-check --merge` run on kernel #193,
+  the base was a 12-character prefix padded by hand into a 40-character id
+  that doesn't exist; the tool reported "share no history", which reads like a
+  rebase problem in the PR. *Check:* `base=$(git -C <clone> rev-parse <ref>)`
+  and pass `$base`; on any history or commit-name error, `git cat-file -t`
+  each id first. Extends L-148 and L-30. *From:* kernel #193, round 73,
+  2026-11-29 (a near miss).
+- **L-1271. A guard or wait with several clauses is mutated one clause at a
+  time, and a clause whose removal leaves the suite green is checked for being
+  implied by another before it is called untested.** #1163's wait has three
+  reasons to wait (the unit activating, the AoC start activating, a queued
+  job); removing the AoC clause changed nothing, because an enabled unit's
+  start job is queued behind the AoC start at every boot, so the job clause
+  covers it. #1145's hidden-folder rule checks the folder as written and as
+  resolved; with only the resolved half the suite still passed, and the
+  written half adds only a fail-closed refusal for paths like
+  `$HOME/.x/../Pictures`. *Check:* remove each clause, `||` or `&&` operand a
+  fix adds, alone, from a script file at one exact anchor (L-1174), read the
+  `not ok` line, and for a clause that never fails the suite, name the input
+  or boot state that only it decides and say whether that is worth a fixture.
+  Extends L-1219, L-742 and L-684. *From:* #1163, round 72, and #1145, round
+  73, 2026-11-29.
+- **L-1270. A package split is checked by building the base's and the head's
+  PKGBUILD in scratch and comparing the archives, not by reading
+  `package_*()`.** For #1159, `makepkg -d --nocheck` on both took a minute and
+  showed the 14 paths unchanged, plus one licence, with `provides` and
+  `conflicts` only on the proxy; the `rm` and `rmdir` lines in
+  `package_omamobile-sensors()` would otherwise each have been a question.
+  *Check:* `git archive <rev> packages/<p> | tar -x` into two scratch folders,
+  `makepkg -d --nocheck` with `PKGDEST` and `BUILDDIR` inside them, then
+  `bsdtar -tvf` and `bsdtar -xOf <pkg> .PKGINFO` side by side for file lists,
+  modes and metadata; delete the folders. Extends L-1120 and L-11. *From:*
+  #1159, round 72, 2026-11-29.
+- **L-1269. A PR that tightens a gate or replaces a shared test pattern is
+  measured against every open PR it will meet, base and head, before it
+  merges.** For #1136, main's and the head's `tools/pr-check` over 161
+  omamobile ranges and 55 kernel ranges took a few minutes and showed no
+  difference, which turned "accepted impact" into a count. #1131 replaced an
+  inline daemon wrapper that leaked, while #771 adds another copy of it to the
+  same file, after #1131's new check. *Check:* fetch each open head into a
+  review ref (`pull/N/head:refs/<round>/<group>/all/N`, deleted by its
+  recorded name afterwards), run both gates, and print only the PRs whose `not
+  ok` count differs, any identifier masked; for a replaced pattern, `git grep
+  -n '<the old pattern>'` over the open heads that touch the file, and say in
+  both reviews which case has to move. Extends L-1036, L-769 and L-478.
+  *From:* #1136, and #1131 with #771, round 71, 2026-11-28.
+- **L-1268. A stderr allow-list on a tool's output is run on the last
+  release's real image, with the accepted lines counted, so "it passes" means
+  the filter saw real noise.** #1133's `ext4_rdump` filter accepts only the
+  banner and "Operation not permitted while changing ownership"; on the
+  2026.11.24 image that was 10,979 accepted lines and none rejected, and the
+  listing matched the release's recorded file list but for three empty-name
+  entries the old code printed. *Check:* `zstd -d --sparse` the newest
+  `out/omamobile-rootfs-*.img.zst` into the review folder, cut the functions
+  out with `awk '/^fn\(\) \{/,/^}$/'`, run them under `env -i PATH=/usr/bin`,
+  `diff` the listing with `out/release/<version>/rootfs-files.txt`, and `sed
+  's/ of .*//' | sort | uniq -c` the raw stderr; delete the image afterwards
+  (`chmod -R u+rwX` first). Extends L-538 and L-778. *From:* #1133, round 71,
+  2026-11-28.
+- **L-1267. A refusal that replaces a guard bypass is mutation-tested twice:
+  once without the check, and once with the check's answer ignored.** In #1128
+  the `blockdev --getro` refusal could have been kept as a call whose result
+  is never used; the fixture logged the call, so "checked before dump.f2fs"
+  would still pass, and only the writable-`persist` case caught it. *Check:*
+  for a new `[[ $(probe) == safe ]] || fail`, run the test once with the line
+  deleted and once with `{ probe >/dev/null; true; } || fail`; both runs must
+  fail, and in the second it must be a case that starts from the unsafe state.
+  Extends L-419 and L-685. *From:* #1128, round 71, 2026-11-28.
+- **L-1266. A test that CI skips is still a skip, so the review runs it, or
+  the changed part of it against a stand-in, and says the evidence comes from
+  that run.** #1001's `test/hotspot-netns.sh` is green in CI only as `skip -
+  ... user namespaces not allowed here`, because GitHub's container refuses
+  `unshare -rnm`; run as a normal user on the review machine, all 16 checks
+  ran. #1131's real-daemon block needs a cargo build of fetched source and is
+  skipped in CI; cutting the base's and the head's wrapper out of `test/all`
+  with `awk` and running them against a bash stand-in child showed main's leak
+  and the head's reap (and its SIGKILL fallback) in seconds, with no network
+  and no unread code run. *Check:* `gh run view <run> --log | grep -i 'skip -
+  '` for every test a PR adds or changes as evidence; if CI skips it, read it,
+  then run it locally, or extract the changed helper from base and head and
+  run each against a stand-in child that ignores the signal in one case,
+  counting survivors with `pgrep -f`; put the result and the skip in the
+  review. Extends L-454, L-955 and L-1218. *From:* #1001 and #1131, round 71,
+  2026-11-28.
+- **L-1265. A device PR that adds its own kernel build tool is read as a
+  download path: what it fetches, by what name, and what checks the bytes.**
+  #1138's `tools/build-kebab-kernel` fetched two remote tags, one from a host
+  new to the project, and built them in an unpinned `ubuntu:24.04`, so the
+  phone's kernel was whatever those tags named that day, while every other
+  download in the tree is pinned by sum. *Check:* `git diff
+  origin/main...<head> -- tools device | grep -n 'git fetch\|git
+  clone\|curl\|wget\|docker run\|FROM '`, and for each hit the line that
+  compares the result with a pinned id or sum; none means a pin is asked for,
+  and a new host goes to the maintainer. Extends L-895 and L-912. *From:*
+  #1138, round 71, 2026-11-28.
 - **L-1239. A test said to "fail on the old layout" is run against the old
   structure with the new test's object names added, so it fails on the bug and
   not on a missing name.** #1030's Credits test, run against the old layout
@@ -320,94 +418,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   by its words; if it is absent, say so and read the check against main's
   code. Extends L-586 and L-476. *From:* #894 and #911, rounds 62 and 63,
   2026-11-20.
-- **L-953. A local gate run mounts `origin/main`'s tools, not the shared
-  clone's working tree, and the export needs `kernel/configs/` beside
-  `tools/`.** The clone's checked-out `main` was behind and its
-  `tools/kernel-pr-check` predated #851, so our gate failed kernel #266 on a
-  file CI had passed an hour before; with only main's `tools/` mounted,
-  `--build` then stopped at "the kernel config doesn't configure", which reads
-  like a PR or base fault. *Check:* before the container run, `git -C <clone>
-  diff --stat origin/main -- tools kernel/configs`; if it isn't empty, `git
-  archive origin/main tools kernel | tar -x` into the review's own folder and
-  mount that. Extends L-30, L-41 and L-145. *From:* kernel #266 and #261,
-  round 62, 2026-11-18.
-- **L-952. A picture added under `docs/screenshots/` is grepped for a
-  document that uses it, and compared with the head it sits on.** Main has
-  documentation pictures there, so the directory alone doesn't make a picture
-  review evidence; #895's and #892's five were linked only from the PR bodies,
-  and #951's showed a layout from two weeks before its head, which
-  `tools/pr-check` passes. *Check:* `git grep -n '<basename>' <head> --
-  '*.md'`; no hit means "attach it to the PR"; otherwise compare one visible
-  detail with the file it illustrates. Extends L-682. *From:* #895, #892 and
-  #951, rounds 62 and 63, 2026-11-20.
-- **L-946. A "this test now bites" answer is checked by repeating last
-  round's mutation, not by reading the new case.** Round 61 found that `if
-  false` in place of #860's supply-name check left the suite green; the reply
-  added a fixture line, and the same mutation then failed with a named case.
-  *Check:* keep the exact mutation from the round that found the gap (the
-  `sed` line) in the review file, and run it again on the new head before
-  writing "met". Extends L-419 and L-183. *From:* #860, round 62, 2026-11-18.
-- **L-942. A change to `tools/phone-smoke`'s guard rows is run on a fake root
-  shaped like the reference phone: `sda` at `ro` 0, the device package's
-  installed `device.conf`, and a release on each slot.** #714's stricter row
-  passed its own test and CI, and on a Pixel-shaped root it failed a healthy
-  slot B phone on the main disk, failed a slot A release on its own boot
-  images, and passed a writable `boot_b` on slot A that main refuses. *Check:*
-  build the fixture from `initramfs/init`'s whole-disk comment and
-  `device/cheetah/device.conf`, run main's and the head's tool with
-  `--slot-from`, and compare the storage row for slot A, slot B and the other
-  slot's image writable. Extends L-685, L-8 and L-145. *From:* #714, round 61,
-  2026-11-18.
-- **L-912. A new `source=` URL or host is verified by hash in review and then
-  reported as a decision about the host, not about the hash.** #697's forge
-  archive and both of #888's sources matched their sums, so the code is
-  pinned; what the maintainer decides is whether the build machine fetches
-  from that host nightly and what a regenerated archive does to the publish.
-  *Check:* `git grep -n '<host>' origin/main -- 'packages/*/PKGBUILD' rootfs
-  tools` for whether the host is new; download each source into its own empty
-  scratch folder, compare the sum, delete; say whether the file is a signed
-  release or a forge-generated archive, and what fails, and for whom, when the
-  sum stops matching. Extends L-333, L-512 and L-420. *From:* #697 and #888,
-  round 61, 2026-11-18.
-- **L-896. A rewrite of a value a gate decides on, or of a matcher, is proved
-  by running old and new over one generated corpus aimed at the boundaries,
-  not by its own test list.** For #884 that was 4,000 seeded files around the
-  64-byte window, NULs and newlines (0 differences, then the selected `case`
-  arm under two locales); for #906 both scanners, extracted with `git show
-  <rev>:<tool>`, read 19,137 lines, and the removed values were all
-  timestamps. *Check:* extract both forms, generate inputs from the grammar's
-  pieces that straddle every boundary the comment names, and compare value and
-  decision; for a matcher require that what was removed is within the exempt
-  set and what was added is what the description names, and lift any cap on
-  printed findings (`tools/release` shows the first 40) in the extracted copy;
-  then run the PR's suite with the base's tool to see the new case fail.
-  Extends L-145, L-155 and L-636. *From:* #884 and #906, rounds 61 and 63,
-  2026-11-20.
-- **L-895. A change to a download path gets a five-row table before anything
-  else: host and URL, pinned version and sum, fetch options, when the sum is
-  checked, and what is consumed afterwards, each on the base and on the head;
-  and each checksum line is deleted once to see a test fail.** On #883 the
-  table showed a moved, unchanged URL and a check that only got earlier, and
-  both deletions failed the suite, which let a download-path PR merge quickly.
-  *Check:* `git diff base...head | grep -n 'https\?://\|sha256\|SUM='`, then
-  the table, then one mutation per verification line. Extends L-632 and L-145.
-  *From:* #883, round 61, 2026-11-18.
-- **L-894. A "message only" change to a refusal is confirmed by running the
-  base's tool through the head's suite and reading which checks fail.** #882's
-  suite takes the tool's path from a variable; with main's tool four checks
-  failed, all about the refusal's text, which showed in one run that the
-  decision paths were untouched and that the new checks bite. *Check:* where a
-  suite takes the tool's path from a variable, run it with `git show
-  <base>:<tool>` saved to scratch; where it doesn't, copy the base's tool over
-  the merge's in a scratch worktree, run, and restore. Extends L-145 and
-  L-454. *From:* #882, round 61, 2026-11-18.
-- **L-891. When a build moves its inspection from the published artifact to
-  the artifact's source, ask what still ties the two together, and delete that
-  line to see whether a test notices.** #876 pointed the root image's smoke
-  test at `rootfs.img` and left the `.img.zst` with `sha256sum -c` against a
-  checksum taken from the same file and `zstd -t`; removing `zstd -t` left
-  `tests/build-rootfs` green. *Check:* for each artifact a build publishes,
-  name the check that reads its content and the bytes its verdict covers;
-  where the verdict is about another file, ask for a compare (`zstd -dc A |
-  cmp - B` needs no disk) and a fixture case for it. Extends L-422, L-635 and
-  L-684. *From:* #876, round 61, 2026-11-18.

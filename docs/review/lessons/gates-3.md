@@ -1,8 +1,106 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Review lessons: The gates themselves (part 3 of 3)
+# Review lessons: The gates themselves (part 3 of 4)
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-310. #129's prebuilt option check can't see a behaviour-only change.**
+  #135 changed the fingerprint bridge's scaling and call order with no new
+  option, so its test passed with main's stale prebuilt. *Check:* rebuild the
+  base source and confirm it matches the installed prebuilt byte for byte,
+  then build the head and confirm the hashes differ; better, have the Makefile
+  embed the source's sha256 and `test/all` compare it. Extends L-268. *From:*
+  #135, round 28.
+- **L-309. `dt-validate` runs on the host from a scratch venv when the
+  container has no dtschema.** `python3 -m venv $S/venv && $S/venv/bin/pip
+  install dtschema` gave working `dt-mk-schema` and `dt-validate`. *Check:*
+  build the DTB in the container, validate base and head on the host, and feed
+  a known failure to prove the validator bites; that turns "bindings unchecked
+  until CI" into a local check. Extends L-103 and L-156. *From:* kernel #98,
+  round 27.
+- **L-293. An empty diff is checked for empty inputs.** Comparing the gs201
+  DTBs before and after kernel #123 with the host's `dtc` printed no
+  difference, because the host has no `dtc` and both sides decompiled to
+  nothing. *Check:* confirm each side of a comparison is non-empty (or use the
+  build's own `scripts/dtc/dtc`) before reading "no change". Extends L-102.
+  *From:* kernel #123, 2026-10-28.
+- **L-288. A stack with several tops is gated once on a combined commit.**
+  Combine the heads with `git merge-tree --write-tree` and `commit-tree` into
+  one commit (the gate skips merge commits in its commit checks) and gate
+  that, which covers how the tops interact; gate the landing PR on its own
+  too, since its DTB differs. Extends L-196. *From:* the tegu stack, round 26.
+- **L-281. A re-push can leave CI at `action_required`, so "rebased, CI should
+  be green" means nothing until the run is approved.** #79's re-push sat with
+  no checks reported. *Check:* `gh run list --branch <head>` on every
+  follow-up round, and say in the draft that the maintainer will approve the
+  run. Extends L-59 and L-38. *From:* #79, round 26.
+- **L-271. An AI author address on an early commit of a squash-merged PR lands
+  on main as `Co-authored-by:`,** even after later commits fix the identity,
+  and `tools/pr-check` checks only `Signed-off-by:`. *Check:* `git log
+  --format='%an <%ae>' base..head` on omamobile PRs; ask for a
+  self-squash or strip the trailer at merge. *From:* #98, round 25.
+- **L-262. An AGENTS or CONTRIBUTING line links only tracked files.** #125
+  linked `docs/HANDOFF.md`, which doesn't exist, and a script under the
+  gitignored `logs/`. *Check:* `git ls-files --error-unmatch <path>` for every
+  path the line names; `tools/pr-check` could do this for both files. *From:*
+  #125, round 25.
+- **L-246. A base build is asked only for targets the base has, with `make
+  -k`, and a stopped base build is reported, never hidden.** On kernel #108
+  the gate asked the base for a new board's DTB it had no source for; make
+  stopped and `|| true` hid it, so how far the base got depended on `-j`,
+  existing warnings on unbuilt boards (husky's eUSB2 supplies) read as new,
+  and a message the new board's siblings already carry (`soc_id`) counted as
+  new. *Check:* a new board's messages are compared with its siblings' at the
+  base. Fixed in `tools/kernel-pr-check` (#119) and at the cause (kernel
+  #121). Extends L-30. *From:* kernel #108, 2026-10-28.
+- **L-247. Normalise `adrp` symbol labels and trailing blanks before naming
+  changed functions.** `llvm-objdump -r` labels an `adrp` page with whichever
+  symbol starts it, so any layout shift renames it: #94's first diff named
+  five untouched functions. *Check:* `/adrp/ s/ <[^>]*>//; s/[[:space:]]+$//`
+  in the normaliser. Extends L-153. *From:* kernel #94, round 23.
+- **L-30. A gate failure can be the tool's own.** `tools/kernel-pr-check`
+  compared device-tree warnings with their line numbers, so a PR that added
+  two comment lines above an existing warning failed as if it were new
+  (fixed 2026-10-22: positions are stripped). *Check:* reproduce any gate
+  failure by hand before blaming the PR, and report a tool fault as a
+  finding for the maintainer. *From:* kernel #11, round 2.
+- **L-38. "No checks reported" is not a pass.** A pull request pushed
+  before a CI workflow reached its base branch never ran it. *Check:*
+  compare the push time with the workflow commit; until CI runs, call its
+  checks (`dtbs_check`, the package suites) unchecked. *From:* kernel #10,
+  #12.
+- **L-40. Tools resolve their path arguments before they `cd`.** Our own
+  `kernel-pr-check` changed into `-C` and then passed the same relative path
+  on, so CI's `-C linux` looked for `linux/linux` and failed every kernel
+  PR; a relative `--build` would have built, and deleted, inside the kernel
+  checkout. *Check:* call a tool from another directory with relative
+  arguments, as CI does, and test that once. *From:* #30, kernel #12.
+- **L-41. A gate that wraps another tool must show why that tool failed.**
+  Filtering a sub-tool's output to its `not ok` lines hid a `cd` error, so
+  CI failed with no reason. *Check:* when a CI failure has no `not ok` line,
+  reproduce it the way the workflow runs it before blaming the PR (L-30).
+  *From:* #30, kernel #12.
+- **L-42. A package test that fails on a PR that doesn't touch the package
+  is reproduced on main first.** #24's red CI was a race in
+  `omamobile-shell`'s portal test (a log read then truncated, losing a line
+  written between), and a retry block that exited silently. *From:* #24,
+  round 3.
+- **L-59. "No checks reported" can mean CI is waiting for approval.** A
+  first-time contributor's runs stop at `action_required` until the
+  maintainer approves them (`gh run list --status action_required`). Approve,
+  then judge (extends L-38). *From:* kernel #18-#31.
+- **L-60. Mesa changes are checked through the generated packers.** Mesa has
+  no package test, so CI's green says nothing about it: run `gen_pack.py` on
+  each touched `vN.xml` before and after, and grep every caller of a changed
+  builder. *From:* #32.
+- **L-64. A package file `cmp`-tested against cheetah's copy can carry
+  checks the original lacks.** felix's test caught `HandlePowerKey=poweroff`;
+  cheetah's own test passed with it. *Check:* mutation-test the original too,
+  and give both packages the content checks. *From:* #33.
+- **L-69. Compare a renumbered or reworded patch series by the source it
+  produces.** Apply the old and the new series to two fresh copies of the
+  release and `diff -r` the trees: empty means the earlier review (and any
+  test of the earlier build) still applies (L-45 for package patches).
+  *From:* #32, round 2.
 - **L-70. A gate's "N device trees" can leave out a new overlay.** Neither
   `kernel-pr-check` nor CI built `.dtso` files until kernel #32. *Check:*
   compile every touched overlay with `-@`, apply it to its base with
@@ -312,30 +410,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   legacy fix, whichever PR brings it. *Check:* grep a PR's new tests for
   literal counts of files that other PRs add to, and ask for a count derived
   from a pinned list. Extends L-454. *From:* #471, round 46, 2026-11-09.
-- **L-638. `kernel-pr-check`'s base device-tree build races with itself.** It
-  passes every board as an explicit `.dtb` target to one `make -j`, and the
-  top-level `%.dtb` rule starts one sub-make per target in the same
-  directory, so they race on the directory's `.cmd` files; a "base's device
-  trees don't all build" note that names a `.cmd` file and "missing separator"
-  is that race, not the base (kernel #220, base `1a9d1d4e9289`,
-  `sc8280xp-microsoft-arcata.dtb.cmd:43`). *Check:* the named `.cmd` file is
-  complete afterwards, and the same base set builds with `-j1` or as one `make
-  $(build)=arch/arm64/boot/dts/<dir>` call; the tool could build the base and
-  head lists through a single sub-make. Extends L-30 and L-102. *From:* kernel
-  #220, round 46, 2026-11-09.
-- **L-639. A new `depends` on a virtual name is checked for its `provides`.**
-  #533 added `'omamobile-notification-snapshot>=1'`, and the only provider was
-  a commit on the contributor's fork, stacked on an unmerged PR, at a package
-  version main had already shipped; CI is green because nothing installs the
-  package. *Check:* for every added `depends` or `makedepends` entry that isn't
-  an Arch or Omarchy package name, `git grep -n "provides=.*<name>"
-  origin/main` and each open PR head; if it isn't on main, put the providing
-  PR first in the merge order and check its version against main. Extends
-  L-12 and L-426. *From:* #533, round 46, 2026-11-09.
-- **L-640. A package bump is checked for version strings the package's own
-  code prints.** #536 bumped omamobile-remote to 0.1.2 and the guide's install
-  line, but the script's `version` command still printed 0.1.1 (#513 had
-  bumped both). *Check:* on every version bump, `git grep -n -F '<old
-  version>' <head> -- packages/<p> docs/`, and ask for a test that ties any
-  printed version to the `version` file. Extends L-12 and L-263. *From:* #536,
-  round 46, 2026-11-09.
