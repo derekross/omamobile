@@ -366,6 +366,12 @@ overlay and build the next `boot_a` from that.
   rule; `pw-record` is then clean. The kernel side (q6asm-dai capture at
   24 bits behind a 16-bit back end) is open. PipeWire drives `ADC4` as
   the source's volume (100 % = gain 20).
+  *2026-11-30:* the same offset made the speakers near silent: PipeWire
+  opened MultiMedia1 at S24_LE, and q6asm hands the ADSP a 24-bit format
+  block, whose samples sit in the top 24 bits of each 32-bit word, so
+  every sample reached the amplifiers 8 bits low (48 dB). device-hotdog
+  0.1.29 pins the playback node to S16LE too; the rule file is now
+  `51-omamobile-hotdog-audio.conf`.
 - M8 (the owner tested playback and recording, then gave the go): the
   blacklist file removed; `fastboot flash boot_a` of the RAM-booted image
   (slot A `retry-count` 6 before, 7 after, `slot-successful` still no);

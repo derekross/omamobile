@@ -323,7 +323,7 @@ for f in usr/lib/omamobile/hotdog/rmtfs usr/lib/omamobile/hotdog/tqftpserv usr/b
     usr/lib/systemd/system/multi-user.target.wants/omamobile-fp-hotdog.service \
     usr/lib/systemd/system/fprintd.service.d/omamobile-udfps.conf \
     usr/lib/modprobe.d/omamobile-fp-hotdog.conf etc/pam.d/omarchy-lock-fingerprint \
-    usr/share/wireplumber/wireplumber.conf.d/51-omamobile-hotdog-mic.conf \
+    usr/share/wireplumber/wireplumber.conf.d/51-omamobile-hotdog-audio.conf \
     usr/lib/omamobile/hotdog/omamobile-hotdog-popup usr/lib/systemd/system/omamobile-hotdog-popup.service \
     usr/lib/omamobile/hotdog/omamobile-hotdog-modem-recovery \
     usr/lib/udev/rules.d/70-omamobile-dma-heap.rules usr/share/libcamera/configuration.yaml \
