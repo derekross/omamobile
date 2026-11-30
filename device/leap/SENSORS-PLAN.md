@@ -1,15 +1,15 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: sensor-DSP bring-up for fold state
 
-Status (2026-11-30). S2 remains open. In the [rename trial](#rename-trial-2026-11-30),
-the file server stayed up while the sensor PD rebuilt its registry through
-335 renames, which left the content unchanged. About 130 ms after the last
-rename, the ADSP's sensor process faulted at the same address as on
-2026-11-19. Linux survived because ADSP recovery was disabled and
-`kernel.panic` was 0. The crash is therefore not tied to a second attach,
-the property answer or refused registry writes. The next step is offline:
-find what the sensor PD does after it builds the registry. No attach is
-planned until that narrows the cause.
+Status (2026-11-30, second boot). S2 remains open. With TCS3720 removed
+from the served configuration, the sensor PD [stopped crashing](#without-tcs3720-2026-11-30).
+The sensor core answered SUID lookups for `registry` and `proximity`.
+Accelerometers, gyroscopes, magnetometer, light, pressure, hall and hinge
+returned no SUIDs. Every sensor configured on I2C bus instance 4 or I3C bus
+instance 1 is missing, along with the magnetometer on instance 2. The
+earlier crash was a stack overflow in the TCS3720 driver, which uses bus
+4. The next step is offline: find why those buses find nothing under
+Linux.
 
 The owner approved the goalpost below on 2026-11-19. The sensor work uses
 the existing kernel. The recorded kernel branch is `leap`, worktree
@@ -1042,3 +1042,76 @@ sensors, whose registry groups were among the last written. Serving the
 configs with stock's timestamps would avoid the re-parse and make the next
 attach closer to stock. Private logs are in
 `logs/leap-sensors-20261122/run.mgrTsRqC/`.
+
+### Crash analysis (offline, 2026-11-30)
+
+The ADSP image was rebuilt from `adsp.mdt` and its split segments on the
+build host. The fault PC `0xb246f600` is the first packet of a function,
+`call …; allocframe(#0x28)`. Exception cause 0x27 is a Hexagon stack
+overflow: `allocframe` took SP below `FRAMELIMIT`
+([Hexagon PRM, software stack](https://docs.qualcomm.com/doc/80-N3040-23/topic/v75-prm-software-stack.html)).
+The strings around the function belong to the TCS3720 light and proximity
+driver (`TCS3720`, `tcs3720_platform.config`, its prox and ALS
+parameters). The caller at LR `0xb205ad4c` is in a framework function at
+`0xb205aa90` that calls itself. The `SNS_SEE_H_1_4` thread therefore ran
+out of stack in a recursion as it entered the TCS3720 code. The disassembly
+stays on the build host, as vendor firmware.
+
+### Without TCS3720 (2026-11-30)
+
+`kit-notcs` is `kit-rename` with two changes:
+
+- The configuration files carry stock's timestamp `1230768000`, which the
+  daemon's `stat` passes through.
+- `tcs3720_0.json` is removed everywhere: from `json.lst`, from its 23
+  registry groups, from `parsed_file_list.csv` and from `sns_reg_config`.
+
+A second fresh RAM boot started at 4,198 mV on
+`7.3.0-rc6-omamobile-push1-g74adcc83924d`. Linux charged at about +1.1 A
+on the laptop port. Linux had not claimed TLMM GPIO 55, 64 or 65. All three
+were inputs reading high. GPIO 55 has a pull-down and the other two have no
+pull. All six NV partitions matched `leap-backup-20261130-nv`. The watchdog
+loaded and completed one 32/29/32 s cycle with an explicit disarm. The
+supervisor and monitor were unchanged.
+
+The PD renamed 10 registry files instead of 335: `mot_face_detect_flip`,
+`sns_reg_config`, `parsed_file_list.csv` and six `ccd_*` groups. It
+reported only the absent `oemconfig.so` and `sns_presence_detect.json`.
+There was no ADSP fault. At the 20-second gate, `ssc-probe` returned one
+`registry` SUID. It returned no SUID for `accel`, `mot_hinge` or
+`mot_hingeposture`, so discovery did not pass. Cleanup stopped the daemon,
+restored ADSP recovery and `kernel.panic`, and disarmed the watchdog. The
+ADSP, guard and display were healthy at 72%.
+
+A few minutes later, with the daemon stopped, one read-only lookup
+returned:
+
+| Type | SUIDs |
+| --- | --- |
+| registry | 1 |
+| proximity | 1 |
+| accel, gyro, mag, ambient_light, pressure, hall, mot_hinge, mot_hingeposture | 0 |
+
+The ADSP stayed running. Grouped by the bus each configuration names:
+
+| Bus | Configured sensors | Found |
+| --- | --- | --- |
+| I2C instance 2 | STK3BFX (0x48), MMC56x3x magnetometer (0x30) | proximity only |
+| I2C instance 4 | TCS3720 (0x39), BMP5 pressure (0x47), MXM1120 and OCH8801 hall (0x0c, 0x18) | none |
+| I3C instance 1 | two LSM6DSO (0x6a, 0x6b) | none |
+
+Likely the PD found STK3BFX, because TCS3720 was not served. Its light
+sensor did not register, and neither did the magnetometer on the same bus.
+Linux's LPASS LPI pin controller is bound but has claimed none of its 23
+pins. The kernel turned off no regulators. It disabled unused clocks and
+power domains at 2.8 s, as on every boot. The only dynamic sensor library
+is `sns_tppe.so`, and it is served. The drivers themselves are in the ADSP
+image.
+
+**Next, offline.** Find what I2C instance 4 and I3C instance 1 need that
+Linux does not provide: clocks or power domains that the unused-resource
+cleanup may disable, the sensor rails, or the island QUP. The OnePlus 13
+(dodge) runs the same SoC and kernel series, and its accelerometer
+works. Compare what that kernel and its device tree leave on for the
+ADSP. Reconsider TCS3720 once bus 4 works, because a missing device on a
+dead bus fits the recursion.
