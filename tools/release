@@ -773,13 +773,29 @@ ext4_rdump() {
 # in Neovim plugins and Alpine's libc), and each literal of the identifiers
 # file as a whole word (not where it is the holder of a copyright notice,
 # "Copyright (c) YEAR <name>": Omarchy's licence header in a patch names the
-# project's, as LICENSE does). Prints each finding and any input that can't
-# be read or is of an unsupported type; exits 1 on findings, 2 on unreadable
-# or unsupported inputs, 3 on both.
+# project's, as LICENSE does). Optional `--label REAL DISPLAY` pairs before
+# `--` report `DISPLAY` in findings and errors for explicit input `REAL` (so
+# the identifiers stage can scan its private copy while naming the published
+# file). Prints each finding and any input that can't be read or is of an
+# unsupported type; exits 1 on findings, 2 on unreadable or unsupported inputs,
+# 3 on both.
 scan_identifiers() {
   python3 -I - "$(id -un)" "$@" <<'PY'
 import errno, io, os, re, stat, subprocess, sys, tarfile
-builder, ids_file, paths = sys.argv[1], sys.argv[2], sys.argv[3:]
+builder, ids_file, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+labels = {}
+i = 0
+while i < len(args) and args[i] != "--":
+    if args[i] == "--label" and i + 2 < len(args):
+        labels[args[i + 1]] = args[i + 2]
+        i += 3
+    else:
+        sys.stderr.write("scan_identifiers: bad option: %s\n" % args[i])
+        sys.exit(4)
+if i >= len(args):
+    sys.stderr.write("scan_identifiers: missing -- before paths\n")
+    sys.exit(4)
+paths = args[i + 1:]
 errors = 0
 def error(path, what, msg):
     global errors
@@ -818,13 +834,14 @@ def report(path, what, text):
     found += 1
     if found <= 40:
         print("    %s: %s: %s" % (path, what, text.decode("utf-8", "replace")[:120]))
-def scan(path, data=None):
+def scan(path, data=None, label=None):
+    shown = path if label is None else label
     if data is None:
         try:
             with open(path, "rb") as fh:
                 data = fh.read()
         except OSError as e:
-            error(path, "unreadable file", e)
+            error(shown, "unreadable file", e)
             return
         # A package archive is scanned by its files, not its compressed
         # bytes: zstd keeps short strings as literals between back
@@ -833,7 +850,7 @@ def scan(path, data=None):
         # below no longer recognises (2026.11.24, device-husky's LICENSE),
         # while a leak in a compressed file could be missed altogether.
         if path.endswith(".pkg.tar.zst"):
-            scan_package(path, data)
+            scan_package(shown, data)
             return
     pos = 0
     while m := mac.search(data, pos):
@@ -857,7 +874,7 @@ def scan(path, data=None):
         line = data[data.rfind(b"\n", 0, m.start(k)) + 1:m.start(k)]
         if path.endswith("/etc/dnsmasq.conf") and (first & 1 or re.search(rb"^\s*#?\s*dhcp-option=[^#]*$", line)):
             continue
-        report(path, "MAC address", whole)
+        report(shown, "MAC address", whole)
     for what, rx in rules:
         for m in rx.finditer(data):
             # A copyright notice names its holder on purpose, as LICENSE
@@ -866,7 +883,7 @@ def scan(path, data=None):
             line = data[data.rfind(b"\n", 0, m.start()) + 1:m.start()]
             if what == "listed identifier" and COPYRIGHT.search(line):
                 continue
-            report(path, what, m.group(0))
+            report(shown, what, m.group(0))
             break
 def scan_package(path, data):
     try:
@@ -880,29 +897,31 @@ def scan_package(path, data):
                 scan(name, members.extractfile(m).read())
     except (OSError, subprocess.CalledProcessError, tarfile.TarError) as e:
         error(path, "unreadable package", getattr(e, "stderr", b"").decode("utf-8", "replace").strip() or str(e))
-def scan_link(path):
+def scan_link(path, label=None):
+    shown = path if label is None else label
     try:
         target = os.fsencode(os.readlink(path))
     except OSError as e:
-        error(path + " (symlink target)", "unreadable link", e)
+        error(shown + " (symlink target)", "unreadable link", e)
         return
-    scan(path + " (symlink target)", target)
+    scan(shown + " (symlink target)", target)
 for p in paths:
+    label = labels.get(p, p)
     # Strip trailing slashes so lstat sees an explicit directory symlink itself.
     q = p.rstrip("/") or p[:1]
     try:
         lst = os.lstat(q)
     except OSError as e:
-        error(p, "unreadable input", e)
+        error(label, "unreadable input", e)
         continue
     if stat.S_ISLNK(lst.st_mode):
-        scan_link(q)
+        scan_link(q, label.rstrip("/") or label[:1])
         try:
             st = os.stat(p)
         except OSError as e:
             # An explicit dangling symlink (no trailing slash) has only its link text to scan.
             if e.errno not in (errno.ENOENT, errno.ENOTDIR) or p != q:
-                error(p, "unreadable input", e)
+                error(label, "unreadable input", e)
             continue
     else:
         st = lst
@@ -927,9 +946,9 @@ for p in paths:
                 else:
                     error(f, "unsupported input", mode_name(nst.st_mode))
     elif stat.S_ISREG(st.st_mode):
-        scan(p)
+        scan(p, label=label)
     else:
-        error(p, "unsupported input", mode_name(st.st_mode))
+        error(label, "unsupported input", mode_name(st.st_mode))
 if found:
     print("    %d finding(s)" % found)
 if errors:
@@ -1030,7 +1049,7 @@ st_identifiers() {
   list=("$dir" "$t/rootfs-files.txt" "$t/rootfs" "$t/initramfs" "$manifest")
   if [[ -f $notes ]]; then list+=("$notes"); else note "no $notes yet: run this stage again once it is written (the tag stage needs it)"; fi
   say "Scanning the bundle, the root image's file list and configuration, the initramfs, the MANIFESTs$([[ -f $notes ]] && echo ', the notes')"
-  scan_identifiers "$ids" "${list[@]}" || scan_fail "$?" release
+  scan_identifiers "$ids" --label "$t/rootfs-files.txt" "$rel/rootfs-files.txt" -- "${list[@]}" || scan_fail "$?" release
   note "no MAC address, serial, IMEI, builder's home path or listed identifier"
   # No file from a factory image: tools/extract-vendor-firmware's targets,
   # the vendor chroots, Trusty state
@@ -1174,7 +1193,7 @@ case $stage in
     (($#)) || die "scan needs files or directories"
     ids=${RELEASE_IDENTIFIERS:-$HOME/.config/omamobile/release-identifiers}
     [[ -f $ids ]] || die "no $ids (or set RELEASE_IDENTIFIERS)"
-    scan_identifiers "$ids" "$@" || scan_fail "$?"
+    scan_identifiers "$ids" -- "$@" || scan_fail "$?"
     note "no MAC address, serial, IMEI, builder's home path or listed identifier in $*"
     ;;
   *) die "unknown stage $stage (see --help)" ;;

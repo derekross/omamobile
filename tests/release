@@ -423,6 +423,11 @@ pass "the scan checks walked file, directory, dangling and explicit symlink targ
 # together.
 run scan "$t/scan/clean.txt" || fail "a clean readable file passes the scan"
 grep -Fq "no MAC address, serial, IMEI" "$t/log" || fail "a clean scan prints the clean note"
+# A user path shaped like scan_identifiers' internal --label option is scanned as an input
+printf 'device serial-ABC123 here\n' > "$R/--label"
+if run scan --label "$t/scan/clean.txt" "$t/scan/clean.txt"; then fail "scan treats --label as an input path, not an option"; fi
+grep -Fxq "    --label: listed identifier: serial-ABC123" "$t/log" || fail "scan reports a finding in a file named --label"
+rm "$R/--label"
 if run scan "$t/scan/no-such-file.txt"; then fail "a missing explicit file fails the scan"; fi
 grep -Fq "    $t/scan/no-such-file.txt: unreadable input:" "$t/log" || fail "reports the missing explicit file"
 grep -Fq "    1 unreadable input(s)" "$t/log" || fail "counts the missing explicit file"
@@ -1213,5 +1218,10 @@ grep -Fq "/rootfs/etc/leak.conf: listed identifier: serial-ETC111" "$t/log" || f
 grep -Fq "/rootfs/root/leak.conf: listed identifier: serial-ROOT222" "$t/log" || fail "reports listed identifier found in root image /root"
 grep -Fq "/rootfs/usr/share/omamobile/leak.conf: listed identifier: serial-USO333" "$t/log" || fail "reports listed identifier found in root image /usr/share/omamobile"
 grep -Fq "/rootfs/var/lib/omamobile/leak.conf: listed identifier: serial-VLO444" "$t/log" || fail "reports listed identifier found in root image /var/lib/omamobile"
-grep -Fq "/rootfs-files.txt: listed identifier: serial-LIST555" "$t/log" || fail "reports listed identifier found in root image file list"
+grep -Fxq "    out/release/$V2/rootfs-files.txt: listed identifier: serial-LIST555" "$t/log" || fail "reports listed identifier found in root image file list at its published path"
+if grep -F "rootfs-files.txt:" "$t/log" | grep -Fc ".identifiers." >/dev/null; then
+  fail "root image file list finding must not name the private .identifiers.* copy"
+fi
+[[ -f $rf_list ]] || fail "published rootfs-files.txt remains present after a file-list finding"
+grep -Fxq "/opt/serial-LIST555" "$rf_list" || fail "published rootfs-files.txt contains the reported path"
 pass "the identifiers stage fails closed when debugfs can't open, list or dump the root image, and scans a valid real-shaped one"
