@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# Started by 80-omamobile-bt-addr.rules for the QCA6390 Bluetooth controller.
+# A service rather than a udev RUN, because udev's sandbox has no Bluetooth
+# sockets. Setting the address opens the controller, which powers the chip
+# and loads its firmware again, so the step runs under a hang marker: if it
+# never finished, the next boot skips it. To retry, remove the marker and
+# start the unit. A failed step clears it too; a timeout, a signal or a
+# watchdog kill keeps it, like a hang.
+[Unit]
+Description=Set the Bluetooth address of %i (QCA6390)
+Before=bluetooth.service
+ConditionPathExists=!/var/lib/omamobile/kebab-bt-addr-started
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -c 'install -d -m755 /var/lib/omamobile && date -Is > /var/lib/omamobile/kebab-bt-addr-started && sync -f /var/lib/omamobile/kebab-bt-addr-started'
+ExecStart=/usr/bin/omamobile-bt-addr %i
+ExecStopPost=/bin/sh -c 'case "$$SERVICE_RESULT" in success|exit-code) rm -f /var/lib/omamobile/kebab-bt-addr-started;; esac'
+TimeoutStartSec=30

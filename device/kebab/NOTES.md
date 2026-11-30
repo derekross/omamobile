@@ -114,6 +114,45 @@ peripheral, no panel node and the wrong touch controller (S6SY761).
 [tree]: https://gitlab.com/sm8250-mainline/linux
 [fork]: https://github.com/oianmol/linux-omamobile/tree/kebab-v1-20261129
 
+## 2026-11-30: Bluetooth (`boot_b`, Arch root on `userdata`)
+
+The kernel on `boot_b`, the sm8250 tag's build from before the fork
+(`7.2.0-omamobile-push1-00084-g3c5440e9dd3c`). The
+`qcom,qca6390-bt` node comes from the sm8250 tree's
+`sm8250-oneplus-common.dtsi` (no commit of ours), and `kernel.config`
+already had `BT_QCA` and `BT_HCIUART_QCA`.
+
+| | |
+| --- | --- |
+| Driver | `hci_uart` (`hci_uart_qca` on `serial0-0`) with `btqca`; SOC version `0x400a0200`; `qca/htbtfw20.tlv` and `qca/htnv20.bin` from linux-firmware |
+| Before | setup completes, but `btmgmt config` lists `public-address` as missing: btqca finds the NVM's default address and leaves the controller unconfigured, and BlueZ ignores it |
+| Where stock gets the address | the stock (OxygenOS 13) vendor Bluetooth HAL reads it from the modem's NV (`NV_BD_ADDR_I` over QMI DMS), which Linux can't reach until the modem runs. The phone's `persist` has no Bluetooth address file, the bootloader publishes no `/chosen/config/bt_addr`, and the DT node has no `local-bd-address` |
+| Address now | a locally administered one (`02:` first octet), made once from `machine-id` and kept in `/var/lib/omamobile/kebab-bt-addr` (`omamobile-bt-addr`, the Pixel 7a's script). It changes on a reinstall, and it will change again if the modem's address is used later, so pairings would need redoing then |
+| Hang marker | `/var/lib/omamobile/kebab-bt-addr-started`: setting the address opens the controller, which powers the chip and loads its firmware again (seen in dmesg: "QCA Downloading qca/htnv20.bin" right after it). A failed step clears the marker; a timeout keeps it |
+
+Checked on the phone, over USB:
+
+- The script by hand: "Set Public Address complete", no missing options,
+  BlueZ powers the controller, and Wi-Fi stays up.
+- The package (tested as 0.1.15, the number #1138 has since taken;
+  0.1.16 differs only by #1138's keyring, provides, conflicts and backup
+  lines): after a
+  rebind of `serial0-0` the unit ends with `Result=success` and clears the marker, with the same address. With the
+  marker in place, the unit is skipped and the controller stays
+  unconfigured; removing it and starting the unit configures it.
+- One reboot: the unit runs at boot (136 ms), same address, no failed
+  units.
+- Paired with a phone from the 8T: paired, bonded (BR/EDR and LE),
+  trusted and connected, with one adapter in `/var/lib/bluetooth` and no
+  unit started for the connection. PipeWire lists the device.
+
+Not working or not tested: like the other phones, the kernel has no RFCOMM
+(left out on purpose until headsets can stay on A2DP;
+`device/panther/BLUETOOTH-PLAN.md`), so bluetoothd's Hands-Free servers
+fail ("Protocol not supported") and there is no call audio over
+Bluetooth. Audio over A2DP, headsets, LE audio and suspend are not
+tested.
+
 ## 2026-11-29: haptics (`boot_b`, Arch root on `userdata`)
 
 The AW8695 vibration motor works, from the kernel up to feedbackd,

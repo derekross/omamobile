@@ -2,7 +2,7 @@
 pkgname=omamobile-device-kebab
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
-pkgdesc="Omamobile support for the OnePlus 8T (kebab): firmware and sensor files from its own partitions, reboot-to-fastboot, USB networking, display start, audio UCM"
+pkgdesc="Omamobile support for the OnePlus 8T (kebab): firmware and sensor files from its own partitions, reboot-to-fastboot, USB networking, display start, audio UCM and the Bluetooth address"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
@@ -12,8 +12,10 @@ license=(MIT)
 # a later version, once hexagonrpc (#931) and omamobile-autorotate are in
 # the repository; the sensor files are staged already.
 # omamobile-keyring: pacman trusts the omamobile repository's key.
+# bluez-utils: btmgmt, for omamobile-bt-addr.
 depends=(bash systemd omamobile-keyring alsa-ucm-conf linux-firmware-qcom
-         linux-firmware-atheros erofs-utils e2fsprogs python util-linux)
+         linux-firmware-atheros erofs-utils e2fsprogs python util-linux
+         bluez-utils)
 # One device package per phone, as on the Pixels
 provides=(omamobile-device)
 conflicts=(omamobile-device)
@@ -67,6 +69,14 @@ package() {
     "$pkgdir/usr/lib/systemd/system/display-manager.service.d/10-omamobile-kebab.conf"
   install -Dm644 "$startdir/systemd/plymouth-start/10-omamobile-kebab.conf" \
     "$pkgdir/usr/lib/systemd/system/plymouth-start.service.d/10-omamobile-kebab.conf"
+  # The Bluetooth controller's address: the QCA6390 stays unconfigured
+  # without one, and BlueZ ignores it
+  install -Dm755 "$startdir/bin/omamobile-bt-addr" \
+    "$pkgdir/usr/bin/omamobile-bt-addr"
+  install -Dm644 "$startdir/systemd/omamobile-bt-addr@.service" \
+    "$pkgdir/usr/lib/systemd/system/omamobile-bt-addr@.service"
+  install -Dm644 "$startdir/udev/80-omamobile-bt-addr.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
   # ALSA UCM for the sound card ("OnePlus 8T", driver sm8250): UCM looks for
   # conf.d/<driver>/<card name>.conf
   install -Dm644 "$startdir/ucm2/OnePlus/kebab/kebab.conf" \

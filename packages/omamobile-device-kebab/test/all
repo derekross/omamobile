@@ -88,3 +88,29 @@ grep -qx 'provides=(omamobile-device)' PKGBUILD
 grep -qx 'conflicts=(omamobile-device)' PKGBUILD
 grep -qx 'backup=(etc/pacman.d/omamobile-mirrorlist)' PKGBUILD
 echo ok package-fields
+# the Bluetooth address: the Pixel 7a's script, its code unchanged but
+# for the file's place (the header comment is the 8T's own)
+bash -n bin/omamobile-bt-addr
+! bin/omamobile-bt-addr foo 2> /dev/null
+if [ -f ../omamobile-device-lynx/bin/omamobile-bt-addr ]; then
+  t=$(mktemp)
+  sed -n '/^set -euo /,$p' ../omamobile-device-lynx/bin/omamobile-bt-addr \
+    | sed 's|/etc/bluetooth/lynx-bdaddr|/var/lib/omamobile/kebab-bt-addr|; s|install -d -m755 /etc/bluetooth|install -d -m755 /var/lib/omamobile|' > "$t"
+  [ -s "$t" ] && sed -n '/^set -euo /,$p' bin/omamobile-bt-addr | cmp -s - "$t" \
+    || { rm -f "$t"; echo "omamobile-bt-addr's code differs from lynx's"; exit 1; }
+  rm -f "$t"
+fi
+r=udev/80-omamobile-bt-addr.rules
+u=systemd/omamobile-bt-addr@.service
+grep -qF 'ENV{DEVTYPE}=="host"' $r
+grep -qF 'DRIVERS=="hci_uart_qca"' $r
+grep -qF 'ENV{SYSTEMD_WANTS}+="omamobile-bt-addr@%k.service"' $r
+grep -qx 'Before=bluetooth.service' $u
+grep -qx 'ConditionPathExists=!/var/lib/omamobile/kebab-bt-addr-started' $u
+grep -q '^ExecStartPre=.*date -Is > /var/lib/omamobile/kebab-bt-addr-started && sync -f /var/lib/omamobile/kebab-bt-addr-started' $u
+grep -qxF 'ExecStopPost=/bin/sh -c '\''case "$$SERVICE_RESULT" in success|exit-code) rm -f /var/lib/omamobile/kebab-bt-addr-started;; esac'\''' $u
+awk '/^ExecStartPre=/{p=NR} /^ExecStart=\/usr\/bin\/omamobile-bt-addr %i$/{s=NR} END{exit !(p && s && p < s)}' $u
+for f in bin/omamobile-bt-addr $u $r; do grep -q "$f" PKGBUILD; done
+grep -q 'bluez-utils' PKGBUILD
+! grep -rEi '([0-9a-f]{2}:){5}[0-9a-f]{2}' bin/omamobile-bt-addr $u $r
+echo ok bt-addr
