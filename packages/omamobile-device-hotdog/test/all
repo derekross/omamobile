@@ -323,7 +323,7 @@ for f in usr/lib/omamobile/hotdog/rmtfs usr/lib/omamobile/hotdog/tqftpserv usr/b
     usr/lib/systemd/system/multi-user.target.wants/omamobile-fp-hotdog.service \
     usr/lib/systemd/system/fprintd.service.d/omamobile-udfps.conf \
     usr/lib/modprobe.d/omamobile-fp-hotdog.conf etc/pam.d/omarchy-lock-fingerprint \
-    usr/share/wireplumber/wireplumber.conf.d/51-omamobile-hotdog-mic.conf \
+    usr/share/wireplumber/wireplumber.conf.d/51-omamobile-hotdog-audio.conf \
     usr/lib/omamobile/hotdog/omamobile-hotdog-popup usr/lib/systemd/system/omamobile-hotdog-popup.service \
     usr/lib/omamobile/hotdog/omamobile-hotdog-modem-recovery \
     usr/lib/udev/rules.d/70-omamobile-dma-heap.rules usr/share/libcamera/configuration.yaml \
@@ -331,6 +331,16 @@ for f in usr/lib/omamobile/hotdog/rmtfs usr/lib/omamobile/hotdog/tqftpserv usr/b
     usr/lib/systemd/system/omamobile-hotdog-sensors.service usr/lib/udev/rules.d/81-omamobile-hotdog-sensors.rules; do
   [[ -e $stage/$f ]] || { echo "not ok - install misses $f"; exit 1; }
 done
+# The S16LE rule covers both halves of the sound card, as installed: the
+# speakers (alsa_output) played 48 dB low at S24_LE, the microphones
+# (alsa_input) recorded noise (MIC-PLAN M7)
+wp=$stage/usr/share/wireplumber/wireplumber.conf.d/51-omamobile-hotdog-audio.conf
+cmp -s wireplumber/51-omamobile-hotdog-audio.conf "$wp" &&
+  grep -cx '      { node.name = "~alsa_output.platform-sound.\*" }' "$wp" >/dev/null &&
+  grep -cx '      { node.name = "~alsa_input.platform-sound.\*" }' "$wp" >/dev/null &&
+  grep -cx '        audio.format = "S16LE"' "$wp" >/dev/null ||
+  { echo "not ok - the installed S16LE rule must match both alsa_output and alsa_input"; exit 1; }
+echo "ok - the sound card's playback and capture run at S16LE"
 [[ ! -e $stage/etc/systemd/system/ModemManager.service && ! -L $stage/etc/systemd/system/ModemManager.service ]] ||
   { echo "not ok - ModemManager is masked"; exit 1; }
 [[ $(readlink "$stage/usr/lib/systemd/system/multi-user.target.wants/ModemManager.service") == ../ModemManager.service ]] ||
