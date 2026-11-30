@@ -1,15 +1,14 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: sensor-DSP bring-up for fold state
 
-Status (2026-11-30, second boot). S2 remains open. With TCS3720 removed
-from the served configuration, the sensor PD [stopped crashing](#without-tcs3720-2026-11-30).
-The sensor core answered SUID lookups for `registry` and `proximity`.
-Accelerometers, gyroscopes, magnetometer, light, pressure, hall and hinge
-returned no SUIDs. Every sensor configured on I2C bus instance 4 or I3C bus
-instance 1 is missing, along with the magnetometer on instance 2. The
-earlier crash was a stack overflow in the TCS3720 driver, which uses bus
-4. The next step is offline: find why those buses find nothing under
-Linux.
+Status (2026-11-30, third boot). S2 remains open. Without TCS3720 the
+sensor PD runs and finds proximity, but nothing on I2C bus instance 4 or I3C
+bus instance 1. A boot with `clk_ignore_unused pd_ignore_unused` gave the
+[same result](#with-clk_ignore_unused-and-pd_ignore_unused-2026-11-30), so
+Linux's cleanup of unused clocks and power domains is not the cause. Stock's
+`sensors_list.txt` shows the hardware is present: accelerometer, gyroscope,
+pressure, hall and a second light/proximity sensor, but no magnetometer.
+The next step is offline: find why those two buses fail under Linux.
 
 The owner approved the goalpost below on 2026-11-19. The sensor work uses
 the existing kernel. The recorded kernel branch is `leap`, worktree
@@ -1115,3 +1114,56 @@ cleanup may disable, the sensor rails, or the island QUP. The OnePlus 13
 works. Compare what that kernel and its device tree leave on for the
 ADSP. Reconsider TCS3720 once bus 4 works, because a missing device on a
 dead bus fits the recursion.
+
+### With `clk_ignore_unused` and `pd_ignore_unused` (2026-11-30)
+
+Leap's chain image has booted without these options since 2026-11-17. The
+OnePlus 13 (dodge) chain boots with both, and its sensors work. So one test
+image differed from the default only in its stage-2 command line:
+`rdinit=/init clk_ignore_unused pd_ignore_unused panic=10 console=tty0`.
+It was packed from the stage-2 kernel, DTB and initramfs embedded in the
+default image, because the DTB in the build tree had changed since. All
+three are byte-identical to the default's. The image is
+`~/omamobile-kernel/out-leap-display-fb/chain-display-fb6-ignore-unused/images/boot-chain.img`
+(sha256 prefix `7b35cbafe6e10b7e`). Holodeck's build container,
+`omamobile-build:24.04`, had to be rebuilt from `docker/Dockerfile` first.
+
+The phone came back to the bootloader by the button route, and stock
+reached the Motorola logo first. `persist` changed again: only the two
+`secnvm/` files. A fresh read-only snapshot,
+`~/android/reference/leap-backup-20261130b-nv`, is the new reference.
+To avoid this, press Volume Down together with Power immediately after the
+20-second Power hold.
+
+The test image booted at 4,357 mV. The kernel logged
+`clk: Not disabling unused clocks`. Pins, health, watchdog cycle and
+`kit-notcs` staging matched the previous boot. The attach gave the same
+result: 10 renames, the same two absent files, no ADSP fault, and one SUID
+each for `registry` and `proximity`. Accelerometer, gyroscope,
+magnetometer, light, pressure, hall and hinge returned no SUIDs. Cleanup
+restored every setting.
+
+**Stock's detected sensors.** Stock's sensor HAL keeps
+`persist/sensors/sensors_list.txt`, last written on 2026-10-23. It lists
+`accel`, `gyro`, `pressure`, `proximity`, `proximity_1`, `ambient_light`,
+`ambient_light_1`, `mot_hall`, `mot_flip`, `mot_hinge`,
+`mot_hingeposture` and Motorola's virtual sensors. It does not list
+`mag`. This unit has no magnetometer, so the empty `mag` lookup is
+correct. It has two light/proximity sensors, so TCS3720 on bus 4 is
+probably fitted.
+
+**Also ruled out:**
+
+- Every configuration's `hw_platform` and `soc_id` filter matches the
+  served `QRD` and `618`.
+- `oemconfig.so` appears only in Android's generic FastRPC libraries, and
+  stock does not ship it.
+- `persist/sensors` also holds `sensors_list.txt`, `mot_flip_count`,
+  `als_mpc_rawdata` and a camera registry dump. The PD did not ask for any
+  of them.
+
+**Next, offline.** Map the ADSP's sensor bus instances to `SSC_QUP_0`
+serial engines and their pins in the ADSP device tree (`adsp_dtb`,
+`ssc_tlmm` at `0x75c0000`). Check whether instance 4 and I3C instance 1
+use main-SoC (TLMM) pins or QUPs that Linux touches, and what the working
+instance 2 uses.
