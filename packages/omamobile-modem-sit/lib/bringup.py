@@ -15,7 +15,9 @@ owner. This order registered on LTE with IMS voice and SMS on this phone:
      (profile 0 from apn unless [profiles], or the override, has its own,
      then the rest; none without an APN) and NR mode 0 ([network] nr = off:
      stay on LTE; NR registered but carried no traffic on this phone);
-  3. radio on (AT+CFUN=1) once, unless it was already on: stock's order,
+  3. radio on (AT+CFUN=1; on the second stack, the 10a's eSIM, SIT radio
+     power on that stack, after the carrier manifest sent unasked and the
+     preferred data modem, radio_power.py) once, unless it was already on: stock's order,
      with no radio cycle (device/cheetah/MODEM-PROVIDER-PROFILES.md
      section 2). An unreadable radio state falls back to 0.3.14's cycle
      (AT+CFUN=0 first). Then wait for packet registration (on LTE with
@@ -47,12 +49,13 @@ import time
 from at import radio, radio_state
 import carrier_apn
 from data_call import APN_TYPES, activate, attach_bearer, configured_profiles, entries, initial_attach
-from data_call import owned_ids, provision_profiles, record_modem_owned, summary
+from data_call import modem_roaming, owned_ids, provision_profiles, record_modem_owned, summary
 import data_call
 from data_call import paths as bearer_paths
 from ims import register, start_stack
 from isim import bearer_dns, ipv6_pcscf, resolve_on_bearer, resolve_system
 from radio_settings import SAVED_NR, nr_mode
+import radio_power
 from sit import ModemError
 
 
@@ -372,7 +375,7 @@ def start(service, settings, stopped=lambda: False):
             raise RuntimeError('SIM not usable: ' + LOCK_ADVICE[lock])
         return ready
     service.stage('sim')
-    print('Startup: waiting for physical USIM ready', flush=True)
+    print('Startup: waiting for the USIM ready', flush=True)
     timeout = net.getint('sim_timeout', 120)
     try:
         wait_for(service, usim_ready, timeout, stopped)
@@ -402,15 +405,26 @@ def start(service, settings, stopped=lambda: False):
                        attach_source=chosen['attach_source'] if chosen['attach_apn'] else 'same')
     began = time.monotonic()
     service.stage('attach')
-    level = radio_state()
+    # The second stack (the 10a's eSIM): its radio by SIT, not AT+CFUN,
+    # which reaches the first stack only (radio_power.py).
+    second = radio_power.second_stack(client)
+    level = radio_power.state(client) if second else radio_state()
     if level is None:
         # Unknown: 0.3.14's known-good cycle rather than a guess.
         print('Startup: radio state unreadable; switching it off before the attach settings', flush=True)
-        radio(False)
+        radio_power.switch(client, False) if second else radio(False)
         already_on = False
     else:
         already_on = level == 1
-        print(f'Startup: radio state {level} ({"on: no radio cycle" if already_on else "off"})', flush=True)
+        print(f'Startup: radio state {level} ({"on: no radio cycle" if already_on else "off"})'
+              + (' on the second stack' if second else ''), flush=True)
+    if second:
+        # The modem asks for a carrier config on the first stack only: on the
+        # second, the manifest goes unasked before the attach settings, and
+        # the radio waits for its status below. Then the data stack.
+        if not already_on:
+            service.answer_carrier_request(unasked=True)
+        radio_power.prefer_data(client)
     # Attaching on the IMS APN: ask for the P-CSCF in the attach, as stock does
     # for an IMS APN, since that bearer is the one IMS then uses.
     if attach_none:
@@ -477,7 +491,7 @@ def start(service, settings, stopped=lambda: False):
             print('Radio on without carrier config status after', limit, 's;',
                   'manifest sent' if service.manifest_sent else 'no request from the modem seen', flush=True)
     if not already_on:
-        radio(True)
+        radio_power.switch(client, True) if second else radio(True)
         began = time.monotonic()
         if nr_after_radio:
             nr_mode(client)
@@ -506,10 +520,11 @@ def start(service, settings, stopped=lambda: False):
         wait = ATTACH_BEARER_WAIT if net.getboolean('ims', True) else 0
         attach = find_attach_bearer(service, registered_at + wait, stopped, adopt_unknown=True)
     ims_first = net.getboolean('ims', True) and chosen['ims_first']
+    roaming = modem_roaming(settings)
     if not ims_first and apn:
         service.stage('data')
         service.internet_setup = dict(apn=apn, ip_type=ip_type)
-        activate(client, apn, ip_type=ip_type, on_event=service.event)
+        activate(client, apn, ip_type=ip_type, on_event=service.event, roaming=roaming)
         service.pump()
     if not net.getboolean('ims', True):
         service.ims_state = 'off'
@@ -529,7 +544,7 @@ def start(service, settings, stopped=lambda: False):
             return
         service.stage('data')
         service.internet_setup = dict(apn=apn, ip_type=ip_type)
-        activate(client, apn, ip_type=ip_type, on_event=service.event)
+        activate(client, apn, ip_type=ip_type, on_event=service.event, roaming=roaming)
         service.pump()
         internet_up = True
     try:
@@ -557,7 +572,7 @@ def start(service, settings, stopped=lambda: False):
         if attach is None:
             ims_ip = ims_ip_type(profiles, ims_apn)
             print('IMS bearer PDP type', ims_ip, '(from the IMS profile)' if ims_ip != 'ipv6' else '', flush=True)
-            activate(client, ims_apn, ims=True, ip_type=ims_ip,
+            activate(client, ims_apn, ims=True, ip_type=ims_ip, roaming=roaming,
                      apn_types=ims_apn_types(profiles, ims_apn), on_event=service.event)
         if attach is None and net.getboolean('ims_pcscf_from_isim', True):
             # The ISIM's EF_PCSCF when the PCO has none (one read-only file).

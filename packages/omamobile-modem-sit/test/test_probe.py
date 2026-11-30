@@ -17,6 +17,9 @@ class ProbeTests(unittest.TestCase):
         calls, closed = [], []
 
         class Client:
+            def __init__(self, **kwargs):
+                pass
+
             def request(self, ident, **kwargs):
                 calls.append((ident, kwargs))
                 value = replies[ident]
