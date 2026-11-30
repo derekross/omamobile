@@ -208,9 +208,10 @@ all_blobs=$(printf '%s\n%s\n' "$blobs" "$named" | sed '/^$/d' | sort -u)
 $(sed 's/^/    /' <<<"$all_blobs" | sed -n '1,10p')"
 
 # ---------------------------------------------------------------- trailers
-# Each name as a whole word (no letter either side), so a person called
-# Tillman, or an address at precursor.example, isn't taken for an AI.
-ai='(^|[^[:alpha:]])(claude|anthropic|openai|chatgpt|codex|copilot|gemini|cursor|llm)([^[:alpha:]]|$)|noreply@github\.com.*bot|\[bot\]'
+# Each name as a whole word or with a short glued suffix (ai, bot, agent,
+# code, cli) and no letter outside it, so a person called Tillman, or an
+# address at precursor.example, isn't taken for an AI.
+ai='(^|[^[:alpha:]])(claude|anthropic|openai|chatgpt|codex|copilot|gemini|cursor|llm)(ai|bot|agent|code|cli)?([^[:alpha:]]|$)|noreply@github\.com.*bot|\[bot\]'
 bad_sob=""
 for c in $commits; do
   while IFS= read -r line; do
