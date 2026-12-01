@@ -84,6 +84,13 @@ make ARCH=arm64 O=$OUT olddefconfig
 make ARCH=arm64 O=$OUT -j8 Image.gz qcom/sm8250-oneplus-kebab.dtb modules
 ```
 
+The boot image from that build ("building the boot image" below):
+
+```
+DEVICE=kebab KERNEL_OUT=$OUT SPLASH_BGRA_GZ=<frame> bin/omamobile initramfs
+KERNEL_OUT=$OUT device/kebab/build-images                  # $OUT/images/boot.img
+```
+
 Checked against what ran before (2026-11-29): the fork's DTB decompiles
 identically to the one on `boot_b` (which carried the same changes as an
 appended DTS fragment), and its `.config` differs only by
@@ -284,7 +291,9 @@ changed.
 
 The boot image no longer needs hand steps. (Since 2026-11-29 the kernel
 builds from the fork instead of `tools/build-kebab-kernel`; see "Where
-the kernel and device tree come from". The other two steps are unchanged.)
+the kernel and device tree come from". Since 2026-12-01 the packing script
+is `device/kebab/build-images`, moved from `tools/` unchanged but for its
+paths.)
 
 ```
 tools/build-kebab-kernel                                   # OUT=out/kebab/kernel

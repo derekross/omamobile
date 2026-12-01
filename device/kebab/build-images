@@ -9,12 +9,12 @@
 # kernel build directory:
 #   the kernel fork, built (device/kebab/NOTES.md) -> KERNEL_OUT
 #   DEVICE=kebab KERNEL_OUT=... bin/omamobile initramfs
-#   KERNEL_OUT=... tools/build-kebab-images     -> KERNEL_OUT/images/boot.img
+#   KERNEL_OUT=... device/kebab/build-images    -> KERNEL_OUT/images/boot.img
 # mkbootimg.py is the pinned one (tools/toolchain.lock), fetched on its own
 # if tools/fetch-toolchain hasn't put it in the toolchain directory, and
 # checked against the lock's SHA-256 either way. Touches no phone.
 set -euo pipefail
-ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 KERNEL_OUT=${KERNEL_OUT:-$ROOT/out/kebab/kernel}
 TOOLCHAIN_DIR=${OMAMOBILE_TOOLCHAIN:-${XDG_CACHE_HOME:-$HOME/.cache}/omamobile/toolchain}
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
