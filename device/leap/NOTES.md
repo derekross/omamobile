@@ -177,6 +177,34 @@ clean `userdata`.
   the always-on panel controller are the suspects; not broken down yet.
 - simpledrm needs the panel's size (67 x 164 mm) or it assumes 96 dpi and
   squeekboard, which sizes itself in millimetres, draws a tiny keyboard.
+- The cover panel's camera cutouts, measured on 2026-11-30 from a photo of a
+  labelled 10/50/100 px grid shown full-screen on DSI-2 (±10 px, in the
+  panel's own 1080x1272 pixels; Hyprland scale 3). The two lenses and the
+  flash sit over the panel, which keeps drawing and taking touch around
+  them:
+
+  | Cutout | Centre (x, y) | Radius | Covers |
+  | --- | --- | --- | --- |
+  | Left lens | 130, 178 | about 105 | x 24-235, y 72-283 |
+  | Right lens | 358, 178 | about 105 | x 254-463, y 72-284 |
+  | Flash | 541, 180 | about 32 | x 509-573, y 147-213 |
+
+  The top corners are rounded, radius about 110-130 (the top row shows from
+  x 120 to 970, the side columns from y 115); the bottom corners are nearly
+  square, radius about 20-30, and the whole bottom row is visible. So the
+  block x 0-470, y 70-290 hides content: the cover's status bar (0-130)
+  clears the lenses, with the clock (y 40-90) just touching the left lens'
+  top, but anything below the bar should start under y 300 on the left half
+  or right of x 580.
+- `omarchy theme set` run over SSH (or `runuser`) without the session's
+  environment returns 0 but renders none of the theme's templates when
+  `OMARCHY_PATH` is unset: the theme folder kept only `colors.toml`, foot
+  then failed on its `include` of `foot.ini`, and terminals lost Glassy
+  windows' see-through background. Take the environment from the running
+  shell (`/proc/$(pgrep -u USER -x quickshell)/environ`: `OMARCHY_PATH`,
+  `PATH`, `XDG_*`, `WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, the
+  D-Bus address). A theme switch also resets the background to the theme's
+  first image, so set it again afterwards.
 
 ## 2026-11-15: idle-power baseline and Wi-Fi power save
 
