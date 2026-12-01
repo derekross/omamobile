@@ -11,6 +11,17 @@ Sources:
 - `S/`: Google's GPL zuma SoC device tree, [kernel/devices/google/zuma](https://android.googlesource.com/kernel/devices/google/zuma/+/refs/tags/android-16.0.0_r0.10/dts/) at the same tag.
 - `H/`: [husky's notes](../husky/NOTES.md) and [descriptor](../husky/device.conf), for what the two zuma phones share.
 
+## 2026-11-30: the display driver (M6)
+
+gs-decon, gs-dsim-cmd and a new AK3B panel driver take the display over from simpledrm. The steps and results are in [BRINGUP-M6](BRINGUP-M6.md).
+
+- **The bootloader leaves the 8a's display as the 8 Pro's** [V]: DECON0 in command mode with DSC, DPP0 scanning the boot framebuffer at 0xfac00000, at the 8a's 1080x2400. Only the size differs, and gs-decon's modes were per SoC, so it now picks the panel's mode set by the size the bootloader scans out.
+- **The link is about the 9a's** [V]: 1102 Mbit/s lanes, the 9a's TE timers (0x2a82306d) but its own underrun (0x1cf8). The 120 Hz pair, derived as #160 did, ran clean (0x06c5, 0x15411836).
+- **The panel's ID is `1e 80 80`** [V] (DCS 0xda, 0xdb, 0xdc), Google's module ID 0x0080801e, ID1 lowest; the bootloader's `panel_name` suffix `80801e` prints ID3 first. The driver sends nothing to a panel whose ID1 and ID3 differ, which held when the bytes were first the wrong way round.
+- **The CPU copy is gone** [V]: swiping runs at the panel's rate, 60 or 120 Hz, with no late flips. Some stretches still draw fewer frames (the app switcher), with the GPU at full clock too: Hyprland has no explicit sync on gs-decon. The 8 Pro is the same.
+- **Plymouth crashes when gs-decon takes simpledrm away under it** [V] (plymouthd SIGSEGV hiding its splash), so the package quits Plymouth first, keeping its frame. The flicker and the black gap before the lock screen at boot are the session's own start: they are there on simpledrm too.
+- **`reboot-to` doesn't save the brightness** [V]: it calls `reboot(2)` directly, so systemd-backlight never runs at shutdown, and the next boot starts at the driver's default (1023). A normal restart saves it.
+
 ## 2026-11-15: speed (M5)
 
 CPU frequency scaling, thermal and the GPU. The steps and results are in [BRINGUP-M5](BRINGUP-M5.md).

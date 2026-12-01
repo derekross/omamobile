@@ -29,6 +29,20 @@ install -Dm644 vendor/systemd/system/omamobile-usb-rescue.service \
 install -d "$destination/usr/lib/systemd/system/multi-user.target.wants"
 ln -sfn ../omamobile-usb-rescue.service \
   "$destination/usr/lib/systemd/system/multi-user.target.wants/omamobile-usb-rescue.service"
+install -Dm755 bin/omamobile-akita-display-start \
+  "$destination/usr/bin/omamobile-akita-display-start"
+install -Dm644 vendor/modprobe.d/omamobile-akita-display.conf \
+  "$destination/usr/lib/modprobe.d/omamobile-akita-display.conf"
+install -Dm644 vendor/systemd/system/omamobile-akita-display.service \
+  "$destination/usr/lib/systemd/system/omamobile-akita-display.service"
+install -Dm644 vendor/systemd/system/display-manager.service.d/10-omamobile-akita.conf \
+  "$destination/usr/lib/systemd/system/display-manager.service.d/10-omamobile-akita.conf"
+install -Dm644 vendor/systemd/system/omamobile-akita-display.service.d/10-omamobile-plymouth.conf \
+  "$destination/usr/lib/systemd/system/omamobile-akita-display.service.d/10-omamobile-plymouth.conf"
+install -Dm644 vendor/systemd/system/plymouth-quit.service.d/10-omamobile-retain-splash.conf \
+  "$destination/usr/lib/systemd/system/plymouth-quit.service.d/10-omamobile-retain-splash.conf"
+ln -sfn ../omamobile-akita-display.service \
+  "$destination/usr/lib/systemd/system/multi-user.target.wants/omamobile-akita-display.service"
 install -Dm755 bin/omamobile-bt-addr "$destination/usr/bin/omamobile-bt-addr"
 install -Dm644 vendor/systemd/system/omamobile-bt-addr@.service \
   "$destination/usr/lib/systemd/system/omamobile-bt-addr@.service"

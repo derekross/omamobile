@@ -94,6 +94,12 @@ for f in usr/bin/reboot-to \
          usr/lib/modprobe.d/omamobile-akita-clk-acpm.conf \
          usr/bin/omamobile-usb-rescue \
          usr/lib/systemd/system/omamobile-usb-rescue.service \
+         usr/bin/omamobile-akita-display-start \
+         usr/lib/modprobe.d/omamobile-akita-display.conf \
+         usr/lib/systemd/system/omamobile-akita-display.service \
+         usr/lib/systemd/system/display-manager.service.d/10-omamobile-akita.conf \
+         usr/lib/systemd/system/omamobile-akita-display.service.d/10-omamobile-plymouth.conf \
+         usr/lib/systemd/system/plymouth-quit.service.d/10-omamobile-retain-splash.conf \
          usr/bin/omamobile-bt-addr usr/lib/systemd/system/omamobile-bt-addr@.service \
          usr/lib/udev/rules.d/80-omamobile-bt-addr.rules \
          usr/share/omamobile/device.conf \
@@ -102,8 +108,8 @@ for f in usr/bin/reboot-to \
          etc/pacman.d/omamobile-mirrorlist; do
   [[ -f $tmp/root/$f ]] || fail "install stages $f"
 done
-[[ $(find "$tmp/root" -type f -o -type l | wc -l) -eq 18 ]] \
-  || fail "install stages exactly these eighteen files (the rescue's wants link is one of them): $(cd "$tmp/root" && find . -type f -o -type l | sort | tr '\n' ' ')"
+[[ $(find "$tmp/root" -type f -o -type l | wc -l) -eq 25 ]] \
+  || fail "install stages exactly these twenty-five files (the rescue's and the display start's wants links are two of them): $(cd "$tmp/root" && find . -type f -o -type l | sort | tr '\n' ' ')"
 grep -qx 'MemorySleepMode=s2idle' "$tmp/root/usr/lib/systemd/sleep.conf.d/10-omamobile.conf" \
   || fail "suspend must use s2idle: the kernel's default is deep, which zuma can't wake from yet"
 grep -qx 'AllowHibernation=no' "$tmp/root/usr/lib/systemd/sleep.conf.d/10-omamobile.conf" \
@@ -154,6 +160,42 @@ grep -q '^ExecStart=/usr/bin/omamobile-usb-rescue$' vendor/systemd/system/omamob
   || fail "the USB rescue is enabled by a wants link"
 grep -q 'i2c-tools' PKGBUILD || fail "the USB rescue needs i2cget and i2cset"
 pass "the USB replug rescue is installed, enabled by a wants link, and writes one register"
+# The display start: husky's script, unit and drop-in with akita's names and
+# panel (BRINGUP-M6). Only from the repository, as the comparisons above.
+husky=../omamobile-device-husky
+if [[ -d $husky ]]; then
+  to_akita() {
+    sed -e 's/Pixel 8 Pro/Pixel 8a/g' -e 's/OMAMOBILE_HUSKY_ROOT/OMAMOBILE_AKITA_ROOT/g' \
+        -e 's/husky-display-started/akita-display-started/g' \
+        -e 's/omamobile-husky-display/omamobile-akita-display/g' -e 's/10-omamobile-husky/10-omamobile-akita/g' \
+        -e 's/google-hk3\.20800a/google-ak3b.80801e/g' -e 's/google-hk3/google-ak3b/g' \
+        -e 's/the HK3 driver/the AK3B driver/g' "$1"
+  }
+  for f in bin/omamobile-%s-display-start vendor/systemd/system/omamobile-%s-display.service \
+           vendor/systemd/system/display-manager.service.d/10-omamobile-%s.conf; do
+    # shellcheck disable=SC2059
+    diff <(to_akita "$husky/$(printf "$f" husky)") "$(printf "$f" akita)" >/dev/null \
+      || fail "$(printf "$f" akita) is husky's with akita's names and panel"
+  done
+  cmp -s vendor/systemd/system/plymouth-quit.service.d/10-omamobile-retain-splash.conf \
+    "$husky/vendor/systemd/system/plymouth-quit.service.d/10-omamobile-retain-splash.conf" \
+    || fail "the Plymouth retain-splash drop-in is husky's"
+  pass "the display start, its unit, the display manager drop-in and the Plymouth quit drop-in are husky's, for the AK3B"
+fi
+bash -n bin/omamobile-akita-display-start || fail "the display start parses"
+conf=vendor/modprobe.d/omamobile-akita-display.conf
+grep -qx 'blacklist gs_decon' "$conf" || fail "gs_decon is kept from autoloading"
+! grep -qE '^install ' "$conf" || fail "the display file only blacklists, the start's modprobe must still work"
+! grep -q '^options gs_decon.*screen_off' "$conf" || fail "screen_off stays gs_decon's default until the AK3B's sleep has its test"
+[[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-akita-display.service") == ../omamobile-akita-display.service ]] \
+  || fail "the display start is enabled by a wants link"
+grep -q '^Before=display-manager.service$' vendor/systemd/system/omamobile-akita-display.service \
+  || fail "the display start runs before the display manager"
+plym=vendor/systemd/system/omamobile-akita-display.service.d/10-omamobile-plymouth.conf
+grep -qx 'After=plymouth-start.service' "$plym" && grep -qx 'ExecStartPre=-/usr/bin/plymouth quit --retain-splash' "$plym" \
+  || fail "Plymouth quits, keeping its frame, before gs-decon takes its display"
+test/display-start || fail "test/display-start"
+pass "the display start is installed, enabled, hang-safe, and allows DSI commands for the AK3B only"
 [[ ! -e $tmp/root/usr/lib/systemd/logind.conf.d/10-omamobile-lid.conf ]] \
   || fail "akita has no lid: no lid drop-in"
 pass "no lid drop-in"
