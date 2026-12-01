@@ -1507,3 +1507,36 @@ manifest entries verified. The new daemon's help ran against the kit's own
 next step is the [FARF attach runbook](#farf-attach-runbook-waits-for-approval)
 with `kit-farf2`: a fresh RAM boot and one attach, the last one of the
 time-box. It waits for the owner's approval.
+
+### Second FARF attach (2026-12-01)
+
+On `7.3.0-rc6-omamobile-push1-g74adcc83924d`, boot `27efffa7`. The arming
+reboot was clean, and SSH was up at 26 s. All six NV partitions matched
+`leap-backup-20261130b-nv`. The health checks passed: Charging at 100%,
+4.51 V and 23 °C, ADSP recovery enabled and `kernel.panic` 10. The watchdog
+completed one 32/29/32 s cycle with a first-try disarm. `kit-farf2`'s 527
+entries verified in a fresh root-owned 0700 directory.
+
+The listener now ran. Within 1 ms of the FARF request (monotonic 76.675 s)
+it served a file open (`oemconfig.so`, absent as before). Then came
+`Unsupported method: 36 (1f050100)`, and the daemon exited, 4.3 ms after
+it started. The dispatcher treats an unknown method as fatal. Neither FARF
+call had answered, and no `adsprpc:` record arrived. The harness stopped
+at "file server did not reach running state", before discovery. Cleanup
+restored ADSP recovery and `kernel.panic` and disarmed the watchdog. The
+ADSP, guard and display stayed healthy, with charging on. The kernel log
+showed no fault.
+
+Method 36 on `apps_std` is `fopen_with_env_fd`, with five input buffers and
+one output
+([skeleton](https://github.com/qualcomm/fastrpc/blob/89508eaeed55833bcb381fafa91e2224201f4ad7/src/apps_std_skel.c#L671-L672)).
+Qualcomm's host searches the environment path, reads the file into an
+rpcmem DMA buffer, maps it into the DSP and returns the descriptor and
+length. A missing file is an ordinary error, which the DSP expects while
+it tries each search path
+([implementation](https://github.com/qualcomm/fastrpc/blob/89508eaeed55833bcb381fafa91e2224201f4ad7/src/apps_std_imp.c#L308)).
+No earlier attach without `-F` asked for it, so the FARF setup most likely
+triggered it. The file name was not decoded.
+
+By the time-box agreed on 2026-12-01, this attach was the last one, and it
+did not explain why the sensor drivers did not register.
