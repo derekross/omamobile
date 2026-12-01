@@ -75,7 +75,7 @@ kernel's options are `defconfig` + `kernel/configs/omamobile.config` +
 24.04 container (the project's pinned clang is an x86-64 build):
 
 ```
-git clone -b kebab-v1-20261129 https://github.com/oianmol/linux-omamobile linux-kebab
+git clone --single-branch -b kebab-v1-20261129 https://github.com/oianmol/linux-omamobile linux-kebab
 cd linux-kebab        # on a case-sensitive file system
 make ARCH=arm64 O=$OUT defconfig
 scripts/kconfig/merge_config.sh -m -O $OUT $OUT/.config \
@@ -391,9 +391,9 @@ the driver, 17 per boot.
   The bootloader allocates the item (4768 bytes: the two-source
   `sensor_info_old` layout) and leaves it zeroed; zeroed, the DSP registers
   no physical sensor (`ssccli`: "No 'accel' sensor available") even with
-  everything else in place. `device/kebab/kernel/oplus-sensor-devinfo/` is
-  that driver's parsing, ported to mainline as an out-of-tree module (same
-  binding; child nodes renamed without unit addresses, as the driver
+  everything else in place. `device/kebab/kernel/oplus-sensor-devinfo/` was
+  that driver's parsing, ported to mainline as an out-of-tree module (since
+  2026-11-29 it is the fork's `drivers/soc/qcom` driver; same binding; child nodes renamed without unit addresses, as the driver
   matches on the name's start).
 - **hexagonrpcd** (then `packages/hexagonrpcd`, 0.4.0 with two patches) serves
   `/usr/share/qcom/sm8250/OnePlus/kebab` (its own guess from the device
