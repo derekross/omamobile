@@ -82,3 +82,9 @@ echo ok sensors
 echo ok firmware
 python3 -c 'import json,sys; v=json.load(open("shell/bar-cutout.json")); sys.exit(0 if isinstance(v.get("left"), (int, float)) and v["left"] > 0 else 1)'
 echo ok bar-cutout
+# the repository's key, and one device package per phone (as the Pixels')
+grep -qE '^depends=\(.*\bomamobile-keyring\b' PKGBUILD
+grep -qx 'provides=(omamobile-device)' PKGBUILD
+grep -qx 'conflicts=(omamobile-device)' PKGBUILD
+grep -qx 'backup=(etc/pacman.d/omamobile-mirrorlist)' PKGBUILD
+echo ok package-fields

@@ -11,8 +11,15 @@ license=(MIT)
 # The sensor daemons (hexagonrpcd, iio-sensor-proxy) and auto-rotate come in
 # a later version, once hexagonrpc (#931) and omamobile-autorotate are in
 # the repository; the sensor files are staged already.
-depends=(bash systemd alsa-ucm-conf linux-firmware-qcom linux-firmware-atheros
-         erofs-utils e2fsprogs python util-linux)
+# omamobile-keyring: pacman trusts the omamobile repository's key.
+depends=(bash systemd omamobile-keyring alsa-ucm-conf linux-firmware-qcom
+         linux-firmware-atheros erofs-utils e2fsprogs python util-linux)
+# One device package per phone, as on the Pixels
+provides=(omamobile-device)
+conflicts=(omamobile-device)
+# The install writes the channel into this file (rootfs/build-inside);
+# an upgrade keeps it.
+backup=(etc/pacman.d/omamobile-mirrorlist)
 
 build() {
   # Same syscall as device/kebab/initramfs/reboot-to.c. No libc.
