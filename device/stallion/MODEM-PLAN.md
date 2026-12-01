@@ -228,3 +228,13 @@ The boot after the 14:30 flash, kernel `7.3.0-rc6-omamobile-push1-g445ca66d2019`
 - **Not the 9a's gate fault:** `zumapro_gpio_peric0` reads `CLK_IS_CRITICAL` on `…-gf4390efbbee1`, which is the hung kernel plus three audio commits.
 - **Next time:** read `/var/lib/systemd/pstore/` on the first boot after such a hang, before any other reboot. The modem stays a by-hand start until this is understood.
 
+### 2026-11-30: a second hang with the modem up
+
+Kernel `7.3.0-rc6-omamobile-push1-gd40999182c02`, the modem started by hand on 2026-11-29 at 23:24 and left up, the phone idle and awake (the modem's sleep inhibitor held).
+
+- **What the journal shows** [V]: the boot ends on 2026-11-30 at 15:45:11, about 16 hours after the start, again in the idle link's power cycle: the root port's windows restored, the CP's wake pin, and last "link down, PHY powered down". No oops, no watchdog line, no UFS error line.
+- **What it did** [V, the owner]: no reset. The phone stayed hung until its battery ran out, and was found black and off on 2026-12-01. The cluster watchdog didn't reset it, so a hang here isn't bounded by the watchdog.
+- **No console record:** the first boot after it (the owner's buttons, 2026-12-01 21:10) was not read before the next ones, and pstore holds only the latest boot's console.
+- **Two of two hangs with the modem up** came in the idle link's power cycle, 40 minutes and 16 hours after ONLINE. The start's guard counted both and held the modem off until a human cleared it (BRINGUP-M2, 2026-12-01 evening).
+- **What follows:** the modem stays a by-hand start, and a by-hand start is stopped when the test ends rather than left up. Next: whether keeping the link from idling while the modem is up (the power cycle that both hangs ended in) stops the hang.
+
