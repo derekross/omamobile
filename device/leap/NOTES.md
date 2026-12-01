@@ -206,6 +206,18 @@ clean `userdata`.
   D-Bus address). A theme switch also resets the background to the theme's
   first image, so set it again afterwards.
 
+- `reboot-to bootloader` can hang in the kernel's shutdown (2026-12-01,
+  after 21 h 42 min up, theme with the per-screen background renderer).
+  `msm_kms_shutdown` waited in `drm_atomic_helper_shutdown` on a fence that
+  never signalled. Display kworkers sat in D state, and `sync` hung too, but
+  SSH still answered. The 1-minute reboot watchdog doesn't cover a hang in
+  `device_shutdown`. The reboot notifier runs before `device_shutdown` and
+  had already stored the `bootloader` reason, so `echo b >
+  /proc/sysrq-trigger` brought the phone up in fastboot. ext4 mounted clean
+  on the next boot. Reboots on this kernel used to work, and the cause is
+  not known yet. If `reboot-to` doesn't drop USB within about 30 s, check
+  its stack (`/proc/<pid>/stack`) before you guess.
+
 ## 2026-11-15: idle-power baseline and Wi-Fi power save
 
 Measured on `7.3.0-rc6-omamobile-push1-g8b5a8faba1b0`, kernel branch `leap`

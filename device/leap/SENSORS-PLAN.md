@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: sensor-DSP bring-up for fold state
 
-Status (2026-11-30, offline). S2 remains open. Without TCS3720 the
+Status (2026-12-01). S2 remains open. Without TCS3720 the
 sensor PD runs and finds proximity, but no accelerometer, gyroscope,
 pressure, hall or light sensor. Neither unused-resource cleanup nor the
 stock rails L1B and L2B ([fifth boot](#l1b-and-l2b-on-2026-11-30))
@@ -9,8 +9,12 @@ changed that. Further blind single-change boots are unlikely to pay off.
 The sensor PD's own FARF messages should say why its drivers did not
 register. Our `hexagonrpcd` now asks for them and prints them
 ([FARF through the listener](#farf-through-the-listener-offline-2026-11-30)).
-It is tested on the laptop and in the ARM64 container. The next step is one
-attended attach with `kit-farf`, which waits for the owner's approval.
+The first attach with it (2026-12-01) got no FARF: the daemon blocked in
+its first FARF call, before the listener started, and served no files
+([result](#farf-attach-2026-12-01)). The owner time-boxed fold state on
+2026-12-01: one more attach with the FARF calls moved after the listener
+starts. If that one doesn't explain why the sensor drivers did not register,
+fold state is parked and the roadmap moves on.
 
 The owner approved the goalpost below on 2026-11-19. The sensor work uses
 the existing kernel. The recorded kernel branch is `leap`, worktree
@@ -1384,7 +1388,9 @@ FARF. These two calls into the sensor PD have never run on this phone.
    `~/android/reference/leap-backup-20261130-nv`, then run the health
    checks of the [attended preflight](#attended-preflight). Stop on any
    mismatch. A stock boot since the snapshot means taking a fresh backup
-   first.
+   first. Since the stock boot of 2026-11-30 the reference is
+   `leap-backup-20261130b-nv` (`persist` changed). The `health` record must
+   carry the boot ID as a `boot=<id>` line, which `attend.py` reads.
 3. **Watchdog.** Load the verified `gunyah_wdt.ko` from tmpfs, run one
    attended cycle (expected 32/29/32 s) and disarm it explicitly. Stop if
    it doesn't disarm.
@@ -1416,5 +1422,48 @@ FARF. These two calls into the sensor PD have never run on this phone.
 
 Rollback is the same as for every earlier attach: the unit is transient
 and the kit lives in its own directory. A reboot to the default image
-leaves nothing behind. Path B (`ssc-probe attrs proximity`) stays out of
+leaves only the kit directories on userdata
+(`/var/lib/omamobile-sensors/trial.*`), which no service reads. Path B (`ssc-probe attrs proximity`) stays out of
 this boot so the attach changes one thing.
+
+### FARF attach (2026-12-01)
+
+On `7.3.0-rc6-omamobile-push1-g74adcc83924d`. The arming `reboot-to
+bootloader` hung in the kernel's `device_shutdown`: `msm_kms_shutdown` waited
+in `drm_atomic_helper_shutdown` on a fence that never signalled, with
+display kworkers in D state and SSH still answering (see
+[NOTES](NOTES.md)). The owner chose a remote `sysrq-b`. The reboot
+notifier had already stored the `bootloader` reason, and the phone came up
+in fastboot. The default image then booted and SSH was up at 27 s. ext4
+mounted clean.
+
+All six NV partitions matched `leap-backup-20261130b-nv`. The health
+checks passed: Charging at 100%, 4.48 V and 24 °C, ADSP recovery enabled
+and `kernel.panic` 10. The watchdog loaded and completed one 32/29/32 s
+cycle with a first-try disarm. `kit-farf` was copied to a fresh root-owned
+0700 directory, and its 527 entries were verified on the phone. Neither the
+directory nor its parents held a link, special file or mount.
+
+The daemon printed `farf: requesting DSP FARF, mask 0x1f001f` 1.6 ms after
+it started. Nothing followed for 21 seconds: no `ok` or error line, no
+`adsprpc:` record and no file traffic, until the harness stopped it. At
+the gate `ssc-probe` found one `proximity` SUID and none for `registry`,
+`accel`, `gyro`, `mag`, `ambient_light`, `pressure`, `hall`, `mot_hinge` or
+`mot_hingeposture`. Cleanup stopped the unit, restored ADSP recovery and
+`kernel.panic`, and disarmed the watchdog. The ADSP, guard and display
+stayed healthy and charging stayed on. The kernel log showed no fault.
+
+**Reading.** The daemon blocked inside the first `hexagonrpc_open` or
+`init2` call, before `run_fastrpc_listener` registered. A failed call
+would have printed. The likely cause is a deadlock. Opening an interface
+the PD has not loaded makes the DSP load its skeleton, and the DSP may
+call back into the host's file server for it while the host thread waits
+for the answer. Qualcomm's library runs this from its own thread once the
+listener is serving. None of the runbook's outcomes covered a call that
+never returns.
+
+**Next (offline), the time-box's last attach.** Move the FARF requests
+onto a thread that starts after the listener registers. Add a test in
+which the fake DSP makes a file call before it answers the open. Then run
+one attach with the same harness. If that attach does not explain why the
+sensor drivers did not register, fold state is parked.
