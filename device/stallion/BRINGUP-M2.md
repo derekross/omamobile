@@ -449,3 +449,17 @@ Laptop only. A review of the branches before they were filed found changes that 
 - **Kernel, for the 10a:** after a missing gauge reading the temperature guard takes the next reading as it is, instead of keeping 2 C of hysteresis from "no reading". The gauge loads after the charger at every boot, so the old rule could hold charging off at boot between 18 and 22 C. **Re-check on the 10a**: the guard's first band at boot (`dmesg | grep max77779`), on the charger.
 
 The package versions in this record are those of local builds as the phone ran them; the filed pull requests carry their own numbers.
+
+### 2026-12-01, evening: the re-checks on the filed tree
+
+Kernel `7.3.0-rc6-omamobile-push1-gde3d936a744d-dirty`: the eight filed kernel pull requests merged onto `omamobile` (linux-omamobile #322 to #329; the one conflict, in the TAS2781 binding, taken from the sound branch), plus one line the build showed missing (below). The image set from `bin/omamobile images` with the descriptor's `modem-cpif` alone. The phone had been found off (MODEM-PLAN, 2026-11-30) and came to fastboot by Volume Down + Power at `slot-retry-count:b` 1; `bin/omamobile flash` gave three again, `modules-push`, the device package, `omamobile-omarchy` and `omamobile-modem-sit` reinstalled from this branch, then `systemctl reboot`.
+
+- **The build** [V]: modpost refused `brcmfmac-wcc.ko`: the wcc vendor module calls `brcmf_feat_is_enabled()`, which the review's 4383-only gate added and brcmfmac didn't export. Exported with `BRCMF_EXPORT_SYMBOL_GPL`, folded into the commit that needs it (#323). The pull request checks build the touched files with `W=1` but don't link modules, so they missed it.
+- **The boot** [V]: `running`, no failed unit, on the cable.
+- **The charger guard's first band at boot** [V]: "found float 4350 mV" at 3.3 s, then "battery 30.1 C, 3729 mV: band 20-44 C, float 4500 mV, charge 2000000 uA" at 9.3 s, the gauge's first reading: the band was taken as it was, no hysteresis from the time without a reading. Before the gauge loaded the guard held charging off and logged "battery 0.0 C: charging inhibited" three times, a reading it didn't have; the log now says nothing until a reading comes (folded into #325's guard commit, built, not run).
+- **Wi-Fi** [V]: connected on 6 GHz (channel 85, 80 MHz) with WPA3.
+- **Sound** [V]: the AoC card's PCMs listed.
+- **The lock around the sensor** [V, the owner]: the shell has `OMAMOBILE_LOCK_AROUND_SENSOR=1` from the device package; the PIN view ends above the sensor with "Emergency call" below it, as on 2026-11-28.
+- **The modem with `modem-cpif` alone** [V]: the start refused at first (two unclean ends, the second the hang of 2026-11-30); with the owner's yes the latch was cleared and the boot unit started: ONLINE at 159 s (the start about 25 s before), registered (roaming, LTE), the bearer up, and over `rmnet0` alone 3 of 3 pings and an HTTPS request answered 200. Then `systemctl stop omamobile-stallion-modem`: OFFLINE, the markers removed, no UFS error handler pass, no failed unit.
+- **NV partitions** [V]: `tools/nv-backup -d stallion --check` against the 2026-11-27 backup before the modem start: all SAME (`devinfo` differs, as after any flash).
+- **Slot B's tries:** three after the flash, one spent by each of the two boots: one left. The next reboot goes through fastboot (Volume Down held, `reboot-to bootloader`) and a flash.
