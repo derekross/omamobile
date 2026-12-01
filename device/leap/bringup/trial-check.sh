@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # trial-check.sh: health checks over fresh SSH; stop dead-man and clear marker only if all pass.
-cd ~/omarchy-mobile
+cd "$(dirname "$(readlink -f "$0")")/../../.."
 OMAMOBILE_SSH_CONFIG=/dev/null tools/phone-ssh --fresh 'ok=1
  uname -r; cat /proc/cmdline
  f=$(dmesg | grep -iE "oops|BUG:|ufshcd_err|io-pgtable|Internal error|soft reset failed|failed to start g1" | grep -v ramoops); [ -n "$f" ] && { echo "FAULT: $f" | cut -c1-200; ok=0; }

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Motorola razr ultra 2025 / razr 60 ultra (leap, XT2551)
 
-Status (2026-11-19): Arch Linux ARM / Omarchy Mobile runs on one XT2551-1
+Status (2026-11-19): Arch Linux ARM / Omamobile runs on one XT2551-1
 (`retus`, SM8750) from the `userdata` partition, with the kernel started from
 RAM by `fastboot boot` on every boot. Nothing is written to a boot partition.
 Both displays (inner and cover, through MDSS), both touchscreens, UFS, USB
@@ -576,7 +576,7 @@ USB came up in 26 s, no fault line. `ddr`, `cxsd` and `aosd` still count
 0: rpmhpd still holds the rails, and the display engine keeps reading the
 splash from DDR.
 
-Measured with the recipe from omarchy-mobile#867 (part B: cable out, DPMS
+Measured with the recipe from omamobile#867 (part B: cable out, DPMS
 off, Wi-Fi associated, power save off, a sleep inhibitor, 10 min settle,
 then 12 gauge readings 15 s apart), both boots without either ignore flag:
 

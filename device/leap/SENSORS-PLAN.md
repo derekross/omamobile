@@ -1124,7 +1124,7 @@ It was packed from the stage-2 kernel, DTB and initramfs embedded in the
 default image, because the DTB in the build tree had changed since. All
 three are byte-identical to the default's. The image is
 `~/omamobile-kernel/out-leap-display-fb/chain-display-fb6-ignore-unused/images/boot-chain.img`
-(sha256 prefix `7b35cbafe6e10b7e`). Holodeck's build container,
+(sha256 prefix `7b35cbafe6e10b7e`). The build host's container,
 `omamobile-build:24.04`, had to be rebuilt from `docker/Dockerfile` first.
 
 The phone came back to the bootloader by the button route, and stock
