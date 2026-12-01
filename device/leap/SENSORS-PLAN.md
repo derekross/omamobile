@@ -1,14 +1,13 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: sensor-DSP bring-up for fold state
 
-Status (2026-11-30, third boot). S2 remains open. Without TCS3720 the
-sensor PD runs and finds proximity, but nothing on I2C bus instance 4 or I3C
-bus instance 1. A boot with `clk_ignore_unused pd_ignore_unused` gave the
-[same result](#with-clk_ignore_unused-and-pd_ignore_unused-2026-11-30), so
-Linux's cleanup of unused clocks and power domains is not the cause. Stock's
-`sensors_list.txt` shows the hardware is present: accelerometer, gyroscope,
-pressure, hall and a second light/proximity sensor, but no magnetometer.
-The next step is offline: find why those two buses fail under Linux.
+Status (2026-11-30, fourth boot). S2 remains open. Without TCS3720 the
+sensor PD runs and finds proximity, but no accelerometer, gyroscope,
+pressure, hall or light sensor. These did not change it:
+`clk_ignore_unused pd_ignore_unused`, and L1B switched on at stock's 1.8 V
+([fourth boot](#l1b-on-2026-11-30)). The light sensor of the same STK3BFX
+chip is missing too, so a dead bus no longer explains all of it. The next
+step is offline.
 
 The owner approved the goalpost below on 2026-11-19. The sensor work uses
 the existing kernel. The recorded kernel branch is `leap`, worktree
@@ -1167,3 +1166,43 @@ serial engines and their pins in the ADSP device tree (`adsp_dtb`,
 `ssc_tlmm` at `0x75c0000`). Check whether instance 4 and I3C instance 1
 use main-SoC (TLMM) pins or QUPs that Linux touches, and what the working
 instance 2 uses.
+
+### Sensor bus map (offline, 2026-11-30)
+
+In the ADSP's own device tree (`adsp_dtb`), all 15 sensor serial engines
+(`SSC_QUP_0_SE_0` to `_14`, controller at `0x7900000`) take their pins
+from the ADSP's sensor pin controller `ssc_tlmm` at `0x75c0000`. Linux's
+tree has no node at either address. All engines are `disabled` in that
+tree, and the four overlays after it configure only the charger, audio,
+sensor and OIS processes.
+
+The ADSP's PMIC client names its rails: BOB B1/B2 and LDO B1, B2, B5, B15,
+D2, F1, G3, I3 and M7. Stock's kernel sets L1B to 1.8 V. Its hall driver
+(`hall_phone_case_detect`) is the only real consumer and switches L1B on.
+Stock sets L2B to 3.0-3.04 V. Leap's Linux tree defined neither rail. L5B
+(3.1 V) and L15B (1.8 V) are defined in both.
+
+### L1B on (2026-11-30)
+
+The fourth image differed from the default only in its stage-2 DTB. It
+was the DTB embedded in the default image with one added PMIC-B node,
+`ldo1`, named `vreg_l1b_1p8`: 1.8 V fixed, HPM, always-on. The image is
+`~/omamobile-kernel/out-leap-display-fb/chain-display-fb6-l1b/images/boot-chain.img`
+(sha256 prefix `e1455d3cbfb86ec0`).
+
+This time the owner pressed Volume Down together with Power immediately
+after the Power hold. Stock did not reach its logo, and all six NV
+partitions matched `leap-backup-20261130b-nv`.
+
+On boot `e172567d` the regulator read `enabled` at 1,800,000 µV. Pins,
+health, watchdog cycle and `kit-notcs` staging matched the earlier boots.
+The attach gave the same result as the second and third boots: 10
+renames, the same two absent files, no ADSP fault, and SUIDs only for
+`registry` and `proximity`. Cleanup restored every setting.
+
+L1B alone is therefore not the missing piece. STK3BFX's light sensor
+never registered either, although its proximity sensor did on the same
+chip and bus. Something besides bus power keeps most drivers from
+publishing. Candidates are a dependency that stock's userspace provides
+and the trial does not, such as Motorola's sensor services or the device
+mode the HAL sends, and per-sensor registry or calibration state.
