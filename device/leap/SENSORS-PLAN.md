@@ -1,13 +1,16 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: sensor-DSP bring-up for fold state
 
-Status (2026-11-30, fifth boot). S2 remains open. Without TCS3720 the
+Status (2026-11-30, offline). S2 remains open. Without TCS3720 the
 sensor PD runs and finds proximity, but no accelerometer, gyroscope,
 pressure, hall or light sensor. Neither unused-resource cleanup nor the
 stock rails L1B and L2B ([fifth boot](#l1b-and-l2b-on-2026-11-30))
 changed that. Further blind single-change boots are unlikely to pay off.
-The next step is to read the sensor PD's own diagnostics, which say why a
-driver did not register.
+Offline research of the diagnostic channel is in
+[Offline: how to read sensor PD diagnostics](#offline-how-to-read-sensor-pd-diagnostics-2026-11-30):
+FARF needs `adspmsgd`, which our `hexagonrpcd` lacks. Next engineering
+choice is add `adspmsgd` to the patched kit, or trial Qualcomm
+`adsprpcd sensorspd`, then a gated attach.
 
 The owner approved the goalpost below on 2026-11-19. The sensor work uses
 the existing kernel. The recorded kernel branch is `leap`, worktree
@@ -1236,3 +1239,66 @@ runtime log through the FastRPC listener, or the ADSP's diag/ulog
 buffers. Alternatively, ask the SEE for the attributes of the proximity
 SUID to confirm STK3BFX, and look at which registry groups the PD reads
 for the missing drivers.
+
+### Offline: how to read sensor PD diagnostics (2026-11-30)
+
+Checked Qualcomm's FastRPC docs and tree (`qualcomm/fastrpc` development),
+`linux-msm/hexagonrpc`, this phone's vendor sensor configs on holodeck, and
+the last attach's `daemon.log`. No phone change in this step. The live
+default boot still has no FARF reader, no `/dev/diag`, and no
+`hexagonrpcd` installed ([handoff](../../logs/agent-handoff-leap.md)).
+
+**Path A — FARF via `adspmsgd` (the real probe text).** Qualcomm's
+daemon docs state that static-PD FARF messages reach syslog only when a
+default listener serves `adspmsgd` (plus `apps_std` / `apps_mem`). The
+listener registers `adspmsgd_apps`; `adspmsgd_init` maps a ~256 KiB shared
+buffer (`DEFAULT_MEMORY_SIZE`) and a reader thread prints NUL-terminated
+DSP strings into the host log. Runtime verbosity needs a `.farf` file
+with a mask (Qualcomm's example for a test app used `0x1f001f` under the
+served RFS path; process name matters). Without `adspmsgd`, FARF is
+dropped even if the file server is healthy. Sources:
+[Docs/daemons.md](https://github.com/qualcomm/fastrpc/blob/development/Docs/daemons.md),
+[Docs/adspmsgd.md](https://github.com/qualcomm/fastrpc/blob/development/Docs/adspmsgd.md),
+[issue #140](https://github.com/qualcomm/fastrpc/issues/140),
+[issue #269](https://github.com/qualcomm/fastrpc/issues/269).
+
+**Gap on our listener.** Upstream `hexagonrpcd` and our patched kits
+implement `apps_std` and `apps_mem` only. Strings and source show no
+`adspmsgd`. Attach logs already print file opens and
+`Unsupported method: …`; they never show DSP driver probe lines. So the
+current S2 daemon cannot deliver Path A until someone adds `adspmsgd`
+(port from Qualcomm fastrpc into the patched daemon) or runs Qualcomm's
+`adsprpcd sensorspd` against this phone's only node,
+`/dev/fastrpc-adsp-secure`, with the same isolated scratch root. The
+Qualcomm binary is unproven here: it expects secure/non-secure device
+selection, Android-style PD create strings, and its own RFS layout.
+Treat a first try as a separate attended gate, not a drop-in.
+
+**Path B — SEE attributes (narrow, already tooled).**
+`device/leap/bringup/ssc-probe attrs proximity` asks the published
+proximity SUID for name/vendor/hw_id. That confirms STK3BFX vs a guess,
+but it cannot explain missing accel/hall drivers. Needs a live sensor
+core after an attach (or the always-on PD if it still answers). Still
+requires human approval for any attach boot.
+
+**Path C — registry open audit (passive on existing logs).** Last attach
+already served LSM6DSO registry groups under the scratch tree and logged
+renames; `sns_presence_detect.json` was absent. Diffing opened groups
+and missing `fopen`s against stock's expected set is offline-safe and
+may show a config gap, not a bus failure. It still will not print I2C
+NACKs.
+
+**Path D — Qualcomm `sns_diag` / `/dev/diag`.** Vendor
+`sns_diag_filter.json` enables per-datatype diag into Qualcomm's diag
+framework (QXDM / mini-dm), not into Linux syslog. This boot has no
+`/dev/diag`. `ulog_msg_mask` in `sns_dae.json` is a DSP-side mask; it
+still needs Path A or diag as the sink. Do not chase diag until FARF or
+attrs are exhausted.
+
+**Recommended order.** (1) Offline: decide FARF vehicle — patch
+`adspmsgd` into the existing hexagonrpcd kit vs a quarantined Qualcomm
+`adsprpcd sensorspd` trial; draft the attended runbook (fresh boot,
+watchdog, isolated root, `.farf` mask, host log stream). (2) Optional
+same boot as that attach: `ssc-probe attrs proximity`. (3) Keep Path C as
+a parallel desk check on saved `daemon.log` files. Stop condition: no
+sixth blind rail/DT boot.
