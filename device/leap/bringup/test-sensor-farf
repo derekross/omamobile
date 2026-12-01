@@ -8,7 +8,7 @@ trial=$(mktemp -d)
 trap 'rm -rf -- "$trial"' EXIT
 
 cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
-  -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,--wrap=ioctl \
+  -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,--wrap=ioctl \
   -I"$src/include" -I"$src/hexagonrpcd" "$here/test-sensor-farf.c" \
   "$src/hexagonrpcd"/{adspmsgd_apps,farf,iobuffer}.c \
   "$src/hexagonrpcd"/interface/adsp_listener.c \
@@ -30,6 +30,9 @@ farf: requesting DSP FARF, mask 0x1f001f
 farf: adspmsgd_adsp init2 ok
 farf: adsp_current_process set_logging_params2 ok
 farf: requesting DSP FARF, mask 0x1f001f
+farf: requesting DSP FARF, mask 0x1f001f
+farf: adspmsgd_adsp1 init2 ok
+farf: adsp_current_process1 set_logging_params2 ok
 OUT
 diff -u "$trial/expected" "$trial/out"
-echo "PASS: FARF log records are bounded and sanitized; FARF requests match Qualcomm's stubs"
+echo "PASS: FARF log records are bounded and sanitized; FARF requests match Qualcomm's stubs and run after the listener"

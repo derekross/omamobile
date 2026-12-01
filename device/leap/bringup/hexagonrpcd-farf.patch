@@ -129,10 +129,10 @@ index 0000000..611c217
 +};
 diff --git i/hexagonrpcd/farf.c w/hexagonrpcd/farf.c
 new file mode 100644
-index 0000000..65f8269
+index 0000000..41996e7
 --- /dev/null
 +++ w/hexagonrpcd/farf.c
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,175 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +/*
 + * Ask the attached DSP process to send its FARF messages to the host.
@@ -150,12 +150,21 @@ index 0000000..65f8269
 + * through the listener's adspmsgd_apps interface. The shared-buffer form
 + * (init3) needs host-mapped DMA memory, which this daemon does not have.
 + *
++ * The calls must not run before the listener serves: opening an interface
++ * the process has not loaded yet can make the DSP call back into the host
++ * (for the skeleton library, for instance) and wait for that answer, while
++ * the host waits for the open. On 2026-12-01 a leap sensor PD hung that way
++ * when the calls came before the listener. Qualcomm's library makes them
++ * from a thread of its own while the listener runs, and so does
++ * farf_on_listener_ready().
++ *
 + * Both calls are best effort: a failure is reported and the daemon goes
 + * on serving files. The handles stay open for the life of the daemon, as
 + * closing them may end the logging they started.
 + */
 +
 +#include <errno.h>
++#include <pthread.h>
 +#include <libhexagonrpc/handle.h>
 +#include <libhexagonrpc/hexagonrpc.h>
 +#include <stdint.h>
@@ -275,12 +284,36 @@ index 0000000..65f8269
 +
 +	return (msgd || level) ? -1 : 0;
 +}
++
++static void *farf_thread(void *arg)
++{
++	struct farf_request *req = arg;
++
++	enable_dsp_farf(req->fd, req->mask);
++
++	return NULL;
++}
++
++void farf_on_listener_ready(void *arg)
++{
++	struct farf_request *req = arg;
++	int ret;
++
++	ret = pthread_create(&req->thread, NULL, farf_thread, req);
++	if (ret) {
++		fprintf(stderr, "farf: could not start the request thread: %s\n",
++			strerror(ret));
++		return;
++	}
++
++	req->started = true;
++}
 diff --git i/hexagonrpcd/farf.h w/hexagonrpcd/farf.h
 new file mode 100644
-index 0000000..af6762d
+index 0000000..5efb47b
 --- /dev/null
 +++ w/hexagonrpcd/farf.h
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,26 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#ifndef FARF_H
 +#define FARF_H
@@ -288,7 +321,23 @@ index 0000000..af6762d
 +#include <stdbool.h>
 +#include <stdint.h>
 +
++#include <pthread.h>
++
 +int enable_dsp_farf(int fd, uint32_t mask);
++
++struct farf_request {
++	int fd;
++	uint32_t mask;
++	bool started;
++	pthread_t thread;
++};
++
++/*
++ * Listener-ready hook (run_fastrpc_listener_ready): run enable_dsp_farf()
++ * for the farf_request in arg on a thread of its own, so that the listener
++ * can serve the file calls the DSP makes while it opens the FARF interfaces.
++ */
++void farf_on_listener_ready(void *arg);
 +
 +#endif
 diff --git i/hexagonrpcd/hexagonrpcd.1 w/hexagonrpcd/hexagonrpcd.1
@@ -306,11 +355,50 @@ index 05add18..91447e4 100644
  \fB\-f \fIDEVICE\fP
  FastRPC device node to attach to
  .TP
+diff --git i/hexagonrpcd/listener.c w/hexagonrpcd/listener.c
+index 46804df..e652e0e 100644
+--- i/hexagonrpcd/listener.c
++++ w/hexagonrpcd/listener.c
+@@ -626,9 +626,10 @@ static int invoke_requested_procedure(size_t n_ifaces,
+ 	return 0;
+ }
+ 
+-int run_fastrpc_listener(int fd,
+-			 size_t n_ifaces,
+-			 struct fastrpc_interface **ifaces)
++int run_fastrpc_listener_ready(int fd,
++			       size_t n_ifaces,
++			       struct fastrpc_interface **ifaces,
++			       void (*ready)(void *arg), void *arg)
+ {
+ 	struct fastrpc_io_buffer *decoded = NULL,
+ 				 *returned = NULL;
+@@ -645,6 +646,9 @@ int run_fastrpc_listener(int fd,
+ 		return ret;
+ 	}
+ 
++	if (ready != NULL)
++		ready(arg);
++
+ 	while (!ret) {
+ 		ret = return_for_next_invoke(fd,
+ 					     result, &rctx, &handle, &sc,
+@@ -669,3 +673,10 @@ int run_fastrpc_listener(int fd,
+ 
+ 	return ret;
+ }
++
++int run_fastrpc_listener(int fd,
++			 size_t n_ifaces,
++			 struct fastrpc_interface **ifaces)
++{
++	return run_fastrpc_listener_ready(fd, n_ifaces, ifaces, NULL, NULL);
++}
 diff --git i/hexagonrpcd/listener.h w/hexagonrpcd/listener.h
-index 476f320..0319e38 100644
+index 476f320..da210f9 100644
 --- i/hexagonrpcd/listener.h
 +++ w/hexagonrpcd/listener.h
-@@ -47,6 +47,7 @@ extern const struct fastrpc_interface localctl_interface;
+@@ -47,9 +47,20 @@ extern const struct fastrpc_interface localctl_interface;
  extern const struct fastrpc_interface apps_mem_interface;
  extern const struct fastrpc_interface apps_std_interface;
  extern const struct fastrpc_interface sns_registry_interface;
@@ -318,8 +406,21 @@ index 476f320..0319e38 100644
  
  int run_fastrpc_listener(int fd,
  			 size_t n_ifaces,
+ 			 struct fastrpc_interface **ifaces);
+ 
++/*
++ * Like run_fastrpc_listener(), and call ready(arg) once the DSP has accepted
++ * the listener, before the first request is fetched. ready must not block:
++ * the DSP may need the listener to answer whatever ready starts.
++ */
++int run_fastrpc_listener_ready(int fd,
++			       size_t n_ifaces,
++			       struct fastrpc_interface **ifaces,
++			       void (*ready)(void *arg), void *arg);
++
+ #endif
 diff --git i/hexagonrpcd/meson.build w/hexagonrpcd/meson.build
-index 02ae897..7f663fc 100644
+index 02ae897..955c505 100644
 --- i/hexagonrpcd/meson.build
 +++ w/hexagonrpcd/meson.build
 @@ -1,6 +1,8 @@
@@ -331,8 +432,16 @@ index 02ae897..7f663fc 100644
    'interface/adsp_default_listener.c',
    'interface/adsp_listener.c',
    'interface/apps_mem.c',
+@@ -16,6 +18,7 @@ executable('hexagonrpcd',
+   'rpcd_builder.c',
+   'sns_registry.c',
+   c_args : cflags,
++  dependencies : dependency('threads'),
+   include_directories : include,
+   install : true,
+   link_with : libhexagonrpc,
 diff --git i/hexagonrpcd/rpcd.c w/hexagonrpcd/rpcd.c
-index 882b9fa..a985b93 100644
+index 882b9fa..00669a8 100644
 --- i/hexagonrpcd/rpcd.c
 +++ w/hexagonrpcd/rpcd.c
 @@ -29,7 +29,9 @@
@@ -361,7 +470,12 @@ index 882b9fa..a985b93 100644
  	       "\t-f DEVICE\tFastRPC device node to attach to\n"
  	       "\t-p PROGRAM\tRun client program with shared file descriptor\n"
  	       "\t-R DIR\t\tRoot directory of served files (default: /usr/share/qcom/)\n"
-@@ -194,7 +198,7 @@ static void *start_reverse_tunnel(int fd, const char *device_dir, const char *ds
+@@ -190,11 +194,11 @@ static int start_clients(size_t n_progs, const char **progs, pid_t *pids)
+ }
+ 
+ static void *start_reverse_tunnel(int fd, const char *device_dir, const char *dsp,
+-				  bool registry_scratch)
++				  bool registry_scratch, struct farf_request *farf)
  {
  	struct fastrpc_interface **ifaces;
  	struct hexagonfs_dirent *root_dir;
@@ -370,7 +484,7 @@ index 882b9fa..a985b93 100644
  	int ret;
  
  	ifaces = malloc(sizeof(struct fastrpc_interface) * n_ifaces);
-@@ -216,6 +220,7 @@ static void *start_reverse_tunnel(int fd, const char *device_dir, const char *ds
+@@ -216,12 +220,17 @@ static void *start_reverse_tunnel(int fd, const char *device_dir, const char *ds
  	ifaces[1] = fastrpc_apps_std_init(root_dir);
  	ifaces[2] = fastrpc_apps_mem_init(fd);
  	ifaces[3] = (struct fastrpc_interface *) &sns_registry_interface;
@@ -378,17 +492,29 @@ index 882b9fa..a985b93 100644
  
  	ret = register_fastrpc_listener(fd);
  	if (ret)
-@@ -361,6 +366,9 @@ int main(int argc, char* argv[])
+ 		goto err;
+ 
+-	run_fastrpc_listener(fd, n_ifaces, ifaces);
++	if (farf != NULL)
++		run_fastrpc_listener_ready(fd, n_ifaces, ifaces,
++					   farf_on_listener_ready, farf);
++	else
++		run_fastrpc_listener(fd, n_ifaces, ifaces);
+ 
+ 	fastrpc_localctl_deinit(ifaces[REMOTECTL]);
+ 
+@@ -361,6 +370,10 @@ int main(int argc, char* argv[])
  	size_t n_progs = 0;
  	int fd, ret, opt;
  	bool attach_sns = false, registry_scratch = false, explicit_root = false;
 +	bool farf = false;
++	struct farf_request farf_req = { 0 };
 +	unsigned long farf_mask = 0;
 +	char *end;
  
  	progs = malloc(sizeof(const char *) * argc);
  	if (progs == NULL) {
-@@ -378,7 +386,7 @@ int main(int argc, char* argv[])
+@@ -378,7 +391,7 @@ int main(int argc, char* argv[])
  	if (guessed_device_dir != NULL)
  		device_dir = guessed_device_dir;
  
@@ -397,7 +523,7 @@ index 882b9fa..a985b93 100644
  		switch (opt) {
  			case 'c':
  				create_shell = optarg;
-@@ -386,6 +394,16 @@ int main(int argc, char* argv[])
+@@ -386,6 +399,16 @@ int main(int argc, char* argv[])
  			case 'd':
  				dsp = optarg;
  				break;
@@ -414,18 +540,21 @@ index 882b9fa..a985b93 100644
  			case 'f':
  				fastrpc_node = optarg;
  				break;
-@@ -443,6 +461,14 @@ int main(int argc, char* argv[])
- 		goto err_close_dev;
- 	}
- 
-+	/*
-+	 * Before the listener starts, as Qualcomm's library does: the process
-+	 * sends its messages through the listener once it runs. A failure is
-+	 * reported and the daemon still serves files.
-+	 */
-+	if (farf)
-+		enable_dsp_farf(fd, (uint32_t) farf_mask);
-+
- 	ret = start_clients(n_progs, progs, pids);
+@@ -447,7 +470,16 @@ int main(int argc, char* argv[])
  	if (ret)
  		goto err_close_dev;
+ 
+-	start_reverse_tunnel(fd, device_dir, dsp, registry_scratch);
++	/*
++	 * FARF is requested from its own thread once the listener runs: the
++	 * DSP may call back into the listener while it opens the FARF
++	 * interfaces (see farf.c). A failure is reported and the daemon still
++	 * serves files.
++	 */
++	farf_req.fd = fd;
++	farf_req.mask = (uint32_t) farf_mask;
++	start_reverse_tunnel(fd, device_dir, dsp, registry_scratch,
++			     farf ? &farf_req : NULL);
+ 
+ 	terminate_clients(n_progs, pids);
+ 

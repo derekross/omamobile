@@ -1333,11 +1333,13 @@ of the three earlier patches and makes two changes:
   `adsprpc: LEVEL file:line:0xthread: text`. Each field is bounded by its
   record, control characters become `?`, and trailing partial records are
   reported and dropped.
-- **Add `-F MASK`.** After the attach and before the listener registers,
-  the daemon calls `init2` on `adspmsgd_adsp1`, falling back to
+- **Add `-F MASK`.** Once the listener runs, a thread of its own calls
+  `init2` on `adspmsgd_adsp1`, falling back to
   `adspmsgd_adsp`. Then it calls `set_logging_params2(MASK)` with no file
   filter on `adsp_current_process1`, falling back to
-  `adsp_current_process`. Qualcomm's library uses the same order. Method
+  `adsp_current_process`. Qualcomm's library uses the same order. The
+  first version made these calls before the listener registered, and they
+  hung on the phone ([FARF attach](#farf-attach-2026-12-01)). Method
   numbers and argument layouts follow Qualcomm's generated stubs. Each
   result is printed with a `farf:` prefix. A failure doesn't stop the
   file server. The handles stay open for the life of the daemon.
@@ -1394,7 +1396,7 @@ FARF. These two calls into the sensor PD have never run on this phone.
 3. **Watchdog.** Load the verified `gunyah_wdt.ko` from tmpfs, run one
    attended cycle (expected 32/29/32 s) and disarm it explicitly. Stop if
    it doesn't disarm.
-4. **Kit.** Copy `kit-farf` to a fresh root-owned mode-0700
+4. **Kit.** Copy `kit-farf2` to a fresh root-owned mode-0700
    `/var/lib/omamobile-sensors/trial.XXXXXXXX`. Verify its 527 entries on
    the phone, then install `attach-farf/supervise.py` for the run.
 5. **Attach.** Run `attach-farf/attend.py`, with both laptop log streams
@@ -1407,6 +1409,9 @@ FARF. These two calls into the sensor PD have never run on this phone.
      and every FARF call gives a definite answer: `ok`, an open error or a
      return code. If `adsprpc:` lines name the missing drivers, I2C or I3C
      probes, or registry reads, S2's question has its answer.
+   - **`farf: requesting` and then no answer to either call by the gate:**
+     the calls are waiting on something other than the listener. Record it.
+     The time-box is then spent: park fold state.
    - **No lines with both calls `ok`:** the static PD may only log through
      init3's shared buffer. Implement init3 offline before another attach.
    - **Open errors on all four interfaces:** this PD has no FARF modules.
@@ -1467,3 +1472,38 @@ onto a thread that starts after the listener registers. Add a test in
 which the fake DSP makes a file call before it answers the open. Then run
 one attach with the same harness. If that attach does not explain why the
 sensor drivers did not register, fold state is parked.
+
+### FARF after the listener (offline, 2026-12-01)
+
+[`hexagonrpcd-farf.patch`](bringup/hexagonrpcd-farf.patch) now makes the
+FARF calls from a thread of their own. That thread starts once
+`adsp_listener_init2` has returned, before the listener fetches its first
+request. `listener.c` gained `run_fastrpc_listener_ready()`, which calls a
+hook at that point. The old entry point wraps it with no hook. `farf.c`
+starts `enable_dsp_farf()` from that hook on a new thread, so the listener
+stays free to serve whatever the DSP asks for while it opens the FARF
+interfaces. Without `-F` the daemon runs as before.
+
+The [FARF test](bringup/test-sensor-farf) gained a listener case. Its fake
+DSP answers an `open` only after the listener has asked for work. A FARF
+call made before then waits two seconds, and the test aborts with
+"deadlock". The same test with the calls made synchronously, as in the
+first version, aborts that way, and with the patch it passes. The laptop
+run passes with AddressSanitizer and UndefinedBehaviorSanitizer. On
+holodeck the Arch Linux ARM container (GCC 16.1.1, `-g -O2 -std=gnu11`,
+meson and ninja installed in the throwaway container) passed:
+
+- upstream's three meson tests;
+- the FARF test under both sanitizers, with leak detection off;
+- the registry and rename harness.
+
+The only compiler warnings are two `-Wmaybe-uninitialized` in upstream's
+`libhexagonrpc/hexagonrpc.c`, which no patch touches.
+
+`logs/leap-sensors-20261122/kit-farf2/` is `kit-farf` with only
+`bin/hexagonrpcd` replaced (sha256 prefix `57f966733a847732`). All 527
+manifest entries verified. The new daemon's help ran against the kit's own
+`libhexagonrpc.so.0.5`. The harness is still `attach-farf/`, unchanged. The
+next step is the [FARF attach runbook](#farf-attach-runbook-waits-for-approval)
+with `kit-farf2`: a fresh RAM boot and one attach, the last one of the
+time-box. It waits for the owner's approval.
