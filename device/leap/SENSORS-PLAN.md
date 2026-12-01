@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: sensor-DSP bring-up for fold state
 
-Status (2026-11-30, fourth boot). S2 remains open. Without TCS3720 the
+Status (2026-11-30, fifth boot). S2 remains open. Without TCS3720 the
 sensor PD runs and finds proximity, but no accelerometer, gyroscope,
-pressure, hall or light sensor. These did not change it:
-`clk_ignore_unused pd_ignore_unused`, and L1B switched on at stock's 1.8 V
-([fourth boot](#l1b-on-2026-11-30)). The light sensor of the same STK3BFX
-chip is missing too, so a dead bus no longer explains all of it. The next
-step is offline.
+pressure, hall or light sensor. Neither unused-resource cleanup nor the
+stock rails L1B and L2B ([fifth boot](#l1b-and-l2b-on-2026-11-30))
+changed that. Further blind single-change boots are unlikely to pay off.
+The next step is to read the sensor PD's own diagnostics, which say why a
+driver did not register.
 
 The owner approved the goalpost below on 2026-11-19. The sensor work uses
 the existing kernel. The recorded kernel branch is `leap`, worktree
@@ -1206,3 +1206,33 @@ chip and bus. Something besides bus power keeps most drivers from
 publishing. Candidates are a dependency that stock's userspace provides
 and the trial does not, such as Motorola's sensor services or the device
 mode the HAL sends, and per-sensor registry or calibration state.
+
+### L1B and L2B on (2026-11-30)
+
+The fifth image added `vreg_l2b_3p0` to the L1B DTB, at stock's
+3,008,000 µV fixed, HPM and always-on. Nothing else changed. The image is
+`~/omamobile-kernel/out-leap-display-fb/chain-display-fb6-l1b-l2b/images/boot-chain.img`
+(sha256 prefix `9ebf59905327f4c6`).
+
+On boot `8f68ba1c` both rails read `enabled`, at 1.800 V and 3.008 V. The
+NV partitions matched `leap-backup-20261130b-nv`, and the watchdog cycle
+passed. The attach gave the same result as the three boots before it: 10
+renames, the same two absent files, no fault, and SUIDs only for
+`registry` and `proximity`. Cleanup restored every setting.
+
+The OnePlus 13 notes record its light sensor as "not found" too, while its
+accelerometer, proximity sensor and compass work. A missing light sensor
+may therefore have its own cause, such as the display-based compensation
+in stock's `etc/sensors/als_comp_*`, and need not point at the buses.
+
+On the ADSP's sensor pin controller, the pins of both failing buses (ssc
+0/1 for I3C and 8/9 for bus 4) carry sleep configuration `0x161`. The
+working bus's pins (2/3) carry `0x45`. This has not been interpreted.
+
+**Next.** Make the sensor PD's reasons visible instead of guessing at
+rails. Its drivers log hardware probe failures through the DSP's
+diagnostic channel. Find a way to read those messages on Linux: the FARF
+runtime log through the FastRPC listener, or the ADSP's diag/ulog
+buffers. Alternatively, ask the SEE for the attributes of the proximity
+SUID to confirm STK3BFX, and look at which registry groups the PD reads
+for the missing drivers.
