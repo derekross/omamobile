@@ -6,11 +6,11 @@ sensor PD runs and finds proximity, but no accelerometer, gyroscope,
 pressure, hall or light sensor. Neither unused-resource cleanup nor the
 stock rails L1B and L2B ([fifth boot](#l1b-and-l2b-on-2026-11-30))
 changed that. Further blind single-change boots are unlikely to pay off.
-Offline research of the diagnostic channel is in
-[Offline: how to read sensor PD diagnostics](#offline-how-to-read-sensor-pd-diagnostics-2026-11-30):
-FARF needs `adspmsgd`, which our `hexagonrpcd` lacks. Next engineering
-choice is add `adspmsgd` to the patched kit, or trial Qualcomm
-`adsprpcd sensorspd`, then a gated attach.
+The sensor PD's own FARF messages should say why its drivers did not
+register. Our `hexagonrpcd` now asks for them and prints them
+([FARF through the listener](#farf-through-the-listener-offline-2026-11-30)).
+It is tested on the laptop and in the ARM64 container. The next step is one
+attended attach with `kit-farf`, which waits for the owner's approval.
 
 The owner approved the goalpost below on 2026-11-19. The sensor work uses
 the existing kernel. The recorded kernel branch is `leap`, worktree
@@ -1302,3 +1302,119 @@ watchdog, isolated root, `.farf` mask, host log stream). (2) Optional
 same boot as that attach: `ssc-probe attrs proximity`. (3) Keep Path C as
 a parallel desk check on saved `daemon.log` files. Stop condition: no
 sixth blind rail/DT boot.
+
+### FARF through the listener (offline, 2026-11-30)
+
+Qualcomm's FastRPC user library shows that FARF does not start by itself.
+The host has to ask the DSP process for it. When the library finds a
+runtime `.farf` file, it does two things
+([log_config.c](https://github.com/qualcomm/fastrpc/blob/development/src/log_config.c)):
+
+- It starts message logging with `adspmsgd_adsp1.init3`, which gives the
+  DSP a 256 KiB shared buffer. If the DSP reports init3 as unsupported, the
+  library calls `init2` instead.
+- It sets the FARF level mask with
+  `adsp_current_process1.set_logging_params2`.
+
+After `init2` the DSP has no shared buffer. It sends its records back
+through the listener's `adspmsgd_apps.log` method, as fixed 256-byte
+records ([adspmsgd_printf.c](https://github.com/qualcomm/fastrpc/blob/development/src/adspmsgd_printf.c)).
+So a listener that only served `adspmsgd_apps` would stay silent. This
+corrects Path A above. Neither interface was ever opened in our attaches.
+
+[`hexagonrpcd-farf.patch`](bringup/hexagonrpcd-farf.patch) applies on top
+of the three earlier patches and makes two changes:
+
+- **Serve `adspmsgd_apps.log`.** The daemon prints each record as
+  `adsprpc: LEVEL file:line:0xthread: text`. Each field is bounded by its
+  record, control characters become `?`, and trailing partial records are
+  reported and dropped.
+- **Add `-F MASK`.** After the attach and before the listener registers,
+  the daemon calls `init2` on `adspmsgd_adsp1`, falling back to
+  `adspmsgd_adsp`. Then it calls `set_logging_params2(MASK)` with no file
+  filter on `adsp_current_process1`, falling back to
+  `adsp_current_process`. Qualcomm's library uses the same order. Method
+  numbers and argument layouts follow Qualcomm's generated stubs. Each
+  result is printed with a `farf:` prefix. A failure doesn't stop the
+  file server. The handles stay open for the life of the daemon.
+
+`init3` is not implemented. It needs DMA memory mapped on the host, and our
+`apps_mem` refuses DMA buffer requests. If the DSP answers `init2` as
+unsupported, init3 is the next step.
+
+The [FARF test](bringup/test-sensor-farf) feeds four records through the
+listener's real dispatcher: a normal record, one with control characters
+and an unknown level, one with both strings unterminated, and an empty
+record. It also sends 17 trailing bytes, an empty sequence and a short
+sequence. Against a fake FastRPC ioctl it checks the method number, the
+scalars and the buffer contents of every call. It covers three paths:
+both "1" interfaces present, the fallback to the older interfaces, and
+calls that fail and close their handles. On the laptop it passes with
+AddressSanitizer and UndefinedBehaviorSanitizer. In the Arch Linux ARM
+container (GCC 16.1.1, the earlier producer flags `-g -O2 -std=gnu11`)
+the following passed:
+
+- upstream's three meson tests;
+- the FARF test under UndefinedBehaviorSanitizer and AddressSanitizer,
+  with leak detection off, because it fails under qemu;
+- the registry and continuation harness.
+
+The build added no warnings. The ARM64 daemon's help ran against the kit's
+original shared library.
+
+`logs/leap-sensors-20261122/kit-farf/` is `kit-notcs` with only
+`bin/hexagonrpcd` replaced (sha256 prefix `77d6f7fc52f0bb29`). All 527
+manifest entries verified. `attach-farf/` holds the last attach's
+`attend.py` and the reference `supervise.py`. The only change is
+`-F 0x1f001f` at the end of the daemon's arguments. That mask is
+Qualcomm's documented example: all five levels in both 16-bit halves.
+
+### FARF attach runbook (waits for approval)
+
+**High risk, one attach per boot.** The steps are the same as the last
+attended attach ([Without TCS3720](#without-tcs3720-2026-11-30)), which
+cleaned up after itself. The only difference is that the daemon asks for
+FARF. These two calls into the sensor PD have never run on this phone.
+
+1. **Fresh RAM boot (owner's approval).** Use `bringup/trial-boot.sh` on
+   the default `chain-leap` image, with the trial guard armed. Charge
+   first. The stop rule is 3.55 V or 15%. Stop if the phone returns to
+   fastboot or SSH is not up within 150 s.
+2. **Preflight (read-only).** Check that all six NV partitions match
+   `~/android/reference/leap-backup-20261130-nv`, then run the health
+   checks of the [attended preflight](#attended-preflight). Stop on any
+   mismatch. A stock boot since the snapshot means taking a fresh backup
+   first.
+3. **Watchdog.** Load the verified `gunyah_wdt.ko` from tmpfs, run one
+   attended cycle (expected 32/29/32 s) and disarm it explicitly. Stop if
+   it doesn't disarm.
+4. **Kit.** Copy `kit-farf` to a fresh root-owned mode-0700
+   `/var/lib/omamobile-sensors/trial.XXXXXXXX`. Verify its 527 entries on
+   the phone, then install `attach-farf/supervise.py` for the run.
+5. **Attach.** Run `attach-farf/attend.py`, with both laptop log streams
+   and the USB heartbeat live, as before.
+   - **Expect:** within the first second, `daemon.log` shows
+     `farf: requesting DSP FARF, mask 0x1f001f`, then one `ok` or error
+     line for each call, then the usual file traffic. If logging started,
+     `adsprpc:` lines follow.
+   - **Pass:** the daemon reaches the 20-second gate with the ADSP running,
+     and every FARF call gives a definite answer: `ok`, an open error or a
+     return code. If `adsprpc:` lines name the missing drivers, I2C or I3C
+     probes, or registry reads, S2's question has its answer.
+   - **No lines with both calls `ok`:** the static PD may only log through
+     init3's shared buffer. Implement init3 offline before another attach.
+   - **Open errors on all four interfaces:** this PD has no FARF modules.
+     Go to Path B (SEE attributes) or Path C (registry audit).
+6. **Stop condition:** an ADSP fault, a daemon exit before the gate, lost
+   gauge readings or lost SSH. The harness then stops the unit and restores
+   ADSP recovery, `kernel.panic` and the watchdog, as in earlier runs.
+   Never reattach in the same boot. If the phone stops answering, stop
+   sending commands and ask the owner.
+7. **Afterwards (offline).** Before quoting FARF text in this plan, grep
+   it for identifiers (serials, MACs, addresses). Keep the full logs
+   private.
+
+Rollback is the same as for every earlier attach: the unit is transient
+and the kit lives in its own directory. A reboot to the default image
+leaves nothing behind. Path B (`ssc-probe attrs proximity`) stays out of
+this boot so the attach changes one thing.
