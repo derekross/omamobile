@@ -335,6 +335,46 @@ device package's image, and a udev tag (`FEEDBACKD_TYPE=vibra`) so
 feedbackd plays the shell's haptic feedback through it. The auto-resonance
 error bit after short plays is to be watched: logged, not fatal.
 
+## Switch to Qualcomm's driver (2026-12-01)
+
+The kernel tree already carries Qualcomm's binding for this block,
+`input/qcom,spmi-haptics.yaml` (Fenglin Wu, `oss.qualcomm.com`). Its driver
+was posted as "input: misc: Add an initial driver for haptics inside Qcom
+PMIH010x PMIC", v1 in June 2026 to v7 on 2026-08-28, and is not merged
+yet. The driver is `qcom-spmi-haptics.c`, 1,251 lines. It does direct play
+for `FF_CONSTANT` and FIFO playback for `FF_PERIODIC` (`FF_CUSTOM`,
+`FF_SINE`); `FF_RUMBLE` reaches it as a periodic sine through the input
+core. [v7](https://ratatoskr.run/lkml/2026/08/17474171/t) The owner chose
+it over ours (2026-12-01).
+
+Kernel branch `omamobile-leap-haptics` (worktree `wt-leap-haptics`), on
+`leap` `758985b29`:
+
+- `218c0081b` is v7's driver patch, authored by Fenglin Wu. The mirror
+  redacts addresses, so his address comes from the binding's maintainer
+  entry. v5's PMIC-binding patch, applied by then, was already in the tree,
+  and v7's binding schema equals the tree's.
+- `7f1f1ecda` adds the node to `pmih0108.dtsi`, per the binding and
+  disabled. Leap enables it with 1900000 µV and 5710 µs. The binding takes
+  only multiples of 5, and 5710 is what the bootloader leaves in
+  `TLRA_OL`, within 0.2% of the calibrated 5703 µs.
+- `dtbs_check` raises nothing new, `W=1` is clean for the driver, and
+  checkpatch is clean for the DT diff. dtschema 2026.9 runs in a throwaway
+  copy of the build container.
+- Our own driver stays on `omamobile-leap-haptics-own` (`fbc313b32`) for
+  reference. The bring-up probes in `bringup/haptics-probe/` stay useful
+  with either driver.
+
+**Next:**
+
+1. Build the kernel and modules into `out-leap-haptics`, and pack a chain
+   image.
+2. Blacklist `qcom-spmi-haptics` for the first boot, so the new DT is the
+   only change.
+3. RAM boot, then load the driver by hand under the same guards as step 3,
+   and play `FF_CONSTANT` and `FF_RUMBLE`.
+4. Add the udev tag for feedbackd.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
