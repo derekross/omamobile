@@ -315,6 +315,26 @@ several replugs and re-enumerations that day. The dead-man and the
 repeater snapshot stay in every haptics step until a few more plays have
 passed cleanly.
 
+### Step 4: stock's 1900 mV (2026-12-01)
+
+**Passed**, on the same boot under the same guards. The driver reported
+`vmax 1900 mV (code 0x26, 50 mV steps)`, and one 150 ms buzz at 50% was
+**felt by the owner ("good")**. The fault status was `0x02` (auto-resonance
+only). The repeater registers were identical before and after, and fresh SSH
+answered at 30, 60 and 90 s. There was no SPMI error or kernel fault, and
+the ADSP and Hyprland were unchanged.
+
+**Goalpost:** a requested buzz plays for its time and stops (felt twice),
+with no short-circuit, power or SPMI fault, and vmax at stock's 1900 mV.
+That is met for the bring-up path. Not yet measured: the battery current
+back to its idle baseline after a buzz.
+
+**Next:** the DT binding (`qcom,pmih0108-haptics`) and a disabled node in
+`pmih0108.dtsi`, enabled with stock's values on leap. Then the module in the
+device package's image, and a udev tag (`FEEDBACKD_TYPE=vibra`) so
+feedbackd plays the shell's haptic feedback through it. The auto-resonance
+error bit after short plays is to be watched: logged, not fatal.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
