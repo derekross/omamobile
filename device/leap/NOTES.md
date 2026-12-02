@@ -30,7 +30,7 @@ on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap
 | Wi-Fi | testing | WCN7860 ("peach") on PCIe 0, ath12k; `wlp1s0` scans 2.4 and 5 GHz; association confirmed; DHCP, DNS and throughput not qualified |
 | Battery | testing | gauge and charging through the ADSP (`qcom_battmgr`); 3.2 A on a wall charger |
 | Thermal | testing | passive trips at 70 and 90 C on every CPU and GPU sensor; an 8-thread load holds at 68-71 C |
-| Fold state | no | Motorola's hinge algorithm on the ADSP's sensor domain; see [SENSORS-PLAN](SENSORS-PLAN.md) |
+| Fold state | no | Motorola's hinge algorithm on the ADSP's sensor domain; parked 2026-12-01, see [SENSORS-PLAN](SENSORS-PLAN.md) |
 | Bluetooth, sound, sensors, modem, cameras, NFC, fingerprint, suspend | no | |
 
 ## Phone facts
@@ -107,7 +107,9 @@ sections below.
 
 1. Fold state: one panel lit and taking touch at a time (folded: cover
    only; open: inner only), through the sensor DSP (see "Fold state: where
-   it lives").
+   it lives"). Parked on 2026-12-01 after its
+   time-box ran out; [SENSORS-PLAN](SENSORS-PLAN.md) says how to resume.
+   Next up: item 4, then 5, with 3 at the desk alongside.
 2. Screen-off power with the panels really off (the #867 recipe), against
    the 266 mA floor.
 3. Haptics: the PMIC's HV haptics (`qcom,hv-haptics`, PMIH010x) has no

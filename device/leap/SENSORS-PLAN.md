@@ -1,20 +1,28 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: sensor-DSP bring-up for fold state
 
-Status (2026-12-01). S2 remains open. Without TCS3720 the
-sensor PD runs and finds proximity, but no accelerometer, gyroscope,
-pressure, hall or light sensor. Neither unused-resource cleanup nor the
-stock rails L1B and L2B ([fifth boot](#l1b-and-l2b-on-2026-11-30))
-changed that. Further blind single-change boots are unlikely to pay off.
-The sensor PD's own FARF messages should say why its drivers did not
-register. Our `hexagonrpcd` now asks for them and prints them
+Status: **parked on 2026-12-01** by the owner's time-box. S2 remains open.
+Without TCS3720 the sensor PD runs and finds proximity, but no
+accelerometer, gyroscope, pressure, hall or light sensor. Neither
+unused-resource cleanup nor the stock rails L1B and L2B
+([fifth boot](#l1b-and-l2b-on-2026-11-30)) changed that. The sensor PD's own
+FARF messages should say why its drivers did not register, and our
+`hexagonrpcd` can ask for them
 ([FARF through the listener](#farf-through-the-listener-offline-2026-11-30)).
-The first attach with it (2026-12-01) got no FARF: the daemon blocked in
-its first FARF call, before the listener started, and served no files
-([result](#farf-attach-2026-12-01)). The owner time-boxed fold state on
-2026-12-01: one more attach with the FARF calls moved after the listener
-starts. If that one doesn't explain why the sensor drivers did not register,
-fold state is parked and the roadmap moves on.
+Two attaches on 2026-12-01 got no FARF. The first deadlocked before the
+listener ([result](#farf-attach-2026-12-01)). The second, with the calls
+after the listener, stopped on `apps_std.fopen_with_env_fd`, which the
+daemon doesn't serve ([result](#second-farf-attach-2026-12-01)).
+
+**To resume.** Make unknown listener methods non-fatal (answer
+`AEE_EUNSUPPORTED` and keep serving). Decode and log
+`fopen_with_env_fd`'s file name and answer it as not found. Then run one
+attach with the [FARF attach runbook](#farf-attach-runbook-waits-for-approval).
+If the PD then needs the file mapped, that is host DMA memory, the same
+blocker as `init3`. The private kits and harness stay in
+`logs/leap-sensors-20261122/`. The phone's trial directories were archived
+there (`phone-trials-20261201.tar.zst`, scratch registries only) and
+removed.
 
 The owner approved the goalpost below on 2026-11-19. The sensor work uses
 the existing kernel. The recorded kernel branch is `leap`, worktree
