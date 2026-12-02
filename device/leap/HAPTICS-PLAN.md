@@ -185,6 +185,30 @@ On the running default boot:
   unbind clears play and the enable bit. If that fails, write `0x00` to
   CFG `0x4c` and `0x46` with a one-off module, or reboot.
 
+### Step 2 result (2026-12-01)
+
+On `7.3.0-rc6-omamobile-push1-g74adcc83924d`, boot `c32d3e67`. The
+modules loaded, and the driver reported `HAP530 rev 5, vmax 1000 mV (code
+0x14, 50 mV steps), LRA 5714 us`. The input device came up as `event4`, and
+udev gave it no `FEEDBACKD_TYPE`. **One 150 ms buzz at 50% strength was
+felt by the owner, and it stopped by itself.** There was no SPMI error and no
+stuck power interface, and both modules unloaded cleanly. The ADSP, charging
+and Hyprland were unchanged.
+
+After the play the fault status read `0x02`: **auto-resonance error**, with
+no short circuit and no power-ready fault. That is a stop condition of the
+runbook, so the step ended there. Our reading, unproven: auto-resonance did
+not lock during a short low-voltage drive, and the drive stayed at the
+open-loop period. Stock never reads this register during play, and clears
+all faults before each one. Every effect in stock's DT sets
+`qcom,wf-auto-res-disable`, although stock's direct play turns
+auto-resonance on.
+
+**Next (one change):** the same buzz with auto-resonance off (`0x63` bit 7
+cleared) to see whether the fault goes away. If it does, keep it off for
+direct play. Either way, count only a short circuit or a power-ready fault
+as a stop condition. An auto-resonance error is logged, not fatal.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
