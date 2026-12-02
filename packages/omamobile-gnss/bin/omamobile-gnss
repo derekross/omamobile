@@ -29,9 +29,41 @@ FORCE=omamobile-gnss-force.service
 AGENT=omamobile-geoclue-agent.service
 LTO_TIMER=omamobile-gnss-lto.timer
 LTO_FILE=/var/lib/omamobile-vendor/gnss/data/vendor/gps/lto2.dat
-ROOT=/usr/lib/omamobile-vendor/gnss/root
-# the Pixel 9a's image (gnss-slsi): no Broadcom orbit predictions there
-[[ ! -d $ROOT && -d /usr/lib/omamobile-vendor/gnss-slsi/root ]] && ROOT=/usr/lib/omamobile-vendor/gnss-slsi/root
+if [[ -n ${OMAMOBILE_GNSS_ROOT+x} ]]; then
+  ROOT=$OMAMOBILE_GNSS_ROOT
+else
+  ROOT=/usr/lib/omamobile-vendor/gnss/root
+  # the Pixel 9a's image (gnss-slsi): no Broadcom orbit predictions there
+  [[ ! -d $ROOT && -d /usr/lib/omamobile-vendor/gnss-slsi/root ]] && ROOT=/usr/lib/omamobile-vendor/gnss-slsi/root
+fi
+# ModemManager GPS backend (non-Pixel phones), used only when no vendor root.
+# Overridable for offline tests.
+MMCLI=${OMAMOBILE_MMCLI:-mmcli}
+QMICLI=${OMAMOBILE_QMICLI:-qmicli}
+mm_qmi_loc_prep() {
+  command -v "$QMICLI" >/dev/null 2>&1 || return 0
+  local port dev="${OMAMOBILE_QMI_DEV:-}"
+  if [[ -z $dev ]]; then
+    port=$(timeout 5 "$MMCLI" -m any 2>/dev/null | sed -n 's/^.*primary port: *//p' | head -n1 | tr -d ' \r')
+    [[ $port =~ ^[A-Za-z0-9._-]+$ ]] || return 0
+    [[ -e /dev/$port ]] || return 0
+    dev=/dev/$port
+  fi
+  [[ $(basename "$dev") == *qmi* || $(basename "$dev") == cdc-wdm* || -n ${OMAMOBILE_QMI_DEV:-} ]] || return 0
+  timeout 5 "$QMICLI" -p -d "$dev" --loc-inject-time >/dev/null 2>&1 || true
+  timeout 5 "$QMICLI" -p -d "$dev" --loc-set-engine-lock=none >/dev/null 2>&1 || true
+}
+mm_location_status() {
+  [[ ! -d $ROOT ]] || return 1
+  command -v "$MMCLI" >/dev/null 2>&1 || return 1
+  timeout 5 "$MMCLI" -m any --location-status 2>/dev/null
+}
+mm_gps_available() {
+  mm_location_status | grep -qE 'capabilities:.*(gps-nmea|gps-raw)'
+}
+mm_gps_enabled() {
+  mm_location_status | grep -qE 'enabled:.*(gps-nmea|gps-raw)'
+}
 
 usage() {
   sed -n '3,17s/^# \{0,1\}//p' "$0" >&2
@@ -78,7 +110,25 @@ lto_age() {
 }
 
 status() {
-  local location running forced agent powered lto
+  local location running forced agent powered lto mm_out
+  if [[ ! -d $ROOT ]] && mm_out=$(mm_location_status) && grep -qE 'capabilities:.*(gps-nmea|gps-raw)' <<< "$mm_out"; then
+    agent=$([[ $(systemctl --global is-enabled "$AGENT" 2>/dev/null) == enabled ]] && echo on || echo off)
+    running=$(grep -qE 'enabled:.*(gps-nmea|gps-raw)' <<< "$mm_out" && echo yes || echo no)
+    location=$([[ $agent == on ]] && echo on || echo off)
+    forced=no
+    powered=$running
+    lto=none
+    if [[ ${1:-} == --json ]]; then
+      printf '{"location":"%s","running":"%s","forced":"%s","powered":"%s","agent":"%s","lto_age_hours":"%s","installed":true}\n' \
+        "$location" "$running" "$forced" "$powered" "$agent" "$lto"
+      return
+    fi
+    echo "backend: ModemManager GPS"
+    echo "location: $location"
+    echo "receiver running: $running"
+    echo "GeoClue agent: $agent"
+    return
+  fi
   location=$([[ $(state is-enabled $SOCKET) == enabled ]] && echo on || echo off)
   running=$([[ $(state is-active $STACK) == active ]] && echo yes || echo no)
   forced=$([[ $(state is-active $FORCE) == active ]] && echo yes || echo no)
@@ -104,22 +154,42 @@ status() {
 case ${1:-} in
   on)
     as_root on
+    if [[ ! -d $ROOT ]] && mm_gps_available; then
+      systemctl --global enable "$AGENT"
+      mm_qmi_loc_prep
+      "$MMCLI" -m any --location-enable-gps-nmea --location-enable-gps-raw >/dev/null 2>&1 || true
+      exit 0
+    fi
     systemctl enable --now "$SOCKET"
     [[ $ROOT == */gnss/root ]] && systemctl enable --now "$LTO_TIMER"
     systemctl --global enable "$AGENT"
     ;;
   off)
     as_root off
+    if [[ ! -d $ROOT ]] && mm_gps_available; then
+      systemctl --global disable "$AGENT"
+      "$MMCLI" -m any --location-disable-gps-nmea --location-disable-gps-raw >/dev/null 2>&1 || true
+      exit 0
+    fi
     systemctl stop "$FORCE" "$BRIDGE" "$STACK" 2>/dev/null || true
     systemctl disable --now "$SOCKET" "$LTO_TIMER"
     systemctl --global disable "$AGENT"
     ;;
   force)
     as_root force
+    if [[ ! -d $ROOT ]] && mm_gps_available; then
+      mm_qmi_loc_prep
+      "$MMCLI" -m any --location-enable-gps-nmea --location-enable-gps-raw >/dev/null 2>&1 || true
+      exit 0
+    fi
     systemctl start "$FORCE"
     ;;
   unforce)
     as_root unforce
+    if [[ ! -d $ROOT ]] && mm_gps_available; then
+      "$MMCLI" -m any --location-disable-gps-nmea --location-disable-gps-raw >/dev/null 2>&1 || true
+      exit 0
+    fi
     systemctl stop "$FORCE"
     ;;
   status) status "${2:-}" ;;
