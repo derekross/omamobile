@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # stallion M1: first light on the Pixel 10a
 
-**Status:** M1.0 to M1.5 passed on the phone (2026-11-26, [Results](#2026-11-26-m10-to-m15-on-the-phone)): our kernel from slot B, USB networking and the display at handover; M2 goes on in [BRINGUP-M2.md](BRINGUP-M2.md). Stage 0 came from the factory image ([NOTES.md](NOTES.md)). The phone arrives with an unlocked bootloader, running GrapheneOS, so M1.0 puts stock Android on both slots first.
+**Status:** M1.1 to M1.5 passed on the phone (2026-11-26, [Results](#2026-11-26-m12-to-m15-on-the-phone)): our kernel from slot B, USB networking and the display at handover; M2 goes on in [BRINGUP-M2.md](BRINGUP-M2.md). Stage 0 came from the factory image ([NOTES.md](NOTES.md)). The port starts from stock Android on both slots; this phone came with another Android build, and its owner put stock on it once before the port began ([Before the port](#before-the-port-the-owners-one-time-return-to-stock)).
 
 - **Kernel:** branch `omamobile-stallion` on `omamobile` `cf22a9090`, worktree `~/omamobile-kernel/wt-stallion`, output `~/omamobile-kernel/out-stallion`. Three commits: the FocalTech binding and driver gain the FT3683U, `google,zumapro-stallion` joins the board binding, and `zumapro-stallion.dts` is added.
 - **This repository:** `device/stallion/` (descriptor, empty board overlay, kernel fragment, these notes).
@@ -26,6 +26,10 @@ The 10a's stock base DTBs are the 9a's byte for byte, and the board overlay diff
 | Fingerprint | not described until the sensor is known |
 | Modem | not described; pcie_0 off (S5400, a plan of its own) |
 
+## Before the port: the owner's one-time return to stock
+
+Not a step of the port, and not repeated: a phone that already runs stock Android on both slots starts at M1.1. This phone came with another Android build, a locked bootloader and that build's own verified-boot key, and the port needs stock Android on slot A (the way back) and both slots on one build for `tools/install-phone` (`--bootloader-slots-match`). So on 2026-11-26, before M1.1, its owner put it back to stock once, outside the port: `fastboot flashing unlock` (confirmed on the phone, which wipes it), `fastboot erase avb_custom_key`, `--set-active=a`, then Google's own `flash-all.sh` from the factory image, which writes the bootloader, the radio and slot A and wipes `userdata`; setup with no account and no network; then two `adb sideload`s of Google's full OTA (`adb reboot sideload-auto-reboot` each time), each of which installs to the other slot and boots it. Afterwards both slots ran CP4A.261105.040.A1 with bootloader `stallion-17.0-16433847`, the bootloader unlocked. Stock registered on the mobile network on its own (an eSIM survives a fastboot wipe), so airplane mode went on before anything else. Facts in [NOTES](NOTES.md), "M1 on the phone".
+
 ## Path abbreviations
 
 `F/` = stallion's factory image facts, `T/` = the 9a's, `G/` = Google's GPL sources, `L/` = our kernel ([NOTES](NOTES.md), Sources). `R/` = the stock capture of M1.2, private (`~/android/reference/stallion-stock-cp4a.261105.040.a1/`).
@@ -41,22 +45,6 @@ The 10a's stock base DTBs are the 9a's byte for byte, and the board overlay diff
 ## Runbook
 
 Every step that writes, reboots or flashes waits for the human's go. Keep a log of each command's output under `logs/` (gitignored), and check excerpts for identifiers before quoting them.
-
-### M1.0 Stock Android on both slots (human, attended)
-
-**Risk:** medium: a full stock flash wipes the phone, by design. Only Google's signed images are written, through Google's own `flash-all.sh` and recovery.
-
-The phone runs GrapheneOS. Slot A has to be stock Android (it is the way back), and `tools/install-phone` later wants both slots on one build (`--bootloader-slots-match`).
-
-1. Back up whatever is to be kept; this wipes the phone.
-2. In the bootloader: `fastboot getvar current-slot` and `fastboot getvar version-bootloader`. Record both.
-3. GrapheneOS sets its own verified-boot key: `fastboot erase avb_custom_key`.
-4. `fastboot --set-active=a`, `fastboot reboot bootloader`, then from the unpacked factory image (`~/omamobile-ref/stallion/factory/`, verified): `./flash-all.sh`. It writes the bootloader, the radio and the image to slot A and wipes `userdata`.
-5. Boot stock once and finish setup with no account (Wi-Fi is fine). Enable Developer options and USB debugging.
-6. Equalise slot B as on the 9a and 8a: recovery, "Apply update from ADB", `adb sideload stallion-ota-cp4a.261105.040.a1-91604ff1.zip` (verified, in the same folder). Boot, then sideload it a second time. Each pass installs to the other slot and boots it.
-7. From Android on each slot: `adb shell getprop ro.boot.slot_suffix`, `ro.build.id`, `ro.bootloader`. Both must read CP4A.261105.040.A1 and `stallion-17.0-16433847`.
-
-**Expect / pass:** both slots on CP4A.261105.040.A1 with bootloader `stallion-17.0-16433847`; the bootloader still unlocked (`fastboot getvar unlocked`: yes). **Stop if:** a sideload fails (status 2 was a USB disconnect on the 8a: keep the cable still and retry), or a slot reads another build. **Rollback:** flash-all again. Never flash an older build: anti-rollback only moves forward.
 
 ### M1.1 Build (laptop only, done 2026-11-26)
 
@@ -97,7 +85,7 @@ Phone in fastboot. Laptop: `journalctl -kf` in a second terminal to see the gadg
 DEVICE=stallion KERNEL_DIR=~/omamobile-kernel/wt-stallion KERNEL_OUT=~/omamobile-kernel/out-stallion bin/omamobile flash --from-slot-a
 ```
 
-It writes the five `*_b` images, sets B active and reboots. `--from-slot-a` because M1.0 leaves the phone on stock's slot A.
+It writes the five `*_b` images, sets B active and reboots. `--from-slot-a` because the phone is on stock's slot A ([Before the port](#before-the-port-the-owners-one-time-return-to-stock)).
 
 - **Expect:** the orange-state warning, the Google logo frozen, then a USB network device on the laptop (`cdc_ncm`) within about 30 s.
 - **Pass:** `ping 172.16.42.1`, `tools/phone-ssh true`, then over SSH: `uname -r`, `cat /proc/cmdline` (quote only `exynos_drm.panel_name` and our own arguments), `nproc` (8), `grep MemTotal /proc/meminfo`, `ls /sys/firmware/devicetree/base/soc_compatible`, and the guard: `for s in /sys/block/sd*/sd*; do printf '%s %s\n' "$(sed -n 's/PARTNAME=//p' $s/uevent)" "$(cat $s/ro)"; done | grep ' 0$'` must list exactly `UFS_RW`. Stay connected past 90 s (the cluster watchdogs). Save `dmesg` privately.
@@ -137,11 +125,10 @@ Copy the folder offline. It holds the IMEI: never commit or share it. **Pass:** 
 
 ## Results
 
-### 2026-11-26: M1.0 to M1.5 on the phone
+### 2026-11-26: M1.2 to M1.5 on the phone
 
 Kernel `7.3.0-rc6-omamobile-push1-gfb2060348976`, the M1.1 images unchanged. Facts in [NOTES](NOTES.md), "M1 on the phone".
 
-- **M1.0 pass.** Locked bootloader at the start; `fastboot flashing unlock` (confirmed on the phone), `fastboot erase avb_custom_key`, `--set-active=a`, `flash-all.sh` (no errors), setup with no account and no network, then two `adb sideload`s of the OTA (`adb reboot sideload-auto-reboot` each time, so no buttons). Both slots: CP4A.261105.040.A1, `stallion-17.0-16433847`. Stock registered on the mobile network on its own (an eSIM survives a fastboot wipe), so airplane mode went on before anything else.
 - **M1.2 pass.** IPOP, `dtbo_idx` 8, every descriptor partition present, sizes as in M1.1: no rebuild. `trusty_persist` and `trusty_userdata` added to `NV_BACKUP_EXTRA`.
 - **M1.3 pass, late.** The gadget arrived, but SSH answered only once the laptop had its address (the step above now says so); `flash` gave up waiting at 90 s, and the phone was reached at 6 minutes of uptime. The guard listed exactly `UFS_RW`. Both watchdogs inactive.
 - **M1.4 pass.** 0xfac00000, 0x133, 0x3070.
