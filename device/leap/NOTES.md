@@ -250,6 +250,38 @@ clean `userdata`.
   SSH straight back. So `not attached` with silence on the host means the
   cable, while `default` with `-71` on the host is the unexplained case.
 
+## 2026-12-02: the first s2idle resets the phone into stock
+
+On the haptics image with `mem_sleep_default=s2idle` on stage 2's command
+line (`chainload/pack`), `/sys/power/mem_sleep` read `[s2idle] deep`, as
+intended. One attended test on the cable: `rtcwake -m no -s 30`, then
+`systemctl suspend` through logind. The journal on disk ends at `PM:
+suspend entry (s2idle)`: journald was frozen by then. The phone never came
+back. It reset, booted stock from slot A, and stock stopped at its recovery
+screen (the owner chose nothing there). `pstore` was empty on the next
+Linux boot, so there is no record of a hang, an oops or a watchdog. The
+Vol Down + Power route to fastboot and a RAM boot brought Linux back with
+ext4 clean.
+
+- **Do not suspend leap** until the cause is known. The shell's auto-sleep
+  (`omamobile-sleepd`) runs but its toggle is off, so leap does not sleep
+  on its own. Keep it off.
+- **NV.** Stock's start into recovery rewrote `persist` this time; the five
+  radio partitions matched. A new backup `leap-nv-20261202-s2idle-reset`
+  is the reference from now on.
+- **USB after it.** On that next boot, large transfers over
+  `tools/phone-ssh` stalled at times. Two NV backups failed on `modem_a`
+  at different offsets, and two 500 MB test streams timed out. Ping and
+  plain `ssh` worked in between (100 MB in 4 s), and a third backup
+  passed with 12 chunk re-reads. The eUSB2 repeater's registers matched
+  the morning's, and NetworkManager did not flap. Not explained. The
+  `UFW BLOCK` lines on `usb0` are the laptop's RSTs for connections
+  that had already died, not the cause.
+- **Next for suspend:** catch the kernel's last words first. Options: a
+  ramoops region in the DT so `pstore` keeps a console, or netconsole
+  over Wi-Fi. Then one cycle with `pm_test` levels (`freezer`, `devices`,
+  `platform`) to find which stage fails before a real s2idle.
+
 ## 2026-12-02: screen-off floor with both panels off
 
 The #867 recipe, parts A to C, on `7.3.0-rc6-omamobile-push1-g7f1f1ecdad64`
