@@ -191,3 +191,26 @@ for line in "omamobile-voice start" "omamobile-voice done"; do
   grep -cxF "$line" "$log" >/dev/null || fail "tile-action.sh runs: $line"
 done
 pass "dictation follows voxtype's service and state, opens and finishes the voice bar by direction"
+
+# Dictation: superwhisper backend. The default-dictation probe agrees, or
+# there is no voxtype and superwhisper is present, so the phase JSON decides.
+sw_fake=$tmp/sw-bin; mkdir -p "$sw_fake"
+printf '#!/bin/sh\necho superwhisper\n' >"$sw_fake/omarchy-default-dictation"
+printf '#!/bin/sh\necho "superwhisper $*" >>"%s"\ncase "$1" in\n  status) cat "%s" ;;\n  *) exit 0 ;;\nesac\n' "$log" "$tmp/state/sw-status" >"$sw_fake/superwhisper"
+printf '#!/bin/sh\n[ -e "%s/state/sw-up" ] || exit 3\necho "systemctl $*" >>"%s"\n' "$tmp" "$log" >"$sw_fake/systemctl"
+chmod +x "$sw_fake/omarchy-default-dictation" "$sw_fake/superwhisper" "$sw_fake/systemctl"
+sw_run() { env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" PATH="$sw_fake:$basic" sh "$@"; }
+printf '{"phase":"idle","ready":true}\n' >"$tmp/state/sw-status"
+sw_run "$dir/tile-state.sh" | grep -cx "dictation=down" >/dev/null || fail "superwhisper: down while service is inactive"
+mkdir -p "$tmp/state"; touch "$tmp/state/sw-up"
+sw_run "$dir/tile-state.sh" | grep -cx "dictation=off" >/dev/null || fail "superwhisper: off while idle"
+printf '{"phase":"recording","ready":true}\n' >"$tmp/state/sw-status"
+sw_run "$dir/tile-state.sh" | grep -cx "dictation=on" >/dev/null || fail "superwhisper: on while recording"
+printf '{"phase":"transcribing","ready":true}\n' >"$tmp/state/sw-status"
+sw_run "$dir/tile-state.sh" | grep -cx "dictation=busy" >/dev/null || fail "superwhisper: busy while transcribing"
+sw_run "$dir/tile-action.sh" dictation on
+sw_run "$dir/tile-action.sh" dictation off
+grep -cxF "superwhisper start" "$log" >/dev/null || fail "tile-action.sh runs superwhisper start"
+grep -cxF "superwhisper stop" "$log" >/dev/null || fail "tile-action.sh runs superwhisper stop"
+rm -f "$tmp/state/sw-up"
+pass "dictation follows superwhisper's service and phase JSON, starts and stops it directly"
