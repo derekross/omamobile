@@ -148,7 +148,7 @@ registration indication), unless `ims_required = yes`.
 | Warm CP restart | None: about one fresh start in twenty crashed during registration on this phone model; the crash is recorded and the phone needs a reboot |
 | Carrier values | The IMS hidden-menu items and IMS PDN layout are the ones that registered on a T-Mobile-network MVNO; other carriers may need different values |
 | Suspend with the modem on | Not handled (CPIF's suspend refusal, the pull on cp2ap-wakeup, the receive-ring check after link wake: MODEM-PLAN 6) |
-| SIM PIN entry, the eSIM | None: take the PIN lock off in another phone; the RIL speaks only to the physical slot (`umts_ipc0`; `umts_ipc1` is the eSIM's) |
+| SIM PIN entry, the eSIM | No PIN entry: take the PIN lock off in another phone. The RIL speaks to the physical slot (`umts_ipc0`) unless `[network] sim` chooses the eSIM's (`umts_ipc1`) or `auto` (omamobile-modem-sit 0.3.51); the eSIM has run on the Pixel 10a only |
 
 ### 1.4 Which SIM for the first test
 

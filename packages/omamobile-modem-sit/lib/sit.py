@@ -25,9 +25,11 @@ from sit_names import NAMES
 # ACK. No SIM I/O (but the one ISIM file below), PIN, subscription, APDU or vendor NV requests.
 # GET_IMSI (0x0400, read-only, from 0.3.29) is sent once at start-up for the SIM's home
 # network code, to choose the carrier settings; its answer is never logged or kept.
+# SET_PREFERRED_DATA_MODEM (0x0740) names the stack that carries
+# data, on a phone whose SIM is on the second stack (the Pixel 10a's eSIM).
 ALLOWED = {0x0000, 0x0102, 0x0108, 0x0200, 0x0400, 0x0600, 0x0601, 0x0602, 0x0603, 0x0613,
            0x061a, 0x061b, 0x0625, 0x0700, 0x0701, 0x0702, 0x0703, 0x0704, 0x070a,
-           0x070b, 0x0710, 0x0711, 0x0800, 0x0801, 0x0748, 0x0749, 0x0750, 0x0902,
+           0x070b, 0x0710, 0x0711, 0x0740, 0x0800, 0x0801, 0x0748, 0x0749, 0x0750, 0x0902,
            0x091b, 0x0928, 0x0930, 0x0953, 0x0956, 0x0957, 0x0d07, 0x0d08, 0x0d1d,
            0x0d38, 0x0d39, 0x0d3a}
 SMS = {0x0d1b}                              # AIMS_SEND_SMS
@@ -97,6 +99,7 @@ class Sit:
         except BaseException:
             os.close(self.lock)
             raise
+        self.device = device or IPC
         self.token = int.from_bytes(os.urandom(4), 'little') & 0x7fffffff
         self.buffer = bytearray()
         self.indications = deque()
@@ -166,6 +169,23 @@ class Sit:
                     raise ModemError(packet[10], packet[12:])
                 return packet[12:]
         raise TimeoutError(f'SIT {name(ident)}')
+
+    def side_request(self, device, ident, payload=b'', timeout=8):
+        """One request on another SIT channel of the same modem, by this
+        owner (it holds the single-owner lock): the channel is opened for it
+        and closed after. The allow-list and the do-not-send list apply as
+        to request(); indications read there are dropped."""
+        side = object.__new__(Sit)
+        side.allow_sms = side.allow_calls = side.allow_manifest = side.allow_isim_pcscf = False
+        side.fd = open_channel(device)
+        side.device = device
+        side.token = self.token ^ 0x40000000
+        side.buffer = bytearray()
+        side.indications = deque()
+        try:
+            return side.request(ident, payload, timeout)
+        finally:
+            os.close(side.fd)
 
     def next_indication(self, timeout=1):
         if self.indications:

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""omamobile-sitd: the single owner of the S5300's SIT channel (umts_ipc0).
+"""omamobile-sitd: the single owner of the modem's SIT channel: the physical
+SIM slot's (umts_ipc0), or the eSIM's (umts_ipc1) where [network] sim says so
+(sim_channel below).
 
 Starts on a CP that the modem unit (omamobile-modem.service) has brought
 ONLINE; --bringup registers it first (bringup.py). Then it serves calls, SMS
@@ -44,6 +46,7 @@ from pathlib import Path
 import cp
 import paths
 from at import radio
+import radio_power
 from calls import call_status, dial_payload, ring
 import data_call
 from data_call import paths as bearer_paths
@@ -115,7 +118,7 @@ def unconfirmed_release(client, reason):
     """
     print('Call release not confirmed:', reason, flush=True)
     try:
-        radio(False)
+        radio_power.switch(client, False) if radio_power.second_stack(client) else radio(False)
         print('Recovery radio-off command accepted', flush=True)
     except (OSError, RuntimeError, ValueError) as error:
         print('Recovery radio-off failed:', type(error).__name__, flush=True)
@@ -573,9 +576,14 @@ class Service:
                     self.hangup_deadline = None
             self.save_calls()
 
-    def answer_carrier_request(self):
+    def answer_carrier_request(self, unasked=False):
+        """The configured manifest, once: in answer to the modem's request
+        (0x4602), or with unasked on the second stack, where the modem never
+        asks (the 10a's eSIM; sent there before radio on, it registered)."""
+        asked = 'sent unasked (this stack never asks)' if unasked else 'sent in answer to the modem'
         if not self.manifest_setting:
-            print('The modem asked for a carrier config; not answered (carrier_manifest is empty)', flush=True)
+            if not unasked:
+                print('The modem asked for a carrier config; not answered (carrier_manifest is empty)', flush=True)
             return
         if self.manifest_sent:
             print('The modem asked for a carrier config again; answered once already', flush=True)
@@ -583,13 +591,13 @@ class Service:
         try:
             ident = carrier_manifest.manifest_id(self.manifest_setting)
         except ValueError as error:
-            print('The modem asked for a carrier config; not answered:', error, flush=True)
+            print('Carrier config not sent:', error, flush=True)
             return
         self.manifest_sent = True
         try:
             self.client.request(0x4600, carrier_manifest.request_payload(ident), timeout=10,
                                 manifest_reply=True)
-            print('Carrier manifest', ident.hex()[:8], 'sent in answer to the modem', flush=True)
+            print('Carrier manifest', ident.hex()[:8], asked, flush=True)
         except (ModemError, TimeoutError) as error:
             # Not resent: the modem's own status (0x4601) or a reboot decides.
             print('Carrier manifest not accepted:', error, flush=True)
@@ -656,7 +664,8 @@ class Service:
             self.reconnecting = True
             try:
                 data_call.activate(self.client, self.internet_setup['apn'],
-                                   ip_type=self.internet_setup['ip_type'], on_event=self.event)
+                                   ip_type=self.internet_setup['ip_type'], on_event=self.event,
+                                   roaming=data_call.modem_roaming(self.settings))
             finally:
                 self.reconnecting = False
         except (ModemError, TimeoutError, RuntimeError, ValueError, OSError) as error:
@@ -922,13 +931,14 @@ class Service:
             return dict(screen_on=self.screen_on)
         if action == 'radio':
             # The rollback for a running registration short of a reboot:
-            # AT+CFUN, as the start-up uses. Bearers and IMS go with it.
+            # AT+CFUN, as the start-up uses (SIT radio power on the second
+            # stack). Bearers and IMS go with it.
             on = request.get('on')
             if type(on) is not bool:
                 raise ValueError('Radio state must be boolean')
             if not on and self.live():
                 raise RuntimeError('Call in progress')
-            radio(on)
+            radio_power.switch(self.client, on) if radio_power.second_stack(self.client) else radio(on)
             self.next_poll = 0
             return dict(radio='on' if on else 'off')
         if action == 'power-status':
@@ -1097,7 +1107,66 @@ def serve_one(service, connection, clients):
     return False
 
 
-def probe():
+def card_state(device, timeout=5):
+    """The card state GET_SIM_STATUS (read-only) reports on one SIT channel:
+    0 absent, 1 present, 2 error; None when the channel is missing or gives no
+    answer."""
+    if not device.startswith('unix:') and not os.path.exists(device):
+        return None
+    try:
+        client = Sit(device=device)
+    except OSError:
+        return None
+    try:
+        payload = client.request(0x0200, timeout=timeout)
+        return payload[0] if payload else None
+    except (ModemError, TimeoutError, OSError, EOFError, RuntimeError):
+        return None
+    finally:
+        client.close()
+
+
+SIM_LABELS = {'physical': 'the physical SIM slot', 'esim': 'the eSIM'}
+
+
+def sim_channel(settings, stopped=lambda: False, poll=2.0, grace=10.0):
+    """The SIT channel to own, from [network] sim: physical (umts_ipc0, the
+    default), esim (umts_ipc1), or auto: the slot whose card is present, the
+    physical slot first. An eSIM seen present waits grace seconds more for a
+    physical card, which on some boots comes up later. If neither shows a
+    card within sim_timeout, the physical slot, whose SIM wait then says why.
+    Each look is a GET_SIM_STATUS: no identifier is read."""
+    if paths.IPC_FIXED:
+        return paths.IPC
+    choice = (settings['network'].get('sim', 'physical') or 'physical').strip().lower()
+    if choice in paths.SIM_CHANNELS:
+        print(f'SIM: {SIM_LABELS[choice]} ([network] sim = {choice})', flush=True)
+        return paths.SIM_CHANNELS[choice]
+    if choice != 'auto':
+        raise RuntimeError('[network] sim must be physical, esim or auto')
+    deadline = time.monotonic() + settings['network'].getint('sim_timeout', 120)
+    esim_since = None
+    while True:
+        physical = card_state(paths.SIM_CHANNELS['physical'])
+        if physical == 1:
+            print('SIM: the physical SIM slot ([network] sim = auto)', flush=True)
+            return paths.SIM_CHANNELS['physical']
+        esim = card_state(paths.SIM_CHANNELS['esim'])
+        now = time.monotonic()
+        if esim == 1:
+            esim_since = now if esim_since is None else esim_since
+            if now - esim_since >= grace or physical is None:
+                print('SIM: the eSIM, no physical card ([network] sim = auto)', flush=True)
+                return paths.SIM_CHANNELS['esim']
+        else:
+            esim_since = None
+        if now >= deadline or stopped():
+            print('SIM: no card in either slot yet; the physical slot ([network] sim = auto)', flush=True)
+            return paths.SIM_CHANNELS['physical']
+        time.sleep(poll)
+
+
+def probe(settings=None):
     """Read-only first contact (MODEM-PLAN M4.1): SIM card and application
     states, radio state, packet registration, NR mode, whether an SMSC is
     set. No identifiers are printed; nothing is changed.
@@ -1105,7 +1174,8 @@ def probe():
     A failed/empty SMSC reply with a present SIM leaves SMS configuration
     unverified; SMSC error 11 is expected only when no SIM is present.
     """
-    client = Sit()
+    device = sim_channel(settings) if settings is not None else paths.IPC
+    client = Sit(device=device)
     failed = False
     try:
         # The CP answered the first request 9.4 s after ONLINE on 2026-11-02.
@@ -1160,8 +1230,12 @@ def main():
     if not cp.online():
         raise SystemExit('CP is not ONLINE: start omamobile-modem.service first')
     if args.probe:
-        return probe()
-    client = Sit(allow_sms=True, allow_calls=True,
+        return probe(settings)
+    try:
+        device = sim_channel(settings)
+    except RuntimeError as error:
+        raise SystemExit(str(error)) from None
+    client = Sit(allow_sms=True, allow_calls=True, device=device,
                  allow_manifest=bool(settings['network'].get('carrier_manifest', '').strip()),
                  allow_isim_pcscf=settings['network'].getboolean('ims_pcscf_from_isim', True))
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

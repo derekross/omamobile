@@ -272,10 +272,21 @@ def initial_attach(client, apn, ip_type='ipv4v6', *, ims=False):
     client.request(0x0603, bytes(attach[12:]), timeout=30)
 
 
-def allow_data(client):
+def modem_roaming(settings):
+    """Whether the modem itself may carry data while it roams: [data]
+    modem_roaming, off by default, and never with [data] roaming off."""
+    data = settings['data']
+    return data.getboolean('roaming', True) and data.getboolean('modem_roaming', False)
+
+
+def allow_data(client, roaming=False):
+    """Mobile data on (SET_MOBILE_DATA_STATE: enabled, then the roaming
+    byte) and PS service on. roaming is modem_roaming() above: with it off
+    the modem keeps data off while it roams, as sitd always had it; the
+    10a's eSIM always roams and got data only with it on."""
     previous = client.request(0x0711)
     print('PS service permission before', previous[0] if len(previous) == 1 else 'unexpected', flush=True)
-    client.request(0x0625, b'\x01\x00')
+    client.request(0x0625, bytes([1, 1 if roaming else 0]))
     client.request(0x0710, b'\x01')
     if client.request(0x0711) != b'\x01':
         raise RuntimeError('PS service permission is not enabled')
@@ -501,7 +512,8 @@ def listen_after_failure(client, seconds=5, on_event=None):
             on_event(packet)
     print(f'after the failure: {seen} indication(s) in {seconds} s', flush=True)
 
-def activate(client, apn, *, ims=False, ip_type=None, apn_types=None, lte_access=False, on_event=None):
+def activate(client, apn, *, ims=False, ip_type=None, apn_types=None, lte_access=False, on_event=None,
+             roaming=False):
     requested_cid = IMS_CID if ims else INTERNET_CID
     state_path, response_path = paths(requested_cid)
     state = client.request(0x0701)
@@ -514,7 +526,7 @@ def activate(client, apn, *, ims=False, ip_type=None, apn_types=None, lte_access
     modem = modem_owned_ids()
     if state_path.exists() or requested_cid in calls | modem or calls - modem != owned:
         raise RuntimeError('existing target or unresolved bearer ownership')
-    allow_data(client)
+    allow_data(client, roaming)
     settle(client, 'after allowing data', on_event)
     # The registration as it stands now, not before the permission: the
     # modem may have re-attached meanwhile.
