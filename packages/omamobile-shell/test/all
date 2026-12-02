@@ -1010,6 +1010,22 @@ eq(H.urlLaunchArgv("https://x"), ["omamobile-launch", "url", "https://x"])
 ' || fail "launch argv"
 fi
 pass "one app per screen"
+if command -v node >/dev/null; then
+  node -e '
+const L = require("./plugins/omamobile.launcher/LauncherModel.js")
+const eq = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(JSON.stringify(a) + " != " + JSON.stringify(b)) }
+// Rounded glass (OMAMOBILE_SCREEN_CORNER_RADIUS): the Pixel 10a at scale 3;
+// nothing said, nothing changes.
+eq(Math.round(L.cornerRadius("145", "1080", 360)), 48)
+eq(L.cornerClearance(L.cornerRadius("145", "1080", 360), 12, 12, 6), 23)
+eq(L.cornerRadius(undefined, "1080", 360), 0)
+eq(L.cornerRadius("145", "", 360), 0)
+eq(L.cornerRadius("900", "1080", 360), 0)
+eq(L.cornerClearance(0, 12, 12, 6), 12)
+eq(L.cornerClearance(48, 60, 12, 6), 12)
+' || fail "the dock clears rounded corners"
+  pass "the dock clears a phone's rounded corners, and is as before on a phone that says nothing"
+fi
 
 # The update sheet (omamobile.update): enabled for new and existing users,
 # Omarchy's Update > Omarchy opens it, its model works, its QML lints, and
