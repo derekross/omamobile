@@ -83,3 +83,23 @@ Before each level, write the bootloader request (`0x04` at `spmi_sdam0`
 buzz. Without pstore the level itself is the evidence. For more detail,
 `pm_debug_messages` and `pm_print_times` go into the journal as long as a
 level resumes.
+
+## Step 2 results (2026-12-02, boot `91c87d4d`, one boot)
+
+The bootloader request was written first. `pm_debug_messages` and
+`pm_print_times` were on. Each level ran from a detached unit:
+
+| Level | Result |
+| --- | --- |
+| `freezer` | Pass. Tasks froze in 1 ms, the 5 s wait ran, `PM: suspend exit`, SSH back at 13 s. |
+| `devices` | Pass. Every driver's suspend and resume returned 0, and resume took 184 ms (slowest: goodix touch 129 ms, cfg80211 68-198 ms, dwc3 resume 49 ms). `PM: suspend exit`, SSH back at 22 s, no oops or warning. |
+| `platform` | **Reset.** The phone was in fastboot 27 s after the start, by itself (the request held). pstore was empty again, so even this fast reset loses the region. |
+
+So the failure is in what `platform` adds over `devices`: the drivers'
+`suspend_late` and `suspend_noirq` callbacks (interrupts off), and the
+s2idle platform hooks. Every driver's normal suspend is fine.
+
+Open: why pstore never keeps anything. The chain loader's stage-1 kernel
+runs first; if it initialises ramoops it may clear the region before
+stage 2 starts. An orderly `reboot-to bootloader` followed by a RAM boot
+would show whether the region survives even a clean reboot.
