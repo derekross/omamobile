@@ -13,14 +13,44 @@ d=${1:?Usage: ./install DESTDIR}
 [[ $d == /* && $d != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
 l=$d/usr/lib/omamobile-fp
 install -Dm755 lib/omamobile-fp-chroot "$l/omamobile-fp-chroot"
+install -Dm755 lib/omamobile-fp-chroot-r8q "$l/omamobile-fp-chroot-r8q"
 install -Dm755 lib/omamobile-tipc-probe "$l/omamobile-tipc-probe"
 install -Dm755 lib/omamobile-fp-ctl "$l/omamobile-fp-ctl"
 install -Dm644 lib/props.conf "$l/props.conf"
 install -Dm644 lib/props-cheetah.conf "$l/props-cheetah.conf"
 install -Dm644 lib/props-tegu.conf "$l/props-tegu.conf"
 install -Dm644 lib/props-panther.conf "$l/props-panther.conf"
-install -Dm644 prebuilt/omamobile-fp-shim.so "$l/omamobile-fp-shim.so"
-install -Dm755 prebuilt/omamobile-fp-bridge "$l/omamobile-fp-bridge"
+# Pixel prebuilts: built on the computer, never committed; installed only
+# when present so an r8q checkout (r8q prebuilts only) packages cleanly.
+if [[ -f prebuilt/omamobile-fp-shim.so ]]; then
+  install -Dm644 prebuilt/omamobile-fp-shim.so "$l/omamobile-fp-shim.so"
+fi
+if [[ -f prebuilt/omamobile-fp-bridge ]]; then
+  install -Dm755 prebuilt/omamobile-fp-bridge "$l/omamobile-fp-bridge"
+fi
+# r8q (Samsung Galaxy S20 FE) prebuilts: built by Makefile.r8q, never
+# committed; installed only when present so Pixel packaging is unchanged.
+# The repo's out/fingerprint-r8q/ sits two levels up from this script
+# (the script runs from packages/omamobile-fingerprint/).
+if [[ -f prebuilt/omamobile-fp-shim-r8q.so ]]; then
+  install -Dm644 prebuilt/omamobile-fp-shim-r8q.so "$l/omamobile-fp-shim-r8q.so"
+elif [[ -f ../../out/fingerprint-r8q/omamobile-fp-shim-r8q.so ]]; then
+  install -Dm644 ../../out/fingerprint-r8q/omamobile-fp-shim-r8q.so "$l/omamobile-fp-shim-r8q.so"
+fi
+if [[ -f prebuilt/omamobile-fp-bridge-r8q ]]; then
+  install -Dm755 prebuilt/omamobile-fp-bridge-r8q "$l/omamobile-fp-bridge-r8q"
+elif [[ -f ../../out/fingerprint-r8q/omamobile-fp-bridge-r8q ]]; then
+  install -Dm755 ../../out/fingerprint-r8q/omamobile-fp-bridge-r8q "$l/omamobile-fp-bridge-r8q"
+fi
+# Neither the Pixel nor the r8q prebuilt pair is present: refuse loudly.
+[[ -f $l/omamobile-fp-shim.so || -f $l/omamobile-fp-shim-r8q.so ]] || {
+  echo "install: no fingerprint prebuilts found (prebuilt/omamobile-fp-shim.so or prebuilt/omamobile-fp-shim-r8q.so)" >&2
+  exit 1
+}
+[[ -f $l/omamobile-fp-bridge || -f $l/omamobile-fp-bridge-r8q ]] || {
+  echo "install: no fingerprint prebuilts found (prebuilt/omamobile-fp-bridge or prebuilt/omamobile-fp-bridge-r8q)" >&2
+  exit 1
+}
 install -Dm644 vendor/systemd/system/omamobile-fp.service "$d/usr/lib/systemd/system/omamobile-fp.service"
 # Enabled by a vendor wants link: fingerprint starts by default, and only
 # with this runner (its copies, TDP guard and one proxy per boot). The unit is
