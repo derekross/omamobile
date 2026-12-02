@@ -213,11 +213,16 @@ as a stop condition. An auto-resonance error is logged, not fatal.
 
 The driver gained an optional `qcom,auto-res-disable` property, and the
 bring-up module a matching `autores_off` parameter. On the same boot,
-with `vmax_mv=1000 autores_off=1`, the same 150 ms buzz at 50% played with
-**no fault**: the register read clear after the play. There was no SPMI
-error, the modules unloaded cleanly, and the ADSP and Hyprland were
-unchanged. Direct play runs with auto-resonance off from here on. Only a
-short circuit or a power-ready fault counts as a stop condition.
+with `vmax_mv=1000 autores_off=1`, the same 150 ms buzz at 50% left the
+fault register clear. There was no SPMI error, the modules unloaded
+cleanly, and the ADSP and Hyprland were unchanged. **But the owner felt no
+buzz.** With auto-resonance off the drive stays at the open-loop period
+from the DT. Stock prefers the bootloader's calibrated period, so ours is
+probably off resonance, too weak to feel at 1000 mV. So auto-resonance
+stays **on** by default (the driver's default; `qcom,auto-res-disable` only
+remains for tests). The error bit of the first test most likely means it
+did not fully lock within 150 ms. Only a short circuit or a power-ready
+fault counts as a stop condition, and an auto-resonance error is logged.
 
 ### USB lost after the tests (2026-12-01)
 
