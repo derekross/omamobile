@@ -233,7 +233,7 @@ clean `userdata`.
   maps nothing) until the descriptor is fixed. The fix is
   `UFS_RW="userdata"`. Leap writes no boot partition anyway (RAM boot only,
   and no `CONTRIBUTING` §3.1 entry), and dropping a name only tightens the
-  guard. Not changed yet: it waits for the owner.
+  guard. Done the same day (owner's yes): `UFS_RW="userdata"`.
 
 ## 2026-11-15: idle-power baseline and Wi-Fi power save
 
