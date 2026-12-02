@@ -54,14 +54,21 @@ package() {
   # Suspend-to-idle only until deep sleep has been tested
   install -Dm644 "$startdir/10-omamobile-leap-sleep.conf" \
     "$pkgdir/usr/lib/systemd/sleep.conf.d/10-omamobile-leap.conf"
+  # A quiet console that blanks after a minute with no session (NOTES.md)
+  install -Dm644 "$startdir/60-omamobile-leap-console.conf" \
+    "$pkgdir/usr/lib/sysctl.d/60-omamobile-leap-console.conf"
+  install -Dm644 "$startdir/omamobile-leap-console-blank.service" \
+    "$pkgdir/usr/lib/systemd/system/omamobile-leap-console-blank.service"
   install -Dm644 "$startdir/omamobile-mirrorlist" \
     "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
   install -Dm644 "$startdir/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  # Enable sshd and networkd. Nothing else starts.
+  # Enable sshd, networkd, the guard and the console blank. Nothing else starts.
   local wants="$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
   install -d "$wants"
   ln -s ../systemd-networkd.service "$wants/systemd-networkd.service"
   ln -s ../sshd.service "$wants/sshd.service"
   ln -s ../omamobile-leap-guard.service "$wants/omamobile-leap-guard.service"
+  ln -s ../omamobile-leap-console-blank.service \
+    "$wants/omamobile-leap-console-blank.service"
 }

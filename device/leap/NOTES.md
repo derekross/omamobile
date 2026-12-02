@@ -114,7 +114,7 @@ sections below.
    the 266 mA floor.
 3. Haptics: the PMIC's HV haptics (`qcom,hv-haptics`, PMIH010x) has no
    mainline driver; a minimal force-feedback driver, then shell feedback.
-4. A quiet, blanked console in the device package.
+4. A quiet, blanked console in the device package. Done in `omamobile-device-leap` 0.1.13 (2026-12-01).
 5. Mesa with Freedreno through the shared package (#500), and the branch
    rebased onto upstream.
 6. Waydroid on the Adreno 830 (building on #935).
@@ -1041,6 +1041,20 @@ but console messages (here the firewall's `[UFW BLOCK]` lines at the
 default console log level) unblanked it again: an unattended phone with
 no session lights its inner panel. Lowered by hand with `dmesg -n 1`; a
 quiet console log level (and blanking) belongs in the device package.
+
+`omamobile-device-leap` 0.1.13 does that (2026-12-01, roadmap item 4).
+`60-omamobile-leap-console.conf` sets `kernel.printk = 3 4 1 3`, so only
+crit, alert and emerg reach the console, and the journal and `dmesg` keep
+everything. `omamobile-leap-console-blank.service` sets tty1's blank
+timeout to one minute (`CSI 9;1 ]`) before the display manager starts.
+Tested on `7.3.0-rc6-omamobile-push1-g74adcc83924d` with the session
+stopped (`systemctl stop sddm`, with a 180 s dead-man that starts it
+again). The console took the inner panel, and its CRTC went inactive
+between 50 and 75 s. Two firewall blocks from the laptop then logged
+`[UFW BLOCK]` lines while it was dark, and the CRTC stayed inactive. With
+sddm started again, the autologin brought Hyprland back on both panels.
+Boot-time text before systemd applies the sysctl is still shown: that needs
+`quiet` on stage 2's command line in `chainload/pack`.
 
 Known and left alone: at DSI PHY probe, re-parenting the display clocks
 onto the not yet powered DSI PLLs logs `DSI PLL(n) lock failed` with
