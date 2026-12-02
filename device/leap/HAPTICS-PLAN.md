@@ -492,6 +492,27 @@ still open.
 4. Pushed on 2026-12-02: `leap` and `omamobile-leap-haptics` are on
    [lutzlstein/linux-omarchy-mobile](https://github.com/lutzlstein/linux-omarchy-mobile/tree/omamobile-leap-haptics).
 
+### Battery current and boot order (2026-12-02)
+
+- **Battery current.** On the charger at 100%, `current_now` read the same
+  range in 5 s before one 150 ms buzz (felt) and in 10 s after it, about
+  −100 to −220 mA as it usually wanders. There was no lasting step, so no
+  sign that the block keeps drawing after play. A precise idle figure needs
+  a cable-out run, as `power-ab` does.
+- **Boot order.** A trial boot of `out-leap-haptics` (SSH at 27 s, healthy,
+  dead-man stopped) needed no manual step:
+  1. The driver autoloaded from the DT at 3.6 s (`event0`), tagged
+     `FEEDBACKD_TYPE=vibra`.
+  2. The rescan ran at 9.6 s.
+  3. feedbackd started with the session at about 10.9 s and found the
+     motor.
+
+  `fbcli -E key-pressed` was felt, and the on-screen keyboard's taps "feel
+  good" (owner).
+
+Left: make `out-leap-haptics` the default RAM image after a normal day on
+it, then fold the image change into the regular build.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:

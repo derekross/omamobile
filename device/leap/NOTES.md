@@ -237,6 +237,19 @@ clean `userdata`.
   and no `CONTRIBUTING` §3.1 entry), and dropping a name only tightens the
   guard. Done the same day (owner's yes): `UFS_RW="userdata"`.
 
+- USB loss, two different causes (2026-12-01 and 12-02). On the evening of
+  12-01, on a data cable, the phone's gadget re-enumerated and then stopped
+  answering. After a replug the laptop logged `device descriptor
+  read/64, error -71` and "not accepting address" on two ports, with the
+  phone's UDC at `default`. A gadget rebind could not be tried (no
+  keyboard then). Only the button route to fastboot and a RAM boot brought
+  it back. The cause is unknown. The haptics tests around it left the
+  eUSB2 repeater's registers unchanged. On the morning of 12-02, a cable
+  that carries power only gave the laptop no USB event at all, and the
+  phone's UDC said `not attached`. A data cable on the same boot brought
+  SSH straight back. So `not attached` with silence on the host means the
+  cable, while `default` with `-71` on the host is the unexplained case.
+
 ## 2026-11-15: idle-power baseline and Wi-Fi power save
 
 Measured on `7.3.0-rc6-omamobile-push1-g8b5a8faba1b0`, kernel branch `leap`
