@@ -17,6 +17,13 @@ against the phone. Nothing destructive has run yet.
   nearly all of them are anyway. It has no xattr or ACL support, so the
   backup saves file capabilities (`getcap`) and ACLs (`getfacl`) as lists,
   which `to-linux` applies after the first boot.
+- **First backup** (2026-12-02, 7 min, the session stopped meanwhile):
+  `~/android/reference/leap-root-20261202-0825`. That is 222,472 entries,
+  3.8 GB compressed, kernel `…g7f1f1ecdad64`, 9 file capabilities, ACL and
+  package lists, verified, mode 0600 in a 0700 directory (it holds Wi-Fi
+  keys and the home directory). GnuPG agent sockets were skipped, which is
+  expected: sockets are made again at runtime. `to-stock` and `to-linux`
+  have not run.
 
 ## Goal
 
