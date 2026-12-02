@@ -59,6 +59,11 @@ package() {
     "$pkgdir/usr/lib/sysctl.d/60-omamobile-leap-console.conf"
   install -Dm644 "$startdir/omamobile-leap-console-blank.service" \
     "$pkgdir/usr/lib/systemd/system/omamobile-leap-console-blank.service"
+  # The haptics motor for feedbackd (HAPTICS-PLAN.md)
+  install -Dm644 "$startdir/72-omamobile-feedbackd.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/72-omamobile-feedbackd.rules"
+  install -Dm644 "$startdir/omamobile-feedbackd-rescan.service" \
+    "$pkgdir/usr/lib/systemd/system/omamobile-feedbackd-rescan.service"
   install -Dm644 "$startdir/omamobile-mirrorlist" \
     "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
   install -Dm644 "$startdir/LICENSE" \

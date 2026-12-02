@@ -19,3 +19,8 @@ grep -q 'printf "\\\\033\[9;1\]" > /dev/tty1' omamobile-leap-console-blank.servi
 grep -q '60-omamobile-leap-console.conf' PKGBUILD
 grep -q 'wants/omamobile-leap-console-blank.service' PKGBUILD
 echo ok console
+grep -q 'ATTRS{name}=="qcom-spmi-haptics".*ENV{FEEDBACKD_TYPE}="vibra"' 72-omamobile-feedbackd.rules
+grep -q 'ENV{SYSTEMD_WANTS}+="omamobile-feedbackd-rescan.service"' 72-omamobile-feedbackd.rules
+grep -qx 'ExecStart=-/usr/bin/pkill -x feedbackd' omamobile-feedbackd-rescan.service
+grep -q '72-omamobile-feedbackd.rules' PKGBUILD
+echo ok haptics
