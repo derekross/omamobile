@@ -289,6 +289,32 @@ On the running boot, with the kernel log streaming:
 If the period differs from 5714 µs, the driver change (write the
 calibrated period, as stock does) is a separate step.
 
+### Step 3 result (2026-12-01)
+
+**Passed** on `7.3.0-rc6-omamobile-push1-g74adcc83924d`, boot `71a47503`.
+
+- **Before.** The repeater read `08=80` (`RPTR_OK`), `46=80`, `e8=00`,
+  `ed=00`, and tuning `50`-`5b` = `00 08 01 04 03 02 00 05 02 03 01 02`.
+  The calibration status showed RC clock mode 1 (auto) with auto-resonance
+  calibration done: `CAL_TLRA_CL` `0x6bf`, `TLRA_CL_ERR` `0x6a0`,
+  `LAST_GOOD` `0xd6e`, `TLRA_OL` `0x476` (5710 µs). That gives a
+  **closed-loop period of 5703 µs**, 0.2% from the DT's 5714 µs, so the
+  DT period is right. A wrong period does not explain the unfelt buzz with
+  auto-resonance off.
+- **The buzz.** Under a USB dead-man (150 s, to fastboot): the driver at
+  1000 mV with auto-resonance on, then one 150 ms buzz at 50%. **The
+  owner felt it.** The fault status was `0x02` (auto-resonance error only),
+  as in the first test. There was no SPMI error or kernel fault.
+- **After.** The repeater registers were identical to before. Fresh SSH
+  answered at 30, 60 and 90 s, then the dead-man was stopped. The ADSP and
+  Hyprland were unchanged.
+
+So the play does not disturb the repeater, and the USB loss earlier that
+evening stays unexplained. It came minutes after the last play, with
+several replugs and re-enumerations that day. The dead-man and the
+repeater snapshot stay in every haptics step until a few more plays have
+passed cleanly.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
