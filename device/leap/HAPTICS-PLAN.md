@@ -435,6 +435,33 @@ Runbook:
   platform device exists and no driver is bound, as the blacklist intends.
   The leftover trial marker was cleared.
 
+### Step 5, item 4: Qualcomm's driver plays (2026-12-02)
+
+**Passed** on `7.3.0-rc6-omamobile-push1-g7f1f1ecdad64`, boot `9e3caf28`.
+
+- **Before.** The repeater was unchanged from earlier boots. The
+  bootloader's calibration was not done this boot (`auto_res_done 0`;
+  stock's formula then gives 2976 µs from `TLRA_CL_ERR`), against `done`
+  and 5703 µs on boot `71a47503`. `LAST_GOOD` (`0xd6e`) and `TLRA_OL`
+  (5710 µs) are the same on both boots. So the calibration result varies
+  from boot to boot, and the DT's 5710 µs is the steady value.
+- **The play.** Under the USB dead-man: `modprobe qcom_spmi_haptics` gave
+  input `qcom-spmi-haptics` (event4) with no feedbackd tag. One `ff-rumble`
+  150 ms at 50% (`FF_RUMBLE`, which reaches the driver as a periodic sine)
+  was **felt as one buzz, "more like the stock razr buzz" than our own
+  driver's**. There was no driver error or SPMI error. The driver unloaded
+  cleanly.
+- **After.** The repeater was identical. Fresh SSH answered at 30, 60 and
+  90 s, then the dead-man was stopped. The ADSP and Hyprland were
+  unchanged. The 3.5 s boot warnings are the known clock-framework ones at
+  DSI PLL probe.
+
+**Next:** the driver autoloads (remove the bring-up blacklist), the device
+package gets a udev rule with `FEEDBACKD_TYPE=vibra` for
+`qcom-spmi-haptics`, and the haptics image becomes the default RAM image
+once a normal day on it has passed. A battery-current check after a buzz is
+still open.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
