@@ -103,3 +103,28 @@ Open: why pstore never keeps anything. The chain loader's stage-1 kernel
 runs first; if it initialises ramoops it may clear the region before
 stage 2 starts. An orderly `reboot-to bootloader` followed by a RAM boot
 would show whether the region survives even a clean reboot.
+
+### The stage-1 fix did not bring pstore back (2026-12-02)
+
+With stage 1 built without `PSTORE_RAM` (`ad1e9f05`, image `2ef5a7d7`), the
+region still came back empty. A marker line went into the running boot's
+log, then `reboot-to bootloader`. The reboot hung in
+`msm_kms_shutdown` (`drm_atomic_helper_swap_state`, as before), so the
+restart was a sysrq `b`: a warm reset with no shutdown, back in fastboot
+within 3 s (the request held). After the RAM boot stage 2 registered
+ramoops (`0x60000@0xae000000`, deflate, `ramoops-1` console) and found
+nothing, so no record held the marker.
+
+Stage 1 no longer touches the region, so what clears it sits between the
+reset and stage 2: the bootloader on a warm reset, its `fastboot boot`
+download buffer (64 MB per boot, address unknown), or the kexec segments.
+Two cheap tests tell them apart without a kernel build:
+
+1. Boot with `dyndbg="file ram_core.c +p"` on the stage-2 command line.
+   `persistent_ram_post_init()` then logs the signature it found: zero
+   means the RAM was cleared, other bytes mean something wrote over it.
+2. Note where kexec puts stage 2's segments (`kexec_file_load` debug in
+   stage 1) and compare with `0xae000000`.
+
+Every orderly reboot on this kernel still hangs in `msm_kms_shutdown`, so
+`reboot-to` needs a sysrq `b` behind it until that is fixed.
