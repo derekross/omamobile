@@ -32,7 +32,7 @@ printf "[('xkb', 'us'), ('xkb', 'jp')]\n" > "$t/sources"
 run() {
   HOME=$t/home XDG_CONFIG_HOME=$t/home/.config XDG_DATA_HOME=$t/home/.local/share IME_LOG=$t/log IME_SOURCES=$t/sources OMAMOBILE_SYSTEMCTL=$t/bin/systemctl \
     OMAMOBILE_GSETTINGS=${GS:-$t/bin/gsettings} OMAMOBILE_FCITX5_REMOTE=$t/bin/fcitx5-remote \
-    OMAMOBILE_MOZC_ADDON=${MOZC:-$t/mozc.conf} OMAMOBILE_IME_OSK_RESTART=$t/bin/osk-restart IME_OSK=$t/osk \
+    OMAMOBILE_MOZC_ADDON=${MOZC:-$t/mozc.conf} OMAMOBILE_IME_OSK_RESTART=${OSK_RESTART-$t/bin/osk-restart} IME_OSK=$t/osk \
     OMAMOBILE_IME_OSK_STOP=$t/bin/osk-stop IME_ORDER=$t/order OMAMOBILE_IME_SETTLE=0 \
     XDG_RUNTIME_DIR=$t/run OMAMOBILE_IME_OSK_WAIT=0 OMAMOBILE_IME_REMOTE_WAIT=${REMOTE_WAIT:-0} bin/omamobile-ime "$@"
 }
@@ -95,6 +95,18 @@ err=$(IME_FCITX5_FAIL=1 run on 2>&1 >/dev/null) && fail "on fails when fcitx5 do
 [[ $(sed -n '$p' "$t/order") == osk-start ]] || fail "a failed on starts the keyboard again: $(tr '\n' , < "$t/order")"
 grep -q "on stopped early" <<<"$err" || fail "a failed on says so"
 run off >/dev/null 2>&1
+# The keyboard comes back as the session starts it: through omamobile-osk (the
+# owner's choice, squeekboard or Tactus) where it is installed, squeekboard
+# where it isn't.
+mkdir -p "$t/osk-bin" "$t/plain-bin"
+printf '#!/bin/bash\necho "hyprctl $*" >> "$IME_LOG"\n' > "$t/osk-bin/hyprctl"; cp "$t/osk-bin/hyprctl" "$t/plain-bin/hyprctl"
+printf '#!/bin/bash\nexit 0\n' > "$t/osk-bin/omamobile-osk"; chmod +x "$t/osk-bin/"* "$t/plain-bin/"*
+: > "$t/log"
+OSK_RESTART= PATH=$t/osk-bin:$PATH HYPRLAND_INSTANCE_SIGNATURE=x run off >/dev/null
+grep -cF 'uwsm-app -- omamobile-osk' "$t/log" >/dev/null || fail "the keyboard is started through omamobile-osk: $(cat "$t/log")"
+: > "$t/log"
+OSK_RESTART= OMAMOBILE_IME_OSK=omamobile-osk-not-installed PATH=$t/plain-bin:$PATH HYPRLAND_INSTANCE_SIGNATURE=x run off >/dev/null
+grep -cF 'uwsm-app -- squeekboard' "$t/log" >/dev/null || fail "without omamobile-osk, squeekboard is started: $(cat "$t/log")"
 printf "[('xkb', 'us'), ('xkb', 'jp')]\n" > "$t/sources"
 run bogus 2>/dev/null && fail "unknown commands refused"
 
