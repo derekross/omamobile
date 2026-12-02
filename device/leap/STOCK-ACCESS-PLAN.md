@@ -1,7 +1,22 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: stock Android for app testing, and back
 
-Status (2026-12-02): design. No script yet. Nothing has run.
+Status (2026-12-02): the owner approved the design and all four
+decisions as proposed. [`bringup/stock-access`](bringup/stock-access) is
+written: shellcheck is clean, and `status` and `--dry-run backup` were run
+against the phone. Nothing destructive has run yet.
+
+- The descriptor names the NV set for `tools/nv-backup` (`NV_PARTS` five,
+  `persist` in `NV_BACKUP_EXTRA`). A first backup with the tool,
+  `~/android/reference/leap-nv-20261202`, matches the hand-made
+  `leap-backup-20261130b-nv` on all six partitions.
+- The initramfs's busybox `tar` (Alpine 3.24, BusyBox 1.37) was checked in
+  an arm64 container on an archive written by GNU tar with
+  `--numeric-owner`. It kept numeric owners (`1000:984`), hard links and
+  150-character names. Symlinks come out owned by root, and on this root
+  nearly all of them are anyway. It has no xattr or ACL support, so the
+  backup saves file capabilities (`getcap`) and ACLs (`getfacl`) as lists,
+  which `to-linux` applies after the first boot.
 
 ## Goal
 
