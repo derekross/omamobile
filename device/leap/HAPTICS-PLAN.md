@@ -219,6 +219,25 @@ error, the modules unloaded cleanly, and the ADSP and Hyprland were
 unchanged. Direct play runs with auto-resonance off from here on. Only a
 short circuit or a power-ready fault counts as a stop condition.
 
+### USB lost after the tests (2026-12-01)
+
+Some minutes after the auto-resonance-off test, with both modules
+unloaded, SSH stopped answering. The gadget had re-enumerated and the phone
+no longer answered ARP. After a replug, the laptop could not enumerate it
+on either of two ports. The host logged `device descriptor read/64,
+error -71` and "not accepting address", while the phone's UDC sat in state
+`default`. Linux and the display kept working. A button route to fastboot
+(which enumerated fine) and a RAM boot of the default image brought SSH
+back at 27 s (boot `71a47503`), with ext4 clean.
+
+The cause is not known. The high-speed link runs through the eUSB2
+repeater, which is part of the same PMIC as the haptics block (PMIH0108,
+`0xfd00`). The driver writes only the haptics registers (`0xf000`-`0xf1ff`),
+and the link failed minutes after the last play. Until it is ruled out,
+every later buzz runs under a USB dead-man. The phone also gets a read of
+the repeater's registers through the probe path, before and after the play,
+and a fresh-SSH check after it.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
