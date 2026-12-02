@@ -1,0 +1,115 @@
+<!-- SPDX-License-Identifier: MIT -->
+# leap: haptics through the PMIC's HV haptics block
+
+Status (2026-12-01, offline). Planning. No driver code and no phone step
+has run yet. The kernel work will use its own branch,
+`omamobile-leap-haptics`, worktree `~/omamobile-kernel/wt-leap-haptics` and
+output `~/omamobile-kernel/out-leap-haptics`, on top of `leap` (`758985b29`).
+None of the three exists yet.
+
+## Goalpost (approved 2026-12-01)
+
+A minimal force-feedback input driver for the haptics block of PMIH0108
+(stock names it PMIH010x) that plays a constant vibration in direct mode
+for a requested time and stops on request. There is no FIFO or pattern
+play, no calibration, no SDAM use and no impedance detection. vmax and the
+LRA period come from the device tree. The driver never drives above stock's
+1900 mV.
+
+Pass:
+
+- `fftest` (or an equivalent `FF_RUMBLE`/`FF_CONSTANT` upload and play)
+  buzzes for the requested time and stops when told to, and when the effect
+  is erased;
+- no PMIC fault, short-circuit or SPMI error appears in the kernel log;
+- the programmed vmax reads back at or below 1900 mV;
+- the battery current returns to its idle baseline after the buzz.
+
+Shell feedback (button and keyboard taps) is a separate, later task.
+
+## Sources and checked facts
+
+- **Register source.** By the owner's decision (2026-12-01), the register
+  map comes from Motorola's GPL kernel release for leap:
+  `MotorolaMobilityLLC/kernel-msm`, tags `MMI-W1VLS36H.59-55-5-1` and
+  `MMI-W1VLS36H.59-55-5-11`, which bracket the phone's stock build
+  `W1VLS36H.59-55-5-10-6`. `drivers/input/misc/qcom-hv-haptics.c`
+  (GPL-2.0-only, Qualcomm's downstream driver) is byte-identical in both
+  tags (7,340 lines). A private copy is kept under `logs/leap-haptics/`.
+  [kernel-msm](https://github.com/MotorolaMobilityLLC/kernel-msm/blob/MMI-W1VLS36H.59-55-5-11/drivers/input/misc/qcom-hv-haptics.c)
+- **Stock's node** (stock DTBO overlay `00.dtbo`, under `qcom,pmih010x@7`):
+  `qcom,hv-haptics@f000` with `reg = <0xf000 0xf100 0xf200>`, one interrupt
+  named `fifo-empty`, `qcom,vmax-mv = <1900>`, `qcom,lra-period-us = <5714>`
+  (about 175 Hz), brake mode 1 with pattern `ff 3f 1f`, and drive and brake
+  signal shape 1. It also has `qcom,rt-imp-detect`, an SDAM cell
+  (`hap_cfg_sdam`) and FIFO effects. Its effects use `wf-vmax-mv` 9000, and
+  Motorola's `moto,wf-vmax-mv` is 10000. Our driver uses only the node's
+  1900 mV.
+- **Linux side.** PMIH0108 is already on Linux's SPMI bus as `0-07`
+  (`pmih0108.dtsi`), and its eUSB2 repeater works. Mainline has no driver
+  for this block. `pm8xxx-vibrator` covers the older vibrator module only.
+
+## Register map and play sequence (offline)
+
+This is read from the source above. Line numbers refer to it, and the full
+table is in the private `logs/leap-haptics/hv-haptics-direct-play.md`.
+Offsets are relative to the region named.
+
+- **Regions.** CFG at `0xf000`, PTN at `0xf100`, HBOOST at `0xf200`. Each
+  keeps a minor revision at `0x00` and a major at `0x01`, and the CFG and PTN
+  majors must match (L781-801). Major 4 is HAP525_HV and major 5 is
+  HAP530_HV, which the source notes as PMIH010X (L585). **Expected:
+  HAP530_HV.** Runbook step 1 confirms it.
+- **vmax.** CFG `0x0d` bit 1 tells HV from MV drivers. The steps are
+  50 mV (HV) and 32 mV (MV), and CFG `0x48` takes vmax divided by the step:
+  1900 mV is `0x26` on HV (L1572-1590). HAP530 brackets that write. It
+  sets headroom `0x67` = `0x0a` (500 mV), sets ZX sync (`0x6f` bit 2),
+  clears PTN `0x4a` bit 7 and clears the faults, writes vmax, waits for the
+  play status (`0x0b[1:0]`) to settle, then reverses the two bits
+  (L1616-1695). The source defaults to 5000 mV when the DT has no value
+  (L112). Our driver refuses anything above 1900 mV instead.
+- **LRA period.** Open-loop `TLRA` CFG `0x5c`/`0x5d` is the period / 5 µs:
+  5714 µs is `0x0476` (L3500-3516). RC clock calibration is set to automatic
+  in `0x72[3:2]` (L3853). Stock prefers the bootloader's calibrated period
+  when it is within 20% of the DT's. We start with the DT value.
+- **Shape and brake.** Sine drive (`0x49` = `0x01`). Closed-loop brake,
+  sine (`0x50` = `0x41`). Brake pattern PTN `0x70`-`0x77` =
+  `ff 3f 1f 00 00 00 00 00` (L3906-3927).
+- **Play (direct).**
+  1. Module enable `0x46` = `0x80`.
+  2. Set SWR-ignore in `0x4b` bit 4.
+  3. The vmax sequence.
+  4. Amplitude in PTN `0x26`, 0-255.
+  5. Auto-resonance on (`0x63` bit 7).
+  6. Clear the faults (`0x66` = `0x17`).
+  7. `SPMI_PLAY` `0x4c` = `0x89` (direct source, brake enable, play)
+     (L2079-2110).
+- **Stop.** `0x4c` = `0x09`, so the hardware plays the brake. Poll `0x0b`
+  until idle (about 14 ms), then clear SWR-ignore (L2017-2131). Stock turns
+  the module off (`0x46` = 0) after 1 s idle through runtime PM.
+- **Left out.** The FIFO and its `fifo-empty` interrupt (direct mode needs
+  no interrupt), pattern memory, SDAM and PBS writes, impedance detection
+  (it drives a 10 V square wave, L5492) and the ISC thresholds, which
+  firmware owns. `FORCE_VREG_RDY` (`0x68`) stays 0. The source has no
+  secure-access unlock writes.
+- **Open.** Whether Motorola built the RichTap variant, which changes the
+  `0x68` handling. What `DRV_WF_FMT` bit 4 means in direct mode. The reset
+  values of registers stock never writes (the bootloader may set them). The
+  closed-loop brake uses values the bootloader leaves behind; open-loop
+  brake (mode 0) is the fallback.
+
+## Runbook (not written yet)
+
+Planned order, one step per boot where a step loads something new:
+
+1. **Read-only.** Read the block's revision registers through a
+   kernel-side path, not a whole-map debugfs dump, and confirm the hardware
+   version.
+2. **One short buzz at about 1000 mV** with the module loaded by hand. The
+   node stays `disabled` in the base DT and is enabled by an overlay in
+   `device/leap/overlays/`, and the module is not autoloaded. Announce the
+   buzz first: it is felt in the hand.
+3. **The same buzz at stock's 1900 mV.**
+
+Each step gets Expect/Pass, a stop condition, a rollback and a risk level
+before it runs.
