@@ -510,8 +510,8 @@ still open.
   `fbcli -E key-pressed` was felt, and the on-screen keyboard's taps "feel
   good" (owner).
 
-Left: make `out-leap-haptics` the default RAM image after a normal day on
-it, then fold the image change into the regular build.
+`out-leap-haptics` became the default RAM image on 2026-12-02 (owner's
+go): `bringup/boot` and `bringup/provision` default to it.
 
 ## Runbook (later steps, not written yet)
 

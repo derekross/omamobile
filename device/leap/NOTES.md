@@ -19,7 +19,7 @@ on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap
 
 | Block | Status | Notes |
 | --- | --- | --- |
-| Boot | WIP | RAM-only `fastboot boot` of the kexec chain image (`chainload/pack`), default `out-leap-display/chain-leap`; no slot-B install |
+| Boot | WIP | RAM-only `fastboot boot` of the kexec chain image (`chainload/pack`), default `out-leap-haptics/chain-leap` since 2026-12-02 (`out-leap-display` before); no slot-B install |
 | Storage | testing | UFS, 6 LUNs, 121 partitions; guard leaves only `userdata` (sde36) writable |
 | Display | testing | msm/MDSS, both CSOT NT37707 panels at 8 bpc DSC: inner 1224x2992 (DSI-1), cover 1080x1272 (DSI-2); DPMS powers a panel down; brightness untested; both lit at once until fold state exists |
 | GPU | testing | Adreno 830 (Freedreno, GLES 3.2), one DRM device with the display (`separate_gpu_kms=0`); Hyprland renders on it; needs a Mesa with Freedreno; Vulkan untested |

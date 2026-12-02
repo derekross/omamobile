@@ -12,9 +12,10 @@ set -euo pipefail
 MIN_MV=${MIN_MV:-3700}
 force=0
 [[ ${1:-} == --force-low-battery ]] && { force=1; shift; }
-# The display build (both panels through MDSS) since 2026-11-19; the
+# The haptics build (display plus the PMIH0108 haptics) since 2026-12-02,
+# out-leap-display before it (both panels through MDSS, 2026-11-19); the
 # simpledrm builds are in ~/omamobile-kernel/out.
-image=${1:-${KERNEL_OUT:-$HOME/omamobile-kernel/out-leap-display}/chain-leap/images/boot-chain.img}
+image=${1:-${KERNEL_OUT:-$HOME/omamobile-kernel/out-leap-haptics}/chain-leap/images/boot-chain.img}
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 [[ -f $image ]] || die "no image $image (device/leap/chainload/pack)"
 [[ $(fastboot devices | wc -l) == 1 ]] || die "need exactly one phone in fastboot"

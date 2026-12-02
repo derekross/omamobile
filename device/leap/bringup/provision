@@ -17,7 +17,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
-KERNEL_OUT="${KERNEL_OUT:-$HOME/omamobile-kernel/out-leap-display}"
+KERNEL_OUT="${KERNEL_OUT:-$HOME/omamobile-kernel/out-leap-haptics}"
 img=${1:?usage: provision MODEM_IMAGE}
 opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o ServerAliveInterval=10 -o LogLevel=ERROR)
 ssh=(ssh "${opts[@]}" root@${LEAP_SSH_HOST:-172.16.42.1})
