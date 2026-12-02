@@ -14,7 +14,11 @@ depends=(bash systemd kmod bluez-utils omamobile-keyring linux-firmware-ti)
 # omamobile-sitd-policy: sitd's drop-in checks that start's unit
 # (device/stallion/MODEM-PLAN.md M5, M6).
 provides=(omamobile-device omamobile-modem-policy omamobile-sitd-policy)
-conflicts=(omamobile-device)
+# modem-sit.conf.d/50-stallion.conf's sim = auto is read from a device's
+# defaults from omamobile-modem-sit 0.3.51 on. An older sitd ignores it,
+# stays on the tray's stack and never sees the 10a's eSIM, which is on the
+# second stack (device/stallion/MODEM-PLAN.md U, M6.1).
+conflicts=(omamobile-device 'omamobile-modem-sit<0.3.51')
 backup=(etc/pacman.d/omamobile-mirrorlist etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf
         etc/UPower/UPower.conf.d/50-omamobile-critical.conf)
 install=omamobile-device-stallion.install
