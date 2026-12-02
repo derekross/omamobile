@@ -224,6 +224,10 @@ while getopts "p:o:w:d:fh" opt; do
 done
 shift $((OPTIND - 1))
 [[ $# -eq 1 && -n $PROFILE ]] || { usage >&2; exit 2; }
+# Google's modem service platform as packaged here is the Pixel 10a's; on
+# another device its files may be missing or different.
+[[ $PROFILE != modem-svc || $DEVICE == stallion ]] ||
+  die "$DEVICE: the modem-svc profile is the Pixel 10a's only so far (-d stallion)"
 case $DEVICE in
   cheetah) ;;
   raven) [[ $PROFILE == gnss || $PROFILE == modem ]] || die "raven: gnss and modem profiles only so far" ;;
