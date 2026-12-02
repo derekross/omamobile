@@ -116,7 +116,11 @@ sections below.
    mainline driver; a minimal force-feedback driver, then shell feedback.
 4. A quiet, blanked console in the device package. Done in `omamobile-device-leap` 0.1.13 (2026-12-01).
 5. Mesa with Freedreno through the shared package (#500), and the branch
-   rebased onto upstream.
+   rebased onto upstream. Waiting as of 2026-12-01. The SM8750 stack stays on
+   mrlund/linux-omarchy-mobile (linux-omamobile#115), whose newest tag,
+   `dodge-v3-20261101` (`6cc4b65df`), is already `leap`'s base, so the kernel
+   moves when that fork tags a new base. #500 is still open. Meanwhile the
+   phone runs Arch Linux ARM's Mesa 26.2.7, which ships `msm_dri.so`.
 6. Waydroid on the Adreno 830 (building on #935).
 
 ## Battery, charging and heat (read before a long session)
