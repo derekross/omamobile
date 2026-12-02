@@ -419,6 +419,22 @@ Runbook:
 5. **Afterwards.** Remove the bringup blacklist once the driver is in the
    device package together with the feedbackd tag.
 
+### Step 5, items 1-3 (2026-12-02)
+
+- **Modules.** They went to `/usr/lib/modules/7.3.0-rc6-omamobile-push1-g7f1f1ecdad64`
+  through `bin/omamobile modules-push`, and the running kernel's folder was
+  untouched. The bring-up blacklist file is in place.
+- **First trial boot.** SSH came up at 25 s. The health check that stops
+  the trial dead-man was interrupted, so the dead-man returned the phone to
+  fastboot after about 90 s, as designed.
+- **Second boot** (boot `9e3caf28`, no trial marker left).
+  `7.3.0-rc6-omamobile-push1-g7f1f1ecdad64` is up, with the ADSP, Hyprland
+  and the guard. Only `userdata` is writable, and there is no oops. The
+  node reads `pmic@7/haptics@f000`, status `okay`, compatible
+  `qcom,pmih0108-haptics qcom,spmi-haptics`, 1900000 µV and 5710 µs. The
+  platform device exists and no driver is bound, as the blacklist intends.
+  The leftover trial marker was cleared.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
