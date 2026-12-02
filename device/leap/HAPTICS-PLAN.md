@@ -98,7 +98,37 @@ Offsets are relative to the region named.
   closed-loop brake uses values the bootloader leaves behind; open-loop
   brake (mode 0) is the fallback.
 
-## Runbook (not written yet)
+## Step 1: revision read (read-only, low risk, waits for approval)
+
+[`bringup/haptics-probe/`](bringup/haptics-probe) is a module that finds
+PMIH0108 by its `qcom,pmih0108` node, checks that it is at SPMI sid 7, and
+reads seven bytes through the PMIC's own regmap: the CFG, PTN and HBOOST
+revisions and CFG `0x0d`. It prints them and returns `-ENODEV`, so nothing
+stays loaded. It writes no register. It was built on holodeck as an external
+module against `out-leap-display` with clang r596125 at `W=1`, without
+warnings. `checkpatch --strict` is clean, its vermagic is
+`7.3.0-rc6-omamobile-push1-g74adcc83924d`, and all eight imported symbols
+are in the running kernel's `kallsyms`. The private build is in
+`logs/leap-haptics/probe/` (sha256 prefix `79558f84eefa193e`).
+
+On the running default boot, no reboot:
+
+1. Start the kernel log stream to the laptop.
+2. Copy the module to tmpfs (`/run/omamobile-leap-hap-probe/`) and check
+   its sha256 there.
+3. `insmod` it once. It is expected to fail with "No such device".
+
+- **Expect:** seven `leap_hap_probe:` lines, with `cfg rev2` and
+  `ptn rev2` equal (5 for HAP530_HV, 4 for HAP525_HV).
+- **Pass:** both majors read, equal, and 4 or 5; no SPMI or arbiter error;
+  the ADSP, charging and the display unchanged.
+- **Stop condition:** any read error or SPMI fault. Write down the address
+  and do not retry in this boot.
+- **Rollback:** none needed. Nothing stays loaded and no register is
+  written. The module taints the kernel, as the watchdog module already
+  does on these boots.
+
+## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
 
