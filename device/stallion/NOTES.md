@@ -64,7 +64,7 @@ The M1 kernel (`gfb2060348976`) with the touch fix and the Wi-Fi modules loaded 
 
 ## 2026-11-26: M1 on the phone, our kernel from slot B
 
-[BRINGUP-M1](BRINGUP-M1.md) M1.0 to M1.5, kernel `7.3.0-rc6-omamobile-push1-gfb2060348976`. Full captures are kept outside the repository; only the facts are here.
+[BRINGUP-M1](BRINGUP-M1.md) M1.2 to M1.5, after the owner's one-time return to stock ([Before the port](BRINGUP-M1.md#before-the-port-the-owners-one-time-return-to-stock)), kernel `7.3.0-rc6-omamobile-push1-gfb2060348976`. Full captures are kept outside the repository; only the facts are here.
 
 - **Stock on both slots** [V]: the phone came with another Android build and a locked bootloader. After `fastboot flashing unlock`, `fastboot erase avb_custom_key`, `flash-all.sh` on slot A and two sideloads of the full OTA, both slots run CP4A.261105.040.A1 with bootloader `stallion-17.0-16433847`, and both read `slot-successful` yes and `slot-retry-count` 2.
 - **The SoC package is IPOP** [V] (`ls /proc/device-tree/soc_compatible` on stock: `A0_IPOP`, `A1_IPOP`), as on the 9a: the descriptor's pair stands. `ro.boot.dtbo_idx` is 8 and `ro.boot.hardware.revision` MP1.0, as the factory image predicted.
@@ -128,7 +128,7 @@ From the diff of the two merged MP trees (F/, T/) [V]:
 | `AVB_FOOTERS`, `AVB_ROLLBACK_INDEX`, `AVB_SECURITY_PATCH` | `boot:0x4000000 init_boot:0x800000`, 1793836800, 2026-11-05 | [V] | F/ `vbmeta` chains and the stock footers |
 | `DTBO_SOURCE`, `DTBO_BOARD_ID`, `DTBO_BOARD_REV` | the empty overlay, 0x61306, 0x10000 | [V] | F/ `dtbo.img` entry 8; `ro.boot.dtbo_idx` 8 (M1.2) |
 | `VENDOR_CMDLINE`, `VENDOR_PAGESIZE` | the 9a's line, 0x800 | [V] | T/; F/ headers |
-| `OS_VERSION`, `OS_PATCH_LEVEL` | 17.0.0, 2026-11 | [V] | F/ `init_boot` header; both slots must run this build (M1.0) |
+| `OS_VERSION`, `OS_PATCH_LEVEL` | 17.0.0, 2026-11 | [V] | F/ `init_boot` header; both slots must run this build ([Before the port](BRINGUP-M1.md#before-the-port-the-owners-one-time-return-to-stock)) |
 | `BOOT_IMAGES`, `UFS_RW` | the five boot images; their `_b` names and `userdata` | [V] | F/; stock's `/dev/block/by-name` and `fastboot getvar partition-size` (M1.2) |
 | `INITRAMFS_ROOT_LABEL`, `INITRAMFS_ROOT_MODE` | `omamobile-root`, `ram-rescue` | | M1 only: the init never mounts `userdata` |
 | `PANEL_SIZE` | 1080x2424 | [V] | F/ touch node |
