@@ -31,6 +31,7 @@ on a local branch. Userspace: `device/leap/` and `packages/omamobile-device-leap
 | Battery | testing | gauge and charging through the ADSP (`qcom_battmgr`); 3.2 A on a wall charger |
 | Thermal | testing | passive trips at 70 and 90 C on every CPU and GPU sensor; an 8-thread load holds at 68-71 C |
 | Fold state | no | Motorola's hinge algorithm on the ADSP's sensor domain; parked 2026-12-01, see [SENSORS-PLAN](SENSORS-PLAN.md) |
+| Haptics | testing | PMIH0108 HAP530_HV with Qualcomm's posted `qcom-spmi-haptics` driver (v7, on kernel branch `omamobile-leap-haptics`), driven by feedbackd through the device package's udev rule and `motorola,leap` theme; test image `out-leap-haptics` only, see [HAPTICS-PLAN](HAPTICS-PLAN.md) |
 | Bluetooth, sound, sensors, modem, cameras, NFC, fingerprint, suspend | no | |
 
 ## Phone facts
@@ -113,7 +114,8 @@ sections below.
 2. Screen-off power with the panels really off (the #867 recipe), against
    the 266 mA floor.
 3. Haptics: the PMIC's HV haptics (`qcom,hv-haptics`, PMIH010x) has no
-   mainline driver; a minimal force-feedback driver, then shell feedback.
+   mainline driver; a minimal force-feedback driver, then shell feedback. Done on the test image 2026-12-02 with Qualcomm's posted driver
+   ([HAPTICS-PLAN](HAPTICS-PLAN.md)).
 4. A quiet, blanked console in the device package. Done in `omamobile-device-leap` 0.1.13 (2026-12-01).
 5. Mesa with Freedreno through the shared package (#500), and the branch
    rebased onto upstream. Waiting as of 2026-12-01. The SM8750 stack stays on

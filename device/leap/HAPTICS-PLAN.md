@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # leap: haptics through the PMIC's HV haptics block
 
-Status (2026-12-01, offline). Planning. No driver code and no phone step
-has run yet. The kernel work will use its own branch,
+Status (2026-12-02): **working in the UI** on the haptics test image
+(`out-leap-haptics`, Qualcomm's driver plus the DT node), through
+`omamobile-device-leap` 0.1.15. Open: the boot-order check, making the
+image the default, and the battery-current check. The kernel work will use its own branch,
 `omamobile-leap-haptics`, worktree `~/omamobile-kernel/wt-leap-haptics` and
 output `~/omamobile-kernel/out-leap-haptics`, on top of `leap` (`758985b29`).
 None of the three exists yet.
@@ -461,6 +463,33 @@ package gets a udev rule with `FEEDBACKD_TYPE=vibra` for
 `qcom-spmi-haptics`, and the haptics image becomes the default RAM image
 once a normal day on it has passed. A battery-current check after a buzz is
 still open.
+
+### feedbackd (2026-12-02)
+
+- **0.1.14.** A udev rule tags `qcom-spmi-haptics` with
+  `FEEDBACKD_TYPE=vibra` and `uaccess`, and starts the rescan service
+  (raven's), which stops a running feedbackd when the motor appears. The
+  bring-up blacklist was removed, so the driver autoloads from the DT. With
+  the driver loaded by hand, udev tagged the device, the rescan ran, and
+  feedbackd restarted on the next event.
+- **The default theme's taps** (`button-pressed`, `key-pressed`: a 0.2
+  pattern for 7 ms, about one LRA period) were not felt. Its 150 ms
+  `message-new-instant` was.
+- **0.1.15.** It adds `/usr/share/feedbackd/themes/motorola,leap.json`,
+  which feedbackd picks by the DT compatible and which inherits `default`.
+  Presses are 0.8 for 25 ms, releases a 20 ms rumble. The owner: "feels
+  good for now".
+
+**Roadmap item 3 is done on the test image.** Left:
+
+1. On the next reboot, check that the driver autoloads, the rescan runs
+   and the UI taps work without manual steps.
+2. Make `out-leap-haptics` the default RAM image after a normal day on it.
+   Its initramfs is the old one. The current tree's initramfs is fine for
+   leap now that `UFS_RW="userdata"`.
+3. The battery current after a buzz.
+4. Push the kernel branch (`omamobile-leap-haptics`, two commits) when the
+   owner says so.
 
 ## Runbook (later steps, not written yet)
 
