@@ -18,7 +18,9 @@ IMAGE="${IMAGE:-omamobile-build:24.04}"
 JOBS="${JOBS:-$(nproc)}"
 # No clk_ignore_unused or pd_ignore_unused since 2026-11-17: the board DTS
 # claims the clocks and power the splash and USB need (device/leap/NOTES.md).
-STAGE2_CMDLINE="${STAGE2_CMDLINE:-rdinit=/init panic=10 console=tty0}"
+STAGE2_CMDLINE="${STAGE2_CMDLINE:-rdinit=/init panic=10 console=tty0 mem_sleep_default=s2idle}"
+# mem_sleep_default=s2idle since 2026-12-02: this kernel offers deep (PSCI
+# SYSTEM_SUSPEND) and picked it, but only s2idle is tested (device/leap/NOTES.md).
 # Stage 1 must not enable LPIs: stage 2 needs a clean ITS (dodge-chain).
 STAGE1_CMDLINE="rdinit=/omamobile/init panic=10 irqchip.gicv3_nolpi=1"
 ALPINE_VER=3.24.2
