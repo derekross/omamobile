@@ -571,6 +571,10 @@ grep -q 'omamobile-adsp-battery' "$tip" \
   || fail "tip-modules-overlay must restart adsp-battery"
 grep -q 'mount -t tmpfs' "$tip" \
   || fail "tip-modules-overlay must mount tmpfs for RAM-only extract"
+grep -q 'udevadm trigger --action=add' "$tip" \
+  || fail "tip-modules-overlay must replay udev add for driverless devices"
+grep -q 'modprobe -q qcom-pon' "$tip" \
+  || fail "tip-modules-overlay must load qcom-pon (power key) when its device exists"
 echo "ok - kmod-overlay tip path + tip-modules-overlay present"
 
 # Dual-write installs must use a private bind of / (not only omamobile.*),
