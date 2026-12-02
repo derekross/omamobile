@@ -918,6 +918,18 @@ def samsung_ccs(regs, page=SAMSUNG_CCS_PAGE):
     return view, page
 
 
+def record_stride(offs, sizes, single=None):
+    """The distance between a driver's mode records (their offsets in the
+    mode vector, in order) when it is the same for all and one of sizes,
+    else None; single for a lone record."""
+    if len(offs) < 2:
+        return single
+    stride = offs[1] - offs[0]
+    if stride not in sizes or any(b - a != stride for a, b in zip(offs, offs[1:])):
+        return None
+    return stride
+
+
 def samsung_candidates(emu, chip, rec_size=SAMSUNG_REC_SIZE, name=None):
     """(init, [(record address, mode list)], record size) per driver
     variant; rec_size is one size or a collection of the sizes a part's
@@ -957,10 +969,9 @@ def samsung_candidates(emu, chip, rec_size=SAMSUNG_REC_SIZE, name=None):
             if not recs:
                 continue
             offs = [off for off, _ in recs]
-            stride = offs[1] - offs[0] if len(offs) > 1 else min(sizes)
-            if stride not in sizes or any(b - a != stride for a, b in
-                                          zip(offs, offs[1:])):
-                strides.add(stride)
+            stride = record_stride(offs, sizes, min(sizes))
+            if stride is None:
+                strides.add(offs[1] - offs[0])
                 continue
             first = offs[0] % stride
             out.append((init, [(begin + off - first, [(r, v, 0) for r, v in regs])
@@ -1018,6 +1029,15 @@ def samsung_mode_info(emu, init, rec, regs, part=None):
                 pixel_rate=pixel_rate, fps=fps, rate_hz=rate_hz)
 
 
+def samsung_layout(p, stride):
+    """A part's parameters for records stride bytes apart: with "layouts",
+    the pixel rate's and the link throughput's offsets for that size."""
+    if "layouts" not in p:
+        return p
+    pr_off, link_off = p["layouts"][stride]
+    return dict(p, rec=(stride, pr_off), link_rec=link_off)
+
+
 def build_samsung(hal, part):
     p = SAMSUNG_PARTS[part]
     emu = Emu(hal)
@@ -1033,10 +1053,9 @@ def build_samsung(hal, part):
         die(f"{part}: {len(cands)} drivers with {len(cands[0][1])} modes, can't choose")
     init, recs, stride = cands[0]
     if "layouts" in p:
-        pr_off, link_off = p["layouts"][stride]
-        p = dict(p, rec=(stride, pr_off), link_rec=link_off)
-        print(f"{part.upper()} mode records: {stride} bytes, pixel rate at 0x{pr_off:x}, "
-              f"link throughput at 0x{link_off:x}")
+        p = samsung_layout(p, stride)
+        print(f"{part.upper()} mode records: {stride} bytes, pixel rate at 0x{p['rec'][1]:x}, "
+              f"link throughput at 0x{p['link_rec']:x}")
     n = len(p["reset"])
     if [(r, v) for r, v, _ in init[:n]] != p["reset"]:
         die(f"{part}: the init list doesn't start with the expected soft reset")
@@ -1129,10 +1148,10 @@ def build_imx712(hal):
         die(f"IMX712: {len(found)} drivers with lists, expected one: unknown HAL version")
     init, begin, recs = found[0]
     offs = [off for off, _ in recs]
-    strides = {b - a for a, b in zip(offs, offs[1:])}
-    if len(strides) != 1 or next(iter(strides)) not in IMX712_REC_LAYOUTS:
-        die(f"IMX712 mode records {sorted(strides)} bytes apart: unknown HAL version")
-    rec_size = next(iter(strides))
+    rec_size = record_stride(offs, IMX712_REC_LAYOUTS)
+    if rec_size is None:
+        die(f"IMX712 mode records {sorted({b - a for a, b in zip(offs, offs[1:])})} "
+            "bytes apart: unknown HAL version")
     rate_off = IMX712_REC_LAYOUTS[rec_size]
     print(f"IMX712 mode records: {rec_size} bytes, pixel rate at 0x{rate_off:x}")
     first = offs[0] % rec_size
@@ -1494,6 +1513,20 @@ def _tbz_target(w, pc):
     return pc + 4 * imm
 
 
+def zp_object_layout(loads):
+    """The context object's layout whose fields the PHY function loads
+    through x19: (name, layout) from ZP_LAYOUTS. loads: (kind, base
+    register, offset) of the function's loads."""
+    layouts = [(name, L) for name, L in ZP_LAYOUTS.items() if {
+        ("ldrw", 19, L["link"]), ("ldrx", 19, L["rate"]), ("ldrb", 19, L["cphy"]),
+        ("ldrb", 19, L["ctle_en"]), ("ldrx", 19, L["phy_base"]),
+        ("ldrx", 19, L["link_base"]), ("ldrx", 19, L["device"]),
+        ("ldrb", 19, L["zumapro"])} <= loads]
+    if len(layouts) != 1:
+        die("zumapro PHY function: its object layout differs: unknown HAL version")
+    return layouts[0]
+
+
 def zp_locate(emu):
     """The PHY/link setup function (it reads both settle debug properties)
     and the CTLE defaults block of the caller (it ends where the caller
@@ -1512,14 +1545,7 @@ def zp_locate(emu):
         ld = _ldst_imm(struct.unpack_from("<I", emu.data, a)[0])
         if ld and ld[1] == 19:
             loads.add(ld[:3])
-    layouts = [(name, L) for name, L in ZP_LAYOUTS.items() if {
-        ("ldrw", 19, L["link"]), ("ldrx", 19, L["rate"]), ("ldrb", 19, L["cphy"]),
-        ("ldrb", 19, L["ctle_en"]), ("ldrx", 19, L["phy_base"]),
-        ("ldrx", 19, L["link_base"]), ("ldrx", 19, L["device"]),
-        ("ldrb", 19, L["zumapro"])} <= loads]
-    if len(layouts) != 1:
-        die("zumapro PHY function: its object layout differs: unknown HAL version")
-    name, L = layouts[0]
+    name, L = zp_object_layout(loads)
     print(f"zumapro PHY: object layout of the {name}")
     # The caller's defaults: ldrb wE, [xR, #en]; ldrb wC, [xR, #cphy];
     # cbz wE, T; cbz wC, T (tbz wC, #0, T in the 10a's HAL); T clears the
