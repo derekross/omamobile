@@ -250,6 +250,30 @@ clean `userdata`.
   SSH straight back. So `not attached` with silence on the host means the
   cable, while `default` with `-71` on the host is the unexplained case.
 
+## 2026-12-02: screen-off floor with both panels off
+
+The #867 recipe, parts A to C, on `7.3.0-rc6-omamobile-push1-g7f1f1ecdad64`
+(the haptics image), device-leap 0.1.15, shell 0.2.127.1, omarchy 4.5.0-3.
+A detached unit with a sleep inhibitor waited for the cable to come out,
+turned both panels off through Hyprland DPMS (both read off at the start
+and end of the window), waited 10 minutes and logged the gauge every 15 s
+for 3 minutes. Wi-Fi was associated with power save off. There is no modem
+driver. The battery was at 98% and 22.0 C, discharging throughout.
+
+- **Median 108 mA** (97 to 136 mA, 12 samples). That is down from 266 mA on
+  2026-11-15, when there was no panel driver and the panel stayed
+  powered.
+- 1311 interrupts/s and 1513 context switches/s, with the CPUs 97% idle.
+  The top users: `quickshell` 2.2%, `omamobile-leap-guard` 1.3% (it polls
+  every second, a stopgap for the missing thermal throttling),
+  `voxtype-osd-gtk` 0.7%.
+- Part A: `psci_idle` with WFI and `cpu-sleep-0` in use, `schedutil`. The
+  display, GPU, camera and video power domains are off with the screen off.
+  `mem_sleep` defaults to `deep`. The device package's `sleep.conf` keeps
+  systemd on s2idle, but a raw write to `/sys/power/state` would not.
+- The cable came back with no USB trouble. The private logs are in
+  `logs/leap-power-20261202/`.
+
 ## 2026-11-15: idle-power baseline and Wi-Fi power save
 
 Measured on `7.3.0-rc6-omamobile-push1-g8b5a8faba1b0`, kernel branch `leap`
