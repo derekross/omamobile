@@ -224,6 +224,17 @@ clean `userdata`.
   not known yet. If `reboot-to` doesn't drop USB within about 30 s, check
   its stack (`/proc/<pid>/stack`) before you guess.
 
+- The current tree's initramfs (2026-12-01, `bin/omamobile initramfs` with the
+  active-slot work) packs `etc/omamobile-ufs-rw-slot`. Its init maps the
+  allowlist's `X_b` to the slot the phone runs from. Leap runs stock's
+  bootloader on slot A, so leap's `UFS_RW="boot_b userdata"` would make
+  **`boot_a` writable**: stock's own boot image, the way back. Leap's
+  chain images keep the older initramfs (from `out-leap-display`, which
+  maps nothing) until the descriptor is fixed. The fix is
+  `UFS_RW="userdata"`. Leap writes no boot partition anyway (RAM boot only,
+  and no `CONTRIBUTING` §3.1 entry), and dropping a name only tightens the
+  guard. Not changed yet: it waits for the owner.
+
 ## 2026-11-15: idle-power baseline and Wi-Fi power save
 
 Measured on `7.3.0-rc6-omamobile-push1-g8b5a8faba1b0`, kernel branch `leap`

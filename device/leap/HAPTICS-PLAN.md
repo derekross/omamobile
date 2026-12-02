@@ -375,6 +375,50 @@ Kernel branch `omamobile-leap-haptics` (worktree `wt-leap-haptics`), on
    and play `FF_CONSTANT` and `FF_RUMBLE`.
 4. Add the udev tag for feedbackd.
 
+## Step 5: the new image, then Qualcomm's driver by hand (waits for approval)
+
+Built on holodeck from `wt-leap-haptics` (`7f1f1ecda`) into
+`out-leap-haptics`, release `7.3.0-rc6-omamobile-push1-g7f1f1ecdad64`,
+with `CONFIG_INPUT_QCOM_SPMI_HAPTICS=m` from `device/leap/kernel.config`.
+The DTB has `haptics@f000` set `okay`, with 1900000 µV and 5710 µs.
+
+- **Initramfs.** The initramfs built that night from the current tree came
+  with `etc/omamobile-ufs-rw-slot` (`running`). With it, the guard maps the
+  allowlist's `boot_b` to the slot the phone runs from. Leap runs stock's
+  bootloader on slot A, so that would make **stock's `boot_a` writable**.
+  The image was repacked with the initramfs the phone already runs, from
+  `out-leap-display`, byte-identical and without kernel modules. The new
+  one is kept aside as `initramfs-activeslot-NOT-FOR-LEAP.cpio.lz4`. See
+  NOTES for the fix.
+- **Artifacts** (on the laptop and on holodeck):
+  `out-leap-haptics/chain-leap/images/boot-chain.img` (sha256 prefix
+  `d065e0b933e09478`) and
+  `modules-7.3.0-rc6-omamobile-push1-g7f1f1ecdad64.tar.zst`
+  (`ab8f2665a29f6b17`).
+
+Runbook:
+
+1. **Modules.** Install the tarball into its own new release folder on the
+   phone. The running kernel's folder is untouched.
+2. **Blacklist for the first boot.** Write
+   `/etc/modprobe.d/omamobile-leap-haptics-bringup.conf` with `blacklist
+   qcom_spmi_haptics`, so the DT node is the only new thing at boot.
+3. **Trial boot.** Run `bringup/trial-boot.sh` with the new image, then
+   `trial-check.sh`.
+   - **Expect:** SSH within 150 s, and `/proc/device-tree/.../haptics@f000`
+     present with status `okay`. The driver is not loaded, and there is no
+     new kernel error.
+   - **Stop condition:** the phone returns to fastboot or loses SSH. Then
+     RAM-boot the default image again.
+4. **Guarded play.** Take a status-probe snapshot (rebuilt for the new
+   release) and arm the USB dead-man. Then `modprobe qcom_spmi_haptics` by
+   hand, check the input device, and play one `ff-rumble` buzz (150 ms,
+   50%), announced first. Take the after snapshot and check fresh SSH for
+   90 s.
+   - **Pass:** felt, no fault, the repeater unchanged.
+5. **Afterwards.** Remove the bringup blacklist once the driver is in the
+   device package together with the feedbackd tag.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
