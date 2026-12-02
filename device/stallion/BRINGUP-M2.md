@@ -31,7 +31,7 @@ KERNEL_OUT=~/omamobile-kernel/out-stallion tools/install-phone --device stallion
   --rootfs out/stallion/u3-root/omamobile-rootfs-u3-stallion-aarch64.img.zst --reinstall --dry-run
 ```
 
-`--reinstall` because the phone runs our M1 images from slot B. Then the same without `--dry-run`. `userdata` holds only stock's empty data from M1.0's wipe.
+`--reinstall` because the phone runs our M1 images from slot B. Then the same without `--dry-run`. `userdata` holds only stock's empty data from the wipe before the port ([Before the port](BRINGUP-M1.md#before-the-port-the-owners-one-time-return-to-stock)).
 
 `build-u3-root` masks `omamobile-stallion-graphics.service` in the test image. That unit loads the GPU, display, haptics, torch, gauge, Bluetooth, NFC and Wi-Fi drivers, none of which has run on this phone, so the first Arch boot tests the root alone.
 
@@ -141,7 +141,7 @@ The first seven ran on 2026-11-27 (results below). The 9a's rules ([tegu SLEEP-P
 
 Kernel `7.3.0-rc6-omamobile-push1-gfb2060348976` (M1.1's), initramfs without the RAM-only lines. Test root from `device/stallion/build-u3-root` (Arch Linux ARM base `42a4eeaa…`, `omamobile-device-stallion` 0.1.0, the graphics start masked).
 
-- **Reaching fastboot.** `reboot-to bootloader` from the M1 initramfs was ignored: ABL booted slot B again. Volume Down + Power reached fastboot with slot B at `slot-retry-count` 0 and slot A current, so the install ran as a first install (`--bootloader-slots-match stallion-17.0-16433847`, both slots read on stock in M1.0), not `--reinstall`. Stock didn't boot in between: `nv-backup --check` afterwards reads every NV partition SAME (`devinfo` differs, as after any flash).
+- **Reaching fastboot.** `reboot-to bootloader` from the M1 initramfs was ignored: ABL booted slot B again. Volume Down + Power reached fastboot with slot B at `slot-retry-count` 0 and slot A current, so the install ran as a first install (`--bootloader-slots-match stallion-17.0-16433847`, both slots read on stock before the port), not `--reinstall`. Stock didn't boot in between: `nv-backup --check` afterwards reads every NV partition SAME (`devinfo` differs, as after any flash).
 - **Install.** The dry run printed the five `*_b` flashes, `userdata`, `--set-active=b` and `reboot`; the install did the same (`userdata` 62 s).
 - **First boot.** SSH 8 s after the reboot. `systemctl is-system-running` `running`, no failed units. `/` is `sda34`, ext4, 107.5 G. The guard: exactly `UFS_RW` writable, 56 read-only, `sdb`-`sdd` `ro`, no `/dev/sda`. `usb0` 172.16.42.1/24. `/sys/power/mem_sleep` `[s2idle] deep`. The journal's error lines are the 9a's: six `samsung-pinctrl … irq number not available`, `cma: Failed to reserve 384 MiB`, the initial console, `systemd-gpt-auto-generator`, three `EM: invalid perf. state`, `maxtcpc … Failed to get vbus regulator handle`.
 - **The graphics start, by hand** (`systemctl unmask` and `start`, the kernel log streamed): "up: GPU, display, haptics, torch, gauge 81 %, Bluetooth, NFC"; Wi-Fi skipped (no BCM4383 firmware yet).
