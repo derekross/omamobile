@@ -80,7 +80,10 @@ file /omamobile/initrd $initrd 0644 0 0
 file /omamobile/cmdline $work/cmdline 0644 0 0
 LIST
 
-say "Stage 1 kernel in $CHAIN_OUT (UFS off)"
+# Stage 1 boots on the bootloader's device tree, whose ramoops region is
+# the same one stage 2 uses. Without the RAM pstore backend it leaves the previous boot's
+# record there for stage 2 to read (device/leap/SUSPEND-PLAN.md).
+say "Stage 1 kernel in $CHAIN_OUT (UFS and RAM pstore off)"
 cp "$KERNEL_OUT/.config" "$CHAIN_OUT/.config"
 kb=$(dirname "$KERNEL_DIR")
 docker run --rm --hostname omamobile-build \
@@ -92,7 +95,8 @@ docker run --rm --hostname omamobile-build \
       --set-str INITRAMFS_SOURCE '$work/list' \
       --enable INITRAMFS_COMPRESSION_GZIP \
       --set-str CMDLINE '$STAGE1_CMDLINE' --enable CMDLINE_FORCE \
-      --disable SCSI_UFS_QCOM --disable SCSI_UFSHCD
+      --disable SCSI_UFS_QCOM --disable SCSI_UFSHCD \
+      --disable PSTORE_RAM
     make -s O='$CHAIN_OUT' ARCH=arm64 LLVM=1 olddefconfig
     if grep -q -E '^CONFIG_SCSI_UFS(_QCOM|HCD)=[ym]' '$CHAIN_OUT/.config'; then
       echo 'UFS still enabled in stage 1' >&2; exit 1
