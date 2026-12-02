@@ -58,9 +58,11 @@ The kernel that will be tagged `kernel-2026.11.24` is linux-omamobile's
 `omamobile` at `00860bdedea4`: `kernel-2026.11.15` plus 76 commits. For the
 Pixel 7 Pro the ones that touch shared code are the gs201 memory-interface
 devfreq driver (#279, its node disabled on cheetah), the gs201 CSIS memory
-floor (#293, a no-op without a MIF node), the S2MPG12/13 power meters (#278's
-MFD cells, disabled `power-meter` children on cheetah) and the PCI `dwc`
-gs201 changes; the rest are the zuma MFC (#289, node disabled), the Pixel 7's
+floor (#293, a no-op without a MIF node) and the PCI `dwc` gs201 changes
+(corrected 2026-12-02: this entry also listed the S2MPG12/13 power meters,
+linux-omamobile#278, which are not in `00860bdedea4`: its `sec-common.c` has
+no meter cell and cheetah's device tree no `power-meter` node, so the 7 Pro
+has not booted them); the rest are the zuma MFC (#289, node disabled), the Pixel 7's
 speaker amplifiers and Wi-Fi (#287, #195), the Pixel 9a's fingerprint (#165)
 and device trees for other phones. Its release build,
 `7.3.0-rc6-omamobile-g00860bdedea4` (`bin/omamobile kernel --release` from a
