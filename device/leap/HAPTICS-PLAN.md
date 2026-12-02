@@ -7,7 +7,8 @@ Status (2026-12-02): **working in the UI** on the haptics test image
 image the default, and the battery-current check. The kernel work will use its own branch,
 `omamobile-leap-haptics`, worktree `~/omamobile-kernel/wt-leap-haptics` and
 output `~/omamobile-kernel/out-leap-haptics`, on top of `leap` (`758985b29`).
-None of the three exists yet.
+They exist since 2026-12-01; the branch is published on
+`lutzlstein/linux-omarchy-mobile`.
 
 ## Goalpost (approved 2026-12-01)
 
@@ -488,8 +489,8 @@ still open.
    Its initramfs is the old one. The current tree's initramfs is fine for
    leap now that `UFS_RW="userdata"`.
 3. The battery current after a buzz.
-4. Push the kernel branch (`omamobile-leap-haptics`, two commits) when the
-   owner says so.
+4. Pushed on 2026-12-02: `leap` and `omamobile-leap-haptics` are on
+   [lutzlstein/linux-omarchy-mobile](https://github.com/lutzlstein/linux-omarchy-mobile/tree/omamobile-leap-haptics).
 
 ## Runbook (later steps, not written yet)
 
