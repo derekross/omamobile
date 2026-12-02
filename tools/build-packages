@@ -188,7 +188,11 @@ if ((list)); then
   done
   for name in "${NAMED_ONLY[@]}"; do
     [[ -d packages/$name && " ${dirs[*]} " != *" packages/$name "* ]] || continue
-    echo "named only  packages/$name (stage a release with packages/$name/stage, then name it)"
+    if [[ -x packages/$name/stage ]]; then
+      echo "named only  packages/$name (stage a release with packages/$name/stage, then name it)"
+    else
+      echo "named only  packages/$name (name it to build it)"
+    fi
   done
   exit 0
 fi
