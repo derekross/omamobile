@@ -16,9 +16,16 @@
 # above it. The field is no wider than the screen less a margin, and the
 # pad shrinks before it pushes the field and its line under the status
 # line and the small clock, which starts below the status line on a
-# touch-only lock. Without the setting, without the bridge's file, or in
-# landscape, the lock is laid out exactly as before, so no other phone
-# changes.
+# touch-only lock. Without the setting, without the bridge's file, with a
+# sensor that starts in the upper half of the panel (no room for the pad
+# above it), or in landscape, the lock is laid out exactly as before, so no
+# other phone changes.
+#
+# The fingerprint stack can start after the lock is up, and before it does
+# there is no file (nor its directory) to watch. While the lock is shown
+# without a sensor it looks for the file again every 2 s, as the phone
+# shell's fingerprint plugin does, and is laid out around the sensor once
+# the file is there.
 #
 # Against Omarchy 4.5.0-3, after 0003, 0011, 0014, 0022, 0023 and 0026.
 
@@ -62,10 +69,10 @@ index 35d8f7d..e91b7b6 100644
          textFormat: Text.PlainText
          text: glance.lock && glance.lock.fingerprintConfigured ? "Touch the fingerprint sensor or swipe up" : "Swipe up to unlock"
 diff --git i/shell/plugins/lock/LockView.qml w/shell/plugins/lock/LockView.qml
-index 25ef012..f3d1f31 100644
+index 25ef012..87af89b 100644
 --- i/shell/plugins/lock/LockView.qml
 +++ w/shell/plugins/lock/LockView.qml
-@@ -54,12 +54,51 @@ Item {
+@@ -54,12 +54,53 @@ Item {
    readonly property bool padShown: keypad && (passwordFirst === switchedInput)
    readonly property real inputSwitchReserve: keypad ? Math.round(inputSwitch.implicitWidth + 12) : 0
    readonly property real fieldSideReserve: Math.max(fingerprintReserve, inputSwitchReserve)
@@ -77,9 +84,11 @@ index 25ef012..f3d1f31 100644
 +  // Where the sensor is, from the phone's fingerprint bridge
 +  // (/run/omamobile-fp-ui/state.json: its centre and radius in panel pixels
 +  // and the panel's size), as fractions of the screen's height; -1 when the
-+  // file is missing or makes no sense. Without it the sensor is taken to
-+  // start a third of the way up the screen, as before. Phones differ: the
-+  // Pixel 10a's starts at 68 % of the height, its words and keys went over it.
++  // file is missing or makes no sense. A sensor that starts in the upper
++  // half of the panel makes no sense: the pad above it would have no room.
++  // Without it the sensor is taken to start a third of the way up the
++  // screen, as before. Phones differ: the Pixel 10a's starts at 68 % of the
++  // height, its words and keys went over it.
 +  property real sensorTopFraction: -1
 +  property real sensorBottomFraction: -1
 +  // Read only in portrait, the panel's own orientation.
@@ -104,7 +113,7 @@ index 25ef012..f3d1f31 100644
 +    try { s = JSON.parse(String(text || "")) } catch (e) { s = null }
 +    var num = function(v) { return typeof v === "number" && isFinite(v) }
 +    var ok = !!s && num(s.y) && num(s.r) && num(s.h) && s.h > 0 && s.r > 0
-+      && s.y - s.r > 0 && s.y + s.r < s.h
++      && s.y - s.r >= s.h / 2 && s.y + s.r < s.h
 +    sensorTopFraction = ok ? (s.y - s.r) / s.h : -1
 +    sensorBottomFraction = ok ? (s.y + s.r) / s.h : -1
 +  }
@@ -119,11 +128,12 @@ index 25ef012..f3d1f31 100644
    readonly property int fieldHeight: 67
    readonly property int outlineThickness: 3
    readonly property int fieldFontSize: Math.round(Style.font.heading * 1.125)
-@@ -129,6 +168,15 @@ Item {
+@@ -129,6 +170,31 @@ Item {
      onTriggered: if (root.padShown && root.inputEnabled) root.foldKeyboard()
    }
  
 +  FileView {
++    id: sensorFile
 +    path: root.layoutAroundSensor && root.keypadClearsSensor ? "/run/omamobile-fp-ui/state.json" : ""
 +    watchChanges: true
 +    printErrors: false
@@ -132,10 +142,25 @@ index 25ef012..f3d1f31 100644
 +    onFileChanged: reload()
 +  }
 +
++  // The fingerprint stack can start after the lock is up (at boot, or
++  // started again), and the bridge writes the file only then, into a
++  // directory the stack makes: before that there is nothing to watch. So
++  // while the lock is shown and has no sensor, look for the file again
++  // every 2 s, as the phone shell's fingerprint plugin does; each reload()
++  // sets the watch up again, so the file is followed once it is there.
++  Timer {
++    objectName: "lockSensorRetry"
++    interval: 2000
++    repeat: true
++    triggeredOnStart: true
++    running: sensorFile.path !== "" && root.loadBackground && root.sensorTopFraction < 0
++    onTriggered: sensorFile.reload()
++  }
++
    FileView {
      path: Quickshell.env("HOME") + "/.local/state/omarchy/toggles/credential-password"
      watchChanges: true
-@@ -251,6 +299,7 @@ Item {
+@@ -251,6 +317,7 @@ Item {
  
      Keypad {
        id: numberPad
@@ -143,7 +168,7 @@ index 25ef012..f3d1f31 100644
        visible: root.padShown && root.pinVisible
        opacity: root.pinOpacity
        enabled: root.inputEnabled && !root.authenticatingPassword
-@@ -259,7 +308,7 @@ Item {
+@@ -259,7 +326,7 @@ Item {
        anchors.bottomMargin: root.keypadBottomMargin
        // what is left above it for the field, the line over it and a margin
        maxHeight: parent.height - root.keypadBottomMargin - root.fieldHeight - Style.space(40)
@@ -152,7 +177,7 @@ index 25ef012..f3d1f31 100644
        onDigit: function(value) {
          root.wakeRequested()
          if (root.failureMessage.length > 0) root.clearFailureRequested()
-@@ -278,6 +327,7 @@ Item {
+@@ -278,6 +345,7 @@ Item {
  
      BorderSurface {
        id: inputField
@@ -160,7 +185,7 @@ index 25ef012..f3d1f31 100644
        visible: root.pinVisible
        opacity: root.pinOpacity
        width: root.fieldWidth
-@@ -465,7 +515,8 @@ Item {
+@@ -465,7 +533,8 @@ Item {
      }
  
      // Touch-only devices (phones): "Emergency call", under the number pad
@@ -170,7 +195,7 @@ index 25ef012..f3d1f31 100644
      // to show what an emergency call can do on this phone, over the lock;
      // the lock itself stays as it is. Without that plugin the call does
      // nothing.
-@@ -475,8 +526,9 @@ Item {
+@@ -475,8 +544,9 @@ Item {
        visible: root.keypad && root.pinVisible
        opacity: root.pinOpacity
        anchors.horizontalCenter: parent.horizontalCenter

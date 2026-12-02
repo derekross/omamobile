@@ -1018,7 +1018,6 @@ Item {
       compare(one("lockGlanceMedia").visible, false)
       compare(one("lockPinMedia").visible, false)
     }
-  
 
     // Patch 0038: a phone that asks for it (OMAMOBILE_LOCK_AROUND_SENSOR=1)
     // has the PIN view laid out around the bridge's sensor, here on the
@@ -1082,6 +1081,54 @@ Item {
       setSensor("not json")
       settle()
       compare(harness.view.sensorKnown, false, "a file that makes no sense is no file")
+      // A sensor that starts in the upper half would leave the pad no room.
+      setSensor(JSON.stringify({ op: "idle", x: 540, y: 1100, r: 101, w: 1080, h: 2424 }))
+      settle()
+      compare(harness.view.sensorKnown, false, "a sensor in the upper half is refused")
+      compare(harness.view.keypadBottomMargin, Math.round(1040 * 0.34))
+      setSensor(JSON.stringify({ op: "idle", x: 540, y: 1756, r: 101, w: 1080, h: 2424 }))
+      settle()
+      compare(harness.view.sensorKnown, true, "and a sensor in the lower half is read")
+    }
+
+    // The fingerprint stack writes the file after the lock is up (it starts
+    // later at boot): with nothing on disk to watch, no change is signalled,
+    // so the lock finds the file by looking again while it is shown, and
+    // stops looking once it has the sensor.
+    function sensorFileAppears(text) {
+      var files = Quickshell.files
+      files["/run/omamobile-fp-ui/state.json"] = text
+      Quickshell.files = files   // no diskChanged(): nothing was watched
+    }
+    function sensorRetry() {
+      var t = findChild(harness.view, "lockSensorRetry")
+      verify(t, "found lockSensorRetry")
+      return t
+    }
+    function test_a_sensor_file_written_after_the_lock_is_read() {
+      harness.view.loadBackground = true
+      aroundSensor()
+      settle()
+      compare(harness.view.sensorKnown, false, "no file yet")
+      var retry = sensorRetry()
+      verify(retry.running, "the lock looks for the file")
+      sensorFileAppears(JSON.stringify({ op: "idle", x: 540, y: 1756, r: 101, w: 1080, h: 2424 }))
+      tryCompare(harness.view, "sensorKnown", true, 5000, "the layout arrives with the file")
+      compare(harness.view.keypadBottomMargin, 1040 - Math.round(1040 * 1655 / 2424) + Commons.Style.space(16))
+      compare(retry.running, false, "and stops looking")
+    }
+    function test_a_lock_not_shown_does_not_look_for_the_file() {
+      aroundSensor()
+      settle()
+      compare(sensorRetry().running, false, "loadBackground is off: not shown")
+      sensorFileAppears(JSON.stringify({ op: "idle", x: 540, y: 1756, r: 101, w: 1080, h: 2424 }))
+      wait(2500)
+      compare(harness.view.sensorKnown, false)
+    }
+    function test_without_the_setting_the_lock_does_not_look_for_the_file() {
+      harness.view.loadBackground = true
+      settle()
+      compare(sensorRetry().running, false)
     }
   }
 }
