@@ -93,6 +93,9 @@ case $tile in
     # it types into the app in front, sends to an agent, or asks it from
     # the home screen. A direction, not toggle, so a second tap while the
     # probe catches up can't undo the first.
+    if command -v superwhisper >/dev/null 2>&1 && { [ "$(omarchy-default-dictation 2>/dev/null)" = superwhisper ] || ! command -v voxtype >/dev/null 2>&1; }; then
+      if [ "$want" = on ]; then exec superwhisper start; else exec superwhisper stop; fi
+    fi
     if [ "$want" = on ]; then exec omamobile-voice start; else exec omamobile-voice done; fi
     ;;
   *)

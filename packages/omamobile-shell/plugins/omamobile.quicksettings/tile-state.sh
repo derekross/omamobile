@@ -91,10 +91,28 @@ else
   echo "record=none"
 fi
 
-# dictation: the daemon writes idle, recording or transcribing to its state
-# file (state_file = "auto" in Omarchy's voxtype config). A stale file
-# outlives a stopped daemon, so the user service has to be active too.
-if have voxtype; then
+# dictation: the backend is Omarchy's omarchy-default-dictation (voxtype or
+# superwhisper); without it, voxtype wins when present, else superwhisper.
+dict_backend=
+[ -n "$dict_backend" ] || { have omarchy-default-dictation && dict_backend=$(t omarchy-default-dictation 2>/dev/null); }
+if [ "$dict_backend" = superwhisper ] || { [ -z "$dict_backend" ] && ! have voxtype && have superwhisper; }; then
+  # superwhisper: the daemon's status JSON carries the phase.
+  if ! have superwhisper; then
+    echo "dictation=none"
+  elif t systemctl --user is-active --quiet superwhisper.service; then
+    sstate=$(t superwhisper status 2>/dev/null)
+    case "$sstate" in
+      *'"phase":"recording"'*|*'"phase": "recording"'*) echo "dictation=on" ;;
+      *'"phase":"transcribing"'*|*'"phase": "transcribing"'*|*'"phase":"processing"'*|*'"phase": "processing"'*) echo "dictation=busy" ;;
+      *) echo "dictation=off" ;;
+    esac
+  else
+    echo "dictation=down"
+  fi
+elif have voxtype; then
+  # the daemon writes idle, recording or transcribing to its state
+  # file (state_file = "auto" in Omarchy's voxtype config). A stale file
+  # outlives a stopped daemon, so the user service has to be active too.
   if t systemctl --user is-active --quiet voxtype.service; then
     vstate=
     [ -n "${XDG_RUNTIME_DIR:-}" ] && vstate=$(head -n1 "$XDG_RUNTIME_DIR/voxtype/state" 2>/dev/null)
