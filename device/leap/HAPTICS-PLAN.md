@@ -209,6 +209,16 @@ cleared) to see whether the fault goes away. If it does, keep it off for
 direct play. Either way, count only a short circuit or a power-ready fault
 as a stop condition. An auto-resonance error is logged, not fatal.
 
+### Auto-resonance off (2026-12-01)
+
+The driver gained an optional `qcom,auto-res-disable` property, and the
+bring-up module a matching `autores_off` parameter. On the same boot,
+with `vmax_mv=1000 autores_off=1`, the same 150 ms buzz at 50% played with
+**no fault**: the register read clear after the play. There was no SPMI
+error, the modules unloaded cleanly, and the ADSP and Hyprland were
+unchanged. Direct play runs with auto-resonance off from here on. Only a
+short circuit or a power-ready fault counts as a stop condition.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:

@@ -17,6 +17,10 @@ static unsigned int vmax_mv = 1000;
 module_param(vmax_mv, uint, 0444);
 MODULE_PARM_DESC(vmax_mv, "drive voltage limit in mV (driver caps at 1900)");
 
+static bool autores_off;
+module_param(autores_off, bool, 0444);
+MODULE_PARM_DESC(autores_off, "pass qcom,auto-res-disable to the driver");
+
 static struct spmi_device *sdev;
 static struct platform_device *pdev;
 
@@ -29,6 +33,7 @@ static int __init leap_hap_dev_init(void)
 		PROPERTY_ENTRY_U32("qcom,vmax-mv", vmax_mv),
 		PROPERTY_ENTRY_U32("qcom,lra-period-us", 5714),
 		PROPERTY_ENTRY_U8_ARRAY("qcom,brake-pattern", brake),
+		{ },	/* qcom,auto-res-disable, if asked for */
 		{ }
 	};
 	struct platform_device_info info = {
@@ -38,6 +43,9 @@ static int __init leap_hap_dev_init(void)
 	};
 	struct device_node *np;
 	u32 sid;
+
+	if (autores_off)
+		props[4] = PROPERTY_ENTRY_BOOL("qcom,auto-res-disable");
 
 	np = of_find_compatible_node(NULL, NULL, "qcom,pmih0108");
 	if (!np)
