@@ -64,6 +64,10 @@ package() {
     "$pkgdir/usr/lib/udev/rules.d/72-omamobile-feedbackd.rules"
   install -Dm644 "$startdir/omamobile-feedbackd-rescan.service" \
     "$pkgdir/usr/lib/systemd/system/omamobile-feedbackd-rescan.service"
+  # The default theme's 7 ms taps are too faint for this LRA; feedbackd
+  # picks this theme by the DT compatible and inherits the rest from default
+  install -Dm644 "$startdir/feedbackd-theme-motorola-leap.json" \
+    "$pkgdir/usr/share/feedbackd/themes/motorola,leap.json"
   install -Dm644 "$startdir/omamobile-mirrorlist" \
     "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
   install -Dm644 "$startdir/LICENSE" \

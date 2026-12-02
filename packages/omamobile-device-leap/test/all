@@ -24,3 +24,6 @@ grep -q 'ENV{SYSTEMD_WANTS}+="omamobile-feedbackd-rescan.service"' 72-omamobile-
 grep -qx 'ExecStart=-/usr/bin/pkill -x feedbackd' omamobile-feedbackd-rescan.service
 grep -q '72-omamobile-feedbackd.rules' PKGBUILD
 echo ok haptics
+python3 -c 'import json,sys; t=json.load(open("feedbackd-theme-motorola-leap.json")); sys.exit(t["parent-theme"]!="default")'
+grep -q 'themes/motorola,leap.json' PKGBUILD
+echo ok feedbackd-theme
