@@ -1191,8 +1191,15 @@ The device package no longer blacklists `msm`; the session uses the GPU when
   then the compile on the phone). The script itself has not been run end to
   end.
 - After a power cycle the phone starts stock Android, which finds a foreign
-  `userdata`. What it does then (prompt or silent factory reset) has not been
-  tried.
+  `userdata`. Tried on 2026-12-01 after a plain `systemctl reboot` from
+  Linux, unplugged. The unlocked-bootloader warning and the Moto logo
+  showed, then the recovery screen offering "Try again" or "Factory data
+  reset". It waited there and wiped nothing on its own. Neither option was
+  picked. Vol Down + Power reached fastboot, and the default image booted
+  Linux with ext4 clean. All six NV partitions, `persist` included, still
+  matched `leap-backup-20261130b-nv`: this stock attempt stopped before it
+  wrote any of them. So on this phone stock can be used only after `userdata`
+  and `metadata` are erased, which loses the Linux root.
 - The USB link through a hub was lossy (about 4.5 MB/s, dropped SSH
   sessions). Fastboot transfers were unaffected.
 - No `CONTRIBUTING.md` §3.1 entry exists for this phone: no boot partition
