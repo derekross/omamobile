@@ -128,3 +128,29 @@ Two cheap tests tell them apart without a kernel build:
 
 Every orderly reboot on this kernel still hangs in `msm_kms_shutdown`, so
 `reboot-to` needs a sysrq `b` behind it until that is fixed.
+
+### The RAM does not survive a reset; pstore is out (2026-12-02)
+
+Stage 2 was booted with `initcall_blacklist=ramoops_init` (image `eccf1aba`),
+so nothing in Linux touched `0xae000000`, and the region was read raw
+through `/dev/mem` (32-bit aligned reads; byte reads take a bus error on
+the device mapping). On a ramoops boot that read shows the live console
+record (`DBGC` at `0x20000`), so the method works.
+
+- **Cold reset** (sysrq `b`, reboot mode `cold`, PSCI `SYSTEM_RESET`): the
+  marker written before it was gone. 93 % of the region read zero and the
+  rest was sparse one- and two-bit noise, the pattern of DRAM left
+  unrefreshed, not text.
+- **Warm reset** (`echo warm > /sys/kernel/reboot/mode`, then sysrq `b`,
+  so PSCI `SYSTEM_RESET2`): the phone froze on its last frame, off the
+  network, and did not reset itself in 8 minutes. Vol Down + Power got it
+  to fastboot. After that hard reset the region was almost all zero again
+  (721 nonzero bytes against 27,221, the 313 that matched most likely
+  stuck bits).
+
+So on leap the RAM is lost on the reset Linux can do, and the warm reset
+that would keep it hangs, most likely the same hang as a panic's restart.
+pstore will not record the `platform` failure. The next step finds the
+failing callback by elimination instead: unbind or blacklist driver groups
+that have `suspend_late`/`suspend_noirq` callbacks and rerun
+`pm_test=platform`, with the bootloader request written first.
