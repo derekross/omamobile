@@ -1335,7 +1335,7 @@ m=plugins/omamobile.mobilenetwork/MobileNetwork.qml
 python3 -c 'import json; assert {"id": "omamobile.mobilenetwork"} in json.load(open("profile/shell.json"))["plugins"]' \
   || fail "new users get the Mobile network page"
 grep -c 'add_plugin omamobile.mobilenetwork' bin/omamobile-setup-user >/dev/null || fail "existing users get the Mobile network page"
-grep -c '"setup.mobile-network".*"when":"test -x \\/usr\\/lib\\/omamobile-sit\\/omamobile-sit-config".*summon omamobile.mobilenetwork' bin/omamobile-setup-user >/dev/null ||
+grep -c '"setup.mobile-network".*"when":"test -x \\/usr\\/lib\\/omamobile-sit\\/omamobile-sit-config || command -v mmcli >\\/dev\\/null".*summon omamobile.mobilenetwork' bin/omamobile-setup-user >/dev/null ||
   fail "Setup > Mobile network opens the page, only with the modem stack"
 grep -c '"omarchy-shell", "shell", "summon", "omamobile.mobilenetwork", "{}"' plugins/omamobile.quicksettings/QuickSettings.qml >/dev/null ||
   fail "the Mobile data tile's chevron opens the page"

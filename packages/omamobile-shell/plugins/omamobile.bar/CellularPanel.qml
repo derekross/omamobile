@@ -63,6 +63,7 @@ Panel {
     if (!present) return "No modem"
     var sim = modem.sim || {}
     if (sim.state === "absent") return "No SIM"
+    if (sim.state === "puk") return "SIM PUK required"
     if (sim.state === "locked" || sim.state === "pin") return "SIM locked"
     if (radioOff) return "Airplane mode"
     if (!registered) return "Searching"
@@ -236,6 +237,35 @@ Panel {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             onToggled: root.setData(!root.dataOn)
+          }
+        }
+
+        // ---------- Unlock SIM ----------
+        Rectangle {
+          id: unlockBtn
+          visible: root.present && !!root.modem.sim && root.modem.sim.unlockable === true && (root.modem.sim.state === "pin" || root.modem.sim.state === "puk")
+          width: parent.width
+          height: Style.space(40)
+          radius: Style.space(10)
+          color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.14)
+
+          Text {
+            anchors.centerIn: parent
+            text: "Unlock SIM"
+            textFormat: Text.PlainText
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+              root.close()
+              Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.mobilenetwork", "{}"])
+            }
           }
         }
 
