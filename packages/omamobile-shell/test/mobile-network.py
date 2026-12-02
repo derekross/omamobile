@@ -141,5 +141,57 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.run_tool('modem', 'restart').returncode, 2)
 
 
+class DescribeMm(unittest.TestCase):
+    def mm(self, **over):
+        base = dict(State=10, StateFailedReason=0, AccessTechnologies=(1 << 14), UnlockRequired=1,
+                    Sim='/', SimOperatorName='', RegistrationState=1, OperatorName='Example',
+                    OperatorCode='00101', PrimaryPort='wwan0qmi0', SignalQuality=(70, True))
+        base.update(over)
+        return base
+
+    def test_registered_lte(self):
+        v = mn.describe_mm(self.mm(), {'device': 'wwan0qmi0', 'active': True, 'apn': ''})
+        self.assertEqual((v['installed'], v['running'], v['stage']), (True, True, 'running'))
+        self.assertEqual((v['carrier'], v['registration'], v['tech'], v['signal']), ('Example', 'home', 'LTE', 70))
+        self.assertEqual(v['sim'], dict(state='ready', pin_lock='off'))
+        self.assertEqual(v['data'], dict(enabled=True, up=False, available=True))
+        self.assertEqual(v['roaming'], dict(now=False, allowed=True))
+        self.assertEqual(v['apn']['source'], 'auto')
+        self.assertEqual(v['apn']['configured'], 'auto')
+
+    def test_roaming(self):
+        v = mn.describe_mm(self.mm(RegistrationState=5), {'active': False, 'home_only': True})
+        self.assertEqual((v['registration'], v['roaming']['now']), ('roaming', True))
+        self.assertEqual(v['roaming']['allowed'], False)
+
+    def test_sim_locked(self):
+        v = mn.describe_mm(self.mm(State=2, UnlockRequired=2, RegistrationState=0), {})
+        self.assertEqual(v['stage'], 'locked')
+        self.assertEqual(v['sim'], dict(state='locked', pin_lock='on'))
+        self.assertEqual(v['carrier'], '')
+
+    def test_no_sim(self):
+        v = mn.describe_mm(self.mm(StateFailedReason=2, State=-1, RegistrationState=0), {})
+        self.assertEqual(v['sim'], dict(state='absent', pin_lock='off'))
+        self.assertEqual(v['stage'], 'running')
+
+    def test_connected_data(self):
+        v = mn.describe_mm(self.mm(State=11), {'active': True})
+        self.assertEqual(v['data'], dict(enabled=True, up=True, available=True))
+
+    def test_apn_configured(self):
+        v = mn.describe_mm(self.mm(), {'device': 'wwan0qmi0', 'active': True, 'apn': 'internet.example'})
+        self.assertEqual(v['apn']['in_use'], 'internet.example')
+        self.assertEqual(v['apn']['source'], 'configured')
+        self.assertEqual(v['apn']['configured'], 'internet.example')
+
+    def test_numeric_carrier_code_stays_out(self):
+        v = mn.describe_mm(self.mm(OperatorName='00101'), {})
+        self.assertEqual(v['carrier'], '')
+
+    def test_signal_not_recent_is_minus_one(self):
+        v = mn.describe_mm(self.mm(SignalQuality=(70, False)), {})
+        self.assertEqual(v['signal'], -1)
+
 if __name__ == '__main__':
     unittest.main()
