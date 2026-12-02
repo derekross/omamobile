@@ -137,5 +137,6 @@ pass "a split package never installs itself (hyprpm's depends = hyprland) from a
 grep -c -- '-v "$ROOT/tools/lib/alarm-deps.sh:/alarm-deps.sh:ro"' tools/build-packages >/dev/null || fail "the container gets tools/lib/alarm-deps.sh"
 grep -c '^      alarm_install_deps <<<"\$info"$' tools/build-packages >/dev/null || fail "and installs a package's dependencies with it"
 grep -c 'pacman -Sp ' tools/build-packages >/dev/null && fail "tools/build-packages no longer resolves dependencies with pacman -Sp"
-grep -qxF 'NAMED_ONLY=(linux-omamobile)' tools/build-packages || fail "omamobile-install-link is in the default build again"
+named_only=$(grep -m1 '^NAMED_ONLY=(' tools/build-packages) || fail "tools/build-packages has a NAMED_ONLY list"
+[[ $named_only != *omamobile-install-link* ]] || fail "omamobile-install-link is in the default build again"
 pass "tools/build-packages installs dependencies through it, and builds omamobile-install-link by default"
