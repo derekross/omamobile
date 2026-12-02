@@ -243,6 +243,52 @@ every later buzz runs under a USB dead-man. The phone also gets a read of
 the repeater's registers through the probe path, before and after the play,
 and a fresh-SSH check after it.
 
+## Step 3: calibrated period, repeater snapshot, one guarded buzz (waits for approval)
+
+[`bringup/haptics-probe/leap_hap_status.c`](bringup/haptics-probe/leap_hap_status.c)
+does two things and then refuses to stay loaded. The private build is in
+`logs/leap-haptics/status/` (sha256 prefix `c34ec9e038264121`); `W=1` and
+`checkpatch --strict` are clean, and all imported symbols are in the
+running kernel.
+
+- **Repeater snapshot (reads only).** The eUSB2 repeater at `0xfd00`:
+  status `0x08` (bit 7 `RPTR_OK`), enable `0x46`, the 19.2 MHz clock force
+  `0xe8`/`0xed`, and tuning `0x50`-`0x5b`. The offsets are those of
+  mainline's `phy-qcom-eusb2-repeater.c`, which drives it as
+  `qcom,pm8550b-eusb2-repeater`. Each line carries a `tag=` label.
+- **Closed-loop LRA period (`tlra=1`).** As stock does at probe
+  (L1281-1430): read the RC clock mode in `0x72[3:2]`, then
+  `CAL_TLRA_CL_STS`, `TLRA_CL_ERR_STS` and `LAST_GOOD_TLRA_CL_STS` through
+  the status selector (write `0x71`/`0x70`, read `0x09`/`0x0a`). The
+  selector is the only register written, and its old value is put back. The
+  period is computed with stock's formulas. With auto RC clock calibration
+  and auto-resonance done, that is last_good² × 833.333 ps / cal.
+
+On the running boot, with the kernel log streaming:
+
+1. **Status probe:** `insmod leap_hap_status.ko tlra=1 tag=before`.
+   - **Expect:** one repeater line with `08=` bit 7 set, then the raw
+     calibration values and a period.
+   - **Pass:** the values read, and the period is within 20% of 5714 µs
+     (stock's rule) or plainly reported.
+2. **USB dead-man:** `systemd-run --on-active=120
+   /usr/local/bin/reboot-to bootloader`. If fresh SSH fails after the
+   buzz, the phone goes to fastboot on its own and is RAM-booted again.
+3. **One buzz:** load the driver as in step 2 (`vmax_mv=1000`,
+   auto-resonance on), then `ff-rumble --ms 150 --strength 50`. Announce it
+   first.
+4. **Snapshot after:** unload the modules, then `insmod leap_hap_status.ko
+   tag=after`. Check fresh SSH a few times over two minutes, then stop the
+   dead-man.
+
+- **Pass:** felt, no short-circuit or power fault, the repeater lines equal
+  before and after, and fresh SSH all through.
+- **Stop condition:** a changed repeater status, lost SSH (the dead-man
+  takes over), or a short-circuit or power fault.
+
+If the period differs from 5714 µs, the driver change (write the
+calibrated period, as stock does) is a separate step.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
