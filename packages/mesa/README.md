@@ -2,7 +2,9 @@
 # mesa (Omamobile build)
 
 Arch Linux's Mesa 26.2.4 package, rebuilt for the Pixel 7 Pro and the
-Pixel 6 and 6 Pro, with additional Pixel 9a Mali-G715 support. Mali-G710
+Pixel 6 and 6 Pro, with additional Pixel 9a Mali-G715 support, plus Qualcomm
+Adreno support (freedreno Gallium and Turnip Vulkan) for the Samsung Galaxy S20
+FE (r8q), Pixel 4 / 4 XL (flame / coral), and OnePlus 6 (enchilada). Mali-G710
 (gs201) and Mali-G78 (gs101, with upstream's G68 next to it) are added to
 Panfrost's model table. Without an entry, Mesa
 rejects the GPU (for the G710 even when Panthor is loaded): the Gallium
@@ -26,14 +28,14 @@ driver bails out on an unknown model, and PanVK returns
 
 - The patches above.
 - `arch=(aarch64)`.
-- Only drivers this phone can use:
-  - Gallium `panfrost` (which brings `kmsro`), `llvmpipe`, `softpipe` and `zink`.
-  - Vulkan `panfrost` (PanVK).
+- Only drivers these devices can use:
+  - Gallium `panfrost` + `freedreno` (which brings `kmsro`), `llvmpipe`, `softpipe` and `zink`.
+  - Vulkan `panfrost` (PanVK) and `freedreno` (Turnip).
   - The `device-select` and `anti-lag` layers.
-- Only three split packages: `mesa`, `vulkan-panfrost` and
-  `vulkan-mesa-implicit-layers` (which `vulkan-panfrost` depends on).
-- `pkgrel=1.4`. makepkg only accepts `integer[.integer]`, so the Omamobile
-  marker is in Mesa's version string instead: `26.2.4-arch1.1.4.omamobile4`.
+- Four split packages: `mesa`, `vulkan-panfrost`, `vulkan-freedreno`, and
+  `vulkan-mesa-implicit-layers`.
+- `pkgrel=2.0`. makepkg only accepts `integer[.integer]`, so the Omamobile
+  marker is in Mesa's version string instead: `26.2.4-arch1.2.0.omamobile5`.
   That string shows up in `GL_VERSION` and in the `libgallium-*.so` file name.
 
 The other ALARM split packages (`vulkan-swrast`, `opencl-mesa` and so on)
