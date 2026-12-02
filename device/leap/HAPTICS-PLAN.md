@@ -128,6 +128,63 @@ On the running default boot, no reboot:
   written. The module taints the kernel, as the watchdog module already
   does on these boots.
 
+### Step 1 result (2026-12-01)
+
+**Passed** on `7.3.0-rc6-omamobile-push1-g74adcc83924d`, boot `c32d3e67`.
+CFG and PTN both read minor `0x01` and major `0x05`, so the block is
+**HAP530_HV**. CFG `0x0d` reads `0x03`: bit 1 is set, so it is the HV driver
+with 50 mV steps, and 1900 mV is `0x26`. HBOOST reads 1.1. There was no SPMI
+error, nothing stayed loaded, and the ADSP, charging and Hyprland were
+unchanged.
+
+## Step 2: the driver, one buzz at 1000 mV (high risk, waits for approval)
+
+The driver is `drivers/input/misc/qcom-pmih0108-haptics.c` on kernel
+branch `omamobile-leap-haptics` (commit `d30bb0d24`, worktree
+`~/omamobile-kernel/wt-leap-haptics`), following the register path above.
+
+- **Probe.** It refuses a missing vmax or one above 1900 mV, and any
+  revision other than major 5. It writes the RC clock calibration mode, the
+  open-loop LRA period, sine drive, the closed-loop brake and FIFO hold off.
+  It does not write the enable bit or play.
+- **Play.** The play sequence (enable, vmax, brake samples, amplitude,
+  auto-resonance, `0x89`) runs from a work item for each `FF_RUMBLE`
+  effect.
+- **Stop.** `0x09` plays the brake. It then waits for the power interface,
+  reads the fault status, and clears the enable bit.
+
+[`bringup/haptics-dev/`](bringup/haptics-dev) creates the platform device
+under the PMIC's SPMI device, with the DT node's properties (`vmax_mv`
+defaults to 1000), so no DT change or new image is needed. Both modules
+were built on holodeck against `out-leap-display` at `W=1` without
+warnings. `checkpatch --strict` is clean and the vermagic matches. Every
+imported symbol is in the running kernel except `input_ff_create_memless`,
+which is the stock module `ff-memless.ko`. Private builds are in
+`logs/leap-haptics/drv/`.
+
+On the running default boot:
+
+1. Start the kernel log stream. Copy both modules to tmpfs and check their
+   sha256.
+2. Run `modprobe ff-memless`, then `insmod qcom-pmih0108-haptics.ko`, then
+   `insmod leap_hap_dev.ko vmax_mv=1000`.
+   - **Expect:** `HAP530 rev 5, vmax 1000 mV (code 0x14, 50 mV steps),
+     LRA 5714 us` and a new input device `pmih0108-haptics`.
+3. Check that udev gave it no `FEEDBACKD_TYPE`, so feedbackd will not play
+   on it.
+4. **Announce, then buzz once:** `ff-rumble --name pmih0108-haptics --ms
+   150 --strength 50`.
+   - **Pass:** one short buzz felt, then silence. No fault-status warning,
+     no "stuck" warning, no SPMI error. The ADSP, charging and the display
+     are unchanged.
+5. Run `rmmod leap_hap_dev`, then `rmmod qcom_pmih0108_haptics`.
+
+- **Stop condition:** a buzz that doesn't stop, a fault-status or stuck
+  warning, an SPMI error, or a lost gauge or SSH.
+- **Rollback for a buzz that doesn't stop:** `rmmod leap_hap_dev`. Its
+  unbind clears play and the enable bit. If that fails, write `0x00` to
+  CFG `0x4c` and `0x46` with a one-off module, or reboot.
+
 ## Runbook (later steps, not written yet)
 
 Planned order, one step per boot where a step loads something new:
