@@ -18,7 +18,7 @@ makedepends=(make)
 source=("$pkgname-$pkgver.tar.gz::https://github.com/linux-msm/rmtfs/archive/refs/tags/v$pkgver.tar.gz"
         rmtfs.service)
 sha256sums=('4b6c398806a1046e2256a685d592833de0f37b7245b8adc4797e1791f0e117ee'
-            'SKIP')
+            '16b267c7bde50e3ca641b8431955c890c2e3c545a8aa6f5520560a6b2564e352')
 
 build() {
   make -C "$pkgname-$pkgver" prefix=/usr

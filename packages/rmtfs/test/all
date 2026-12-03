@@ -47,9 +47,15 @@ grep -q 'qcom_rmtfs_mem' rmtfs.service \
   && fail "rmtfs.service conditions on the rproc shared-memory device" \
   || pass "no rproc shared-memory condition"
 
+grep -qE '^ExecStartPre=.*/sys/class/block/.*ro' rmtfs.service \
+  && pass "rmtfs.service checks block devices under /var/lib/rmtfs are ro=1 before start" \
+  || fail "rmtfs.service must verify linked block devices read ro=1 in ExecStartPre"
+
 # Upstream's remoteproc units must not be shipped by the package.
-grep -q 'rmtfs-dir' PKGBUILD && grep -q 'make -C "$pkgname-$pkgver" .*install' PKGBUILD \
-  && fail "package() must not run upstream's make install (ships -s units)" \
-  || pass "package() installs the binary and unit by hand"
+if grep -E '^[[:space:]]*[^#]' PKGBUILD | grep -qE '(^|[[:space:]])make([[:space:]]+.*)?[[:space:]]install([[:space:]]|$)'; then
+  fail "package() must not run upstream's make install (ships -s units)"
+else
+  pass "package() installs the binary and unit by hand"
+fi
 
 test "$fails" -eq 0
