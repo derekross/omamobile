@@ -28,3 +28,9 @@ install -Dm644 "$(dirname -- "${BASH_SOURCE[0]}")/version" \
 install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mirrorlist"
 install -Dm644 device.conf "$destination/usr/share/omamobile/device.conf"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-dipper/LICENSE"
+
+install -Dm644 "vendor/alsa/ucm2/conf.d/sdm845/Xiaomi Mi 8.conf" "$destination/usr/share/alsa/ucm2/conf.d/sdm845/Xiaomi Mi 8.conf"
+
+install -Dm644 "vendor/alsa/ucm2/Xiaomi/dipper/HiFi.conf" "$destination/usr/share/alsa/ucm2/Xiaomi/dipper/HiFi.conf"
+
+install -Dm644 "vendor/alsa/GPL-2.0" "$destination/usr/share/licenses/omamobile-device-dipper/GPL-2.0"
