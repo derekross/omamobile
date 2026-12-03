@@ -102,3 +102,81 @@ s0=$SECONDS; kill -TERM "$p"; rc=0; wait "$p" || rc=$?
 [[ $(cat "$t/out") == "tactus runs" ]] && ((SECONDS - s0 < 3)) || fail "a signal to omamobile-osk stops Tactus, and nothing follows: $(cat "$t/out") (status $rc)"
 fake tactus 'echo "tactus runs"'
 pass "a Tactus that fails at its start is followed by squeekboard; one that quits, runs on or is stopped is not"
+
+# squeekboard that crashes is started again (#1142); one that ends on its own, or is stopped, is not.
+# The wait before a new start is 0 s here, so the cases run at once.
+rm -f "$H/.config/omamobile/keyboard"
+EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=0)
+cat >"$F/squeekboard" <<'EOS'
+n=0; [[ ! -e $T/n ]] || read -r n <"$T/n"
+echo $((n + 1)) >"$T/n"
+echo run >>"$T/runs"
+if ((n < ${CRASHES:-0})); then kill -"${CRASH_SIG:-ABRT}" $$; fi
+echo "squeekboard runs"
+exit "${END_STATUS:-0}"
+EOS
+chmod +x "$F/squeekboard"
+reset_runs() { rm -f "$t/n" "$t/runs" "$t/sig"; }
+runs() { grep -c run "$t/runs" 2>/dev/null || true; }
+
+reset_runs; EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=0 CRASHES=2)
+out=$(osk 2>"$t/err")
+[[ $out == "squeekboard runs" && $(runs) == 3 && $(grep -c 'squeekboard crashed (status 134), starting it again in 0s' "$t/err") == 2 ]] \
+  || fail "two crashes (SIGABRT) are followed by a working squeekboard: $out / runs $(runs) / $(cat "$t/err")"
+reset_runs; EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=0 CRASHES=1 CRASH_SIG=SEGV)
+out=$(osk 2>"$t/err")
+[[ $out == "squeekboard runs" && $(runs) == 2 ]] || fail "a SIGSEGV is followed too: $out / runs $(runs)"
+reset_runs; EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=0 CRASHES=1 CRASH_SIG=KILL)
+out=$(osk 2>"$t/err")
+[[ $out == "squeekboard runs" && $(runs) == 2 ]] && grep -c 'status 137' "$t/err" >/dev/null \
+  || fail "a SIGKILL (the kernel out of memory) is followed: $out / runs $(runs)"
+
+reset_runs; EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=0 END_STATUS=1)
+rc=0; out=$(osk 2>"$t/err") || rc=$?
+[[ $rc == 1 && $(runs) == 1 ]] || fail "an error of its own is not followed, and its status is kept: status $rc, runs $(runs)"
+reset_runs; EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=0 CRASHES=1 CRASH_SIG=TERM)
+rc=0; out=$(osk 2>"$t/err") || rc=$?
+[[ $rc == 143 && $(runs) == 1 ]] || fail "a stop by SIGTERM from elsewhere (a change of keyboard) is not followed: status $rc, runs $(runs)"
+reset_runs; EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=0)
+out=$(osk 2>"$t/err")
+[[ $out == "squeekboard runs" && $(runs) == 1 && ! -s $t/err ]] || fail "a squeekboard that works is started once, in silence: $out / runs $(runs)"
+
+# A signal to omamobile-osk reaches the running squeekboard and nothing follows it
+cat >"$F/squeekboard" <<'EOS'
+trap 'echo got-term >>"$T/sig"; exit 0' TERM
+echo run >>"$T/runs"
+sleep 5 & wait
+EOS
+reset_runs; EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=0)
+env -i HOME="$H" T="$t" PATH="$F" "${EXTRA[@]}" bash bin/omamobile-osk >"$t/out" 2>"$t/err" & p=$!
+for _ in $(seq 50); do [[ -e $t/runs ]] && break; sleep 0.1; done
+s0=$SECONDS; kill -TERM "$p"; rc=0; wait "$p" || rc=$?
+[[ $rc == 0 && $(runs) == 1 && $(cat "$t/sig" 2>/dev/null) == got-term ]] && ((SECONDS - s0 < 3)) && [[ ! -s $t/err ]] \
+  || fail "a signal to omamobile-osk stops squeekboard and ends it: status $rc, runs $(runs), sig $(cat "$t/sig" 2>/dev/null), $(cat "$t/err")"
+
+# ...also while it waits to start squeekboard again
+cat >"$F/squeekboard" <<'EOS'
+echo run >>"$T/runs"
+kill -ABRT $$
+EOS
+reset_runs; EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=30)
+env -i HOME="$H" T="$t" PATH="$F" "${EXTRA[@]}" bash bin/omamobile-osk >"$t/out" 2>"$t/err" & p=$!
+for _ in $(seq 50); do grep -c 'crashed' "$t/err" >/dev/null 2>&1 && break; sleep 0.1; done
+s0=$SECONDS; kill -TERM "$p"; rc=0; wait "$p" || rc=$?
+[[ $rc == 0 && $(runs) == 1 ]] && ((SECONDS - s0 < 3)) \
+  || fail "a signal while waiting ends it at once, with no new squeekboard: status $rc, runs $(runs), took $((SECONDS - s0)) s"
+
+# The wait doubles up to its cap: 1, 2, 4 and then 4 again with a cap of 4
+cat >"$F/squeekboard" <<'EOS'
+n=0; [[ ! -e $T/n ]] || read -r n <"$T/n"
+echo $((n + 1)) >"$T/n"
+echo run >>"$T/runs"
+if ((n < 5)); then kill -ABRT $$; fi
+EOS
+reset_runs; EXTRA=(OMAMOBILE_OSK_RESTART_DELAY=1 OMAMOBILE_OSK_RESTART_MAX=4 OMAMOBILE_OSK_STABLE=1000)
+out=$(osk 2>"$t/err")
+waits=$(grep -o 'again in [0-9]*s' "$t/err" | tr -dc '0-9\n' | tr '\n' ' ')
+[[ $waits == "1 2 4 4 4 " && $(runs) == 6 ]] || fail "the wait doubles up to its cap: '$waits', runs $(runs)"
+fake squeekboard 'echo "squeekboard runs"'
+EXTRA=(X=1)
+pass "squeekboard is started again after a crash, with a growing wait; its own end, a status and a stop are not followed; a signal ends it at once"

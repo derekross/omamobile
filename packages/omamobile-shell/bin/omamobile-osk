@@ -16,6 +16,15 @@
 # seconds (OMAMOBILE_OSK_GRACE, 5) is followed by squeekboard, as on a lock
 # that takes a password no keyboard would mean no way in. A Tactus stopped
 # by a signal (a change of keyboard, the session's end) is not.
+#
+# squeekboard runs as a child too, and is started again when it crashes
+# (SIGABRT, SIGSEGV and the like, or a kill that was not ours): a phone with no
+# hardware keyboard has no other way to type a PIN, and a crash used to leave it
+# without one until someone restarted it by hand. The wait before a new start
+# doubles from OMAMOBILE_OSK_RESTART_DELAY (1 s) up to OMAMOBILE_OSK_RESTART_MAX
+# (30 s) and starts over once a run lasted OMAMOBILE_OSK_STABLE (30 s). An exit
+# of its own (any status without a crash) and a stop by a signal to this script
+# or by pkill (a change of keyboard) end it, as before.
 set -u
 
 file=${XDG_CONFIG_HOME:-$HOME/.config}/omamobile/keyboard
@@ -61,9 +70,47 @@ run_tactus() {
   if ((rc != 0 && SECONDS - start < ${OMAMOBILE_OSK_GRACE:-5})) &&
     { ((rc < 128)) || [[ " 132 133 134 135 136 139 " == *" $rc "* ]]; }; then
     echo "omamobile-osk: tactus ended at its start (status $rc): squeekboard instead" >&2
-    exec squeekboard
+    run_squeekboard
   fi
   exit "$rc"
+}
+
+# squeekboard as a child, started again after a crash. A signal to this script
+# is passed on to it and ends the loop; so does a stop from elsewhere (pkill on
+# a change of keyboard: SIGTERM, SIGINT, SIGHUP) and any end that is not a
+# crash. SIGKILL is a crash here: it is what the kernel sends when memory runs
+# out, and a keyboard that was killed that way is wanted back.
+run_squeekboard() {
+  local start rc pid="" stopped=0 delay=${OMAMOBILE_OSK_RESTART_DELAY:-1}
+  local max=${OMAMOBILE_OSK_RESTART_MAX:-30} stable=${OMAMOBILE_OSK_STABLE:-30}
+  local base=$delay
+  trap 'stopped=1; [[ -z $pid ]] || kill -TERM "$pid" 2>/dev/null' TERM INT HUP
+  while :; do
+    ((!stopped)) || exit 0
+    start=$SECONDS rc=0
+    squeekboard &
+    pid=$!
+    wait "$pid" || rc=$?
+    if ((stopped)); then
+      # Stopped through this script: the trap cut the wait short, so wait for
+      # squeekboard's own end and stop too
+      rc=0
+      wait "$pid" 2>/dev/null || rc=$?
+      exit "$rc"
+    fi
+    pid=""
+    [[ " 132 133 134 135 136 137 139 " == *" $rc "* ]] || exit "$rc"
+    if ((SECONDS - start >= stable)); then
+      delay=$base
+    fi
+    echo "omamobile-osk: squeekboard crashed (status $rc), starting it again in ${delay}s" >&2
+    sleep "$delay" &
+    pid=$!
+    wait "$pid" 2>/dev/null || true
+    pid=""
+    ((!stopped)) || exit 0
+    delay=$((delay * 2 > max ? max : delay * 2))
+  done
 }
 
 case ${1:-} in
@@ -71,7 +118,7 @@ case ${1:-} in
     if [[ $(chosen) == tactus ]]; then
       run_tactus
     fi
-    exec squeekboard
+    run_squeekboard
     ;;
   which)
     chosen
