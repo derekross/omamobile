@@ -241,3 +241,24 @@ The first recovery step is `fastboot boot` of the guarded rescue image, which
 does not write a partition. Restoring a working system requires a separately
 reviewed complete restore or a verified reinstall. Neither has run, and this
 plan authorizes no phone operation.
+
+### 2026-12-03 — persistent development install and recovery
+
+The local fd6 image passed the rootfs checks, installer offline check and
+attended fastboot dry run. Fastboot confirmed all 12 sparse userdata chunks.
+The following product query timed out, so the installer stopped before
+writing boot. After attended re-entry into fastboot, the product, unlock
+state and boot capacity were checked again, and the matching boot image
+was written separately. The phone then booted the ext4 userdata root.
+
+The current test boot image uses GPIO I2C for the TAS2557 amplifier.
+The full boot partition hash matched the padded image. A normal reboot
+registered the sound card. With the local HiFi profile, PipeWire played a
+WAV and captured microphone frames. Wi-Fi reconnected after reboot, passed
+60 of 60 gateway pings and completed an HTTPS request bound to wlan0.
+See the [hardware report](https://github.com/derekross/omamobile/pull/714#issuecomment-7391275657).
+
+This validates persistent boot and an attended recovery on the development
+phone. The interrupted write still needs an end-to-end rerun through the
+installer recovery path before shipping. The tested images carry privately
+provisioned firmware and are local test artifacts.
