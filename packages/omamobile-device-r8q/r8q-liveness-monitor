@@ -88,7 +88,7 @@ reboot_phone() {
     echo c > /proc/sysrq-trigger 2>/dev/null
     sleep 30
     # Still alive (sysrq unavailable or refused): raw PSCI reset syscall.
-    /usr/local/bin/reboot-to 2>/dev/null
+    /usr/bin/reboot-to 2>/dev/null
     # Should never be reached: keep the unit alive until the reset lands.
     while :; do sleep 30; done
 }

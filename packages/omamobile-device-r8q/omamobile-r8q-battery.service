@@ -3,7 +3,7 @@
 # (built-in freezes early boot); loading them after early boot probes
 # the DT nodes cleanly. See r8q-battery-modprobe.
 [Unit]
-Description=Omarchy Mobile: r8q battery & charger (MAX77705/MAX17042)
+Description=Omamobile: r8q battery & charger (MAX77705/MAX17042)
 After=local-fs.target
 ConditionPathExists=/sys/bus/i2c/devices/i2c-0
 

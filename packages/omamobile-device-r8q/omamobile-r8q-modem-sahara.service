@@ -2,7 +2,7 @@
 # Opt-in Sahara SBL/APPS firmware loader for SDX55M over /dev/wwan0sahara0.
 # Unenabled by default; reads extracted vendor firmware read-only.
 [Unit]
-Description=Omarchy Mobile: r8q SDX55M Sahara firmware loader
+Description=Omamobile: r8q SDX55M Sahara firmware loader
 After=local-fs.target rmtfs.service tqftpserv.service
 Wants=rmtfs.service tqftpserv.service
 ConditionPathExists=/lib/firmware/qcom/sdx55m/apps.mbn

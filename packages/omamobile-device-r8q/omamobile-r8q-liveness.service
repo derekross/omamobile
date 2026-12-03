@@ -7,7 +7,7 @@
 # online CPU and reboots the phone (PSCI, from a live core) when an online
 # core's heartbeat goes stale.
 [Unit]
-Description=Omarchy Mobile: r8q per-CPU liveness net (auto-reboot on wedged core)
+Description=Omamobile: r8q per-CPU liveness net (auto-reboot on wedged core)
 After=local-fs.target
 ConditionPathExists=/sys/devices/system/cpu/cpu0/cpuidle
 

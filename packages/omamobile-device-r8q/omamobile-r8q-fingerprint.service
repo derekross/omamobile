@@ -2,7 +2,7 @@
 # r8q: load the fingerprint stack's modules after boot (see
 # r8q-fingerprint-modprobe). Harmless with the fingerprint overlays off.
 [Unit]
-Description=Omarchy Mobile: r8q fingerprint modules
+Description=Omamobile: r8q fingerprint modules
 After=local-fs.target
 Before=omamobile-fp.service
 

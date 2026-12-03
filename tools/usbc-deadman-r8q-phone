@@ -339,9 +339,11 @@ final_reset() {
   sync
   wd_extend 0
   sleep 110
-  log "still alive: rebooting via /usr/local/bin/reboot-to then sysrq"
+  log "still alive: rebooting via /usr/bin/reboot-to then sysrq"
   sync
-  if [[ -x /usr/local/bin/reboot-to ]]; then
+  if [[ -x /usr/bin/reboot-to ]]; then
+    /usr/bin/reboot-to 2>/dev/null || true
+  elif [[ -x /usr/local/bin/reboot-to ]]; then
     /usr/local/bin/reboot-to 2>/dev/null || true
   fi
   echo c > /proc/sysrq-trigger

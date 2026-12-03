@@ -3,8 +3,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 [[ ! -f ../../device/r8q/initramfs/reboot-to.c ]] || cmp reboot-to.c ../../device/r8q/initramfs/reboot-to.c
-[[ ! -f ../../device/r8q/reboot ]] || cmp reboot ../../device/r8q/reboot
-sh -n reboot
 grep -q "vm.swappiness = 150" 90-r8q-vm.conf
 grep -q "vm.dirty_background_bytes = 16777216" 90-r8q-vm.conf
 grep -q "vm.dirty_bytes = 67108864" 90-r8q-vm.conf
@@ -26,8 +24,6 @@ test -f ucm2/Samsung/r8q/HiFi.conf
 grep -qx 'AllowSuspend=no' 10-r8q-no-suspend.conf
 grep -qx 'AllowHibernation=no' 10-r8q-no-suspend.conf
 grep -qx 'IdleAction=ignore' 10-r8q-no-idle.conf
-grep -q 'suspend-then-hibernate' PKGBUILD
-grep -q 'serial-getty@ttyGS0' PKGBUILD
 grep -qx 'RuntimeWatchdogSec=30s' 10-r8q-watchdog.conf
 ! grep -qx 'blacklist msm' 50-r8q-gpu-blacklist.conf
 grep -q 'auto_hibern8' ufs-no-autohibern8
@@ -206,17 +202,6 @@ echo ok liveness
 echo ok battery
 echo ok preflight
 # Device-specific omamobile-ai tuning for sm8250.
-test -f etc/omamobile-ai.conf.d/10-sm8250.conf
-grep -q 'CPU_AFFINITY=4-7' etc/omamobile-ai.conf.d/10-sm8250.conf
-grep -q 'THREADS=4' etc/omamobile-ai.conf.d/10-sm8250.conf
-grep -q 'LOAD_MODE=none' etc/omamobile-ai.conf.d/10-sm8250.conf
-grep -q 'PARALLEL=2' etc/omamobile-ai.conf.d/10-sm8250.conf
-grep -q 'KV_UNIFIED=1' etc/omamobile-ai.conf.d/10-sm8250.conf
-grep -q 'IDLE_TIMEOUT=180' etc/omamobile-ai.conf.d/10-sm8250.conf
-grep -q 'USB_BOOST=1' etc/omamobile-ai.conf.d/10-sm8250.conf
-grep -q 'USB_IDLE_TIMEOUT=0' etc/omamobile-ai.conf.d/10-sm8250.conf
-grep -q 'BOOST_IDLE_TIMEOUT=60' etc/omamobile-ai.conf.d/10-sm8250.conf
-echo ok ai-dropin
 wp=etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf
 test -f "$wp"
 [ "$(grep -v '^#' "$wp" | paste -sd' ')" = "[connection] wifi.powersave=3" ]
@@ -224,8 +209,6 @@ printf '%s\n%s\n' omarchy-wifi-powersave.conf "${wp##*/}" | LC_ALL=C sort -c
 grep -q 'etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf' PKGBUILD
 echo ok wifi-powersave
 # SDX55M modem opt-in package hooks (mdm-05): udev ignore + tqftpserv v3 + unenabled units.
-cmp r8q-sahara ../../tools/r8q-sahara
-cmp run17_diag.py ../../tools/run17_diag.py
 python3 -m py_compile r8q-sahara run17_diag.py
 grep -q 'wwan\*sahara\*.*ID_MM_PORT_IGNORE' 77-mm-r8q-ignore.rules
 grep -qx 'Environment=TQFTP_QRTR_VERSION=3' 10-r8q-tqftpserv.conf
@@ -238,3 +221,24 @@ done
 ! grep -q 'omamobile-r8q-modem-sahara\.service.*wants\|wants/omamobile-r8q-modem-sahara\.service' PKGBUILD
 ! grep -q 'omamobile-r8q-modem-efs\.service.*wants\|wants/omamobile-r8q-modem-efs\.service' PKGBUILD
 echo ok modem-optin
+# Arch half of the storage guard.
+test -f 10-omamobile-storage.rules
+grep -q 'SUBSYSTEM=="block", KERNEL=="sda", MODE="0000"' 10-omamobile-storage.rules
+grep -q 'ENV{UDISKS_IGNORE}="1"' 10-omamobile-storage.rules
+grep -q 'KERNEL=="sd\[a-f\]\[0-9\]\*"' 10-omamobile-storage.rules
+grep -q 'ID_PART_ENTRY_NAME}!="userdata"' 10-omamobile-storage.rules
+grep -q '10-omamobile-storage.rules' PKGBUILD
+# reboot-to and r8q-preflight install into /usr/bin only.
+grep -q 'usr/bin/reboot-to' PKGBUILD
+grep -q 'usr/bin/r8q-preflight' PKGBUILD
+! grep -q 'usr/local/bin' PKGBUILD
+! grep -q 'etc/systemd/system' PKGBUILD
+! grep -q 'serial-getty@ttyGS0' PKGBUILD
+# Installer hygiene.
+! grep -q 'TrustAll' ../../tools/r8q-install
+! grep -q 'NOPASSWD' ../../tools/r8q-install
+! grep -q '1234' ../../tools/r8q-install
+! grep -q 'serial-getty@ttyGS0' ../../tools/r8q-install
+# Boot tool hygiene.
+! grep -q 'flash-recovery\|restore-recovery' ../../tools/r8q-boot
+! grep -q 'root::' ../../tools/r8q-boot

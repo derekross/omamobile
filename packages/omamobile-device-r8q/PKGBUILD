@@ -3,9 +3,9 @@
 pkgname=omamobile-device-r8q
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=2
-pkgdesc="Omarchy Mobile support for Samsung Galaxy S20 FE (r8q): reboot-to, USB networking, liveness watchdog, overlays, and UCM2 audio"
+pkgdesc="Omamobile support for Samsung Galaxy S20 FE (r8q): reboot-to, USB networking, liveness watchdog, overlays, and UCM2 audio"
 arch=(aarch64)
-url="https://github.com/derekross/omarchy-mobile"
+url="https://github.com/derekross/omamobile"
 license=(MIT)
 depends=(bash pd-mapper systemd zram-generator)
 makedepends=(gcc cargo)
@@ -34,9 +34,8 @@ build() {
 }
 
 package() {
-  install -Dm755 "$srcdir/reboot-to" "$pkgdir/usr/local/bin/reboot-to"
-  install -Dm755 "$startdir/reboot" "$pkgdir/usr/local/bin/reboot"
-  install -Dm755 "$srcdir/r8q-preflight" "$pkgdir/usr/local/bin/r8q-preflight"
+  install -Dm755 "$srcdir/reboot-to" "$pkgdir/usr/bin/reboot-to"
+  install -Dm755 "$srcdir/r8q-preflight" "$pkgdir/usr/bin/r8q-preflight"
   # The per-CPU liveness net: a wedged core stops ticking and no kernel
   # watchdog can fire on it (bus-level hang, the r8q crash class); the
   # monitor reboots the phone from a live core (see the monitor).
@@ -62,10 +61,6 @@ package() {
     "$pkgdir/etc/ssh/sshd_config.d/omamobile.conf"
   install -Dm644 "$startdir/sshd.sysusers" \
     "$pkgdir/usr/lib/sysusers.d/sshd.conf"
-  # The console prompt has no keyboard on this phone, and it is
-  # Before=sysinit, so it holds the boot ahead of sshd.
-  install -d "$pkgdir/etc/systemd/system"
-  ln -s /dev/null "$pkgdir/etc/systemd/system/systemd-firstboot.service"
   install -Dm644 "$startdir/omamobile-mirrorlist" \
     "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
   install -Dm644 "$startdir/90-r8q-vm.conf" \
@@ -138,10 +133,6 @@ package() {
     "$pkgdir/usr/lib/omamobile/r8q-wifi-aspm"
   install -Dm644 "$startdir/omamobile-r8q-wifi.service" \
     "$pkgdir/usr/lib/systemd/system/omamobile-r8q-wifi.service"
-  install -d "$pkgdir/etc/systemd/system"
-  for target in sleep suspend hibernate hybrid-sleep suspend-then-hibernate; do
-    ln -s /dev/null "$pkgdir/etc/systemd/system/$target.target"
-  done
   install -Dm644 "$startdir/ucm2/conf.d/kona-mtp-snd-card/kona-mtp-snd-card.conf" \
     "$pkgdir/usr/share/alsa/ucm2/conf.d/kona-mtp-snd-card/kona-mtp-snd-card.conf"
   install -Dm644 "$startdir/ucm2/conf.d/sm8250/Samsung-Galaxy-S20-FE.conf" \
@@ -162,6 +153,8 @@ package() {
     "$pkgdir/usr/lib/udev/rules.d/20-r8q-torch.rules"
   install -Dm644 "$startdir/99-r8q-udisks-ignore.rules" \
     "$pkgdir/usr/lib/udev/rules.d/99-r8q-udisks-ignore.rules"
+  install -Dm644 "$startdir/10-omamobile-storage.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/10-omamobile-storage.rules"
   # External SDX55M modem opt-in support (mdm-05): keep ModemManager off
   # Sahara channels, advertise QRTR TFTP version 3 for Samsung modem_pr
   # fetches, and ship opt-in Sahara/EFS listener units (unenabled).
@@ -193,18 +186,12 @@ package() {
   done
   install -Dm644 "$startdir/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  # Device-specific omamobile-ai tuning (CPU affinity, thread count for sm8250).
-  install -Dm644 "$startdir/etc/omamobile-ai.conf.d/10-sm8250.conf" \
-    "$pkgdir/etc/omamobile-ai.conf.d/10-sm8250.conf"
-  # Enable sshd, networkd and a rescue shell on the USB serial port (ttyGS0).
-  # The serial getty is the way in when the USB network stack or the session is
-  # wedged; the kernel console is on the same port (console=ttyGS0).
+  # Enable sshd and networkd. The USB serial console stays off by default.
   local wants="$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
   local sysinit_wants="$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
   install -d "$wants" "$sysinit_wants"
   ln -s ../systemd-networkd.service "$wants/systemd-networkd.service"
   ln -s ../sshd.service "$wants/sshd.service"
-  ln -s ../serial-getty@.service "$wants/serial-getty@ttyGS0.service"
   ln -s ../omamobile-r8q-ufs.service "$wants/omamobile-r8q-ufs.service"
   ln -s ../omamobile-r8q-cpuidle.service "$wants/omamobile-r8q-cpuidle.service"
   ln -s ../omamobile-r8q-panel.timer "$wants/omamobile-r8q-panel.timer"

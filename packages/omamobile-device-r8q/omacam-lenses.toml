@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Lens table for Samsung Galaxy S20 FE (r8q, SM-G780G) running Omarchy Mobile.
+# Lens table for Samsung Galaxy S20 FE (r8q, SM-G780G) running Omamobile.
 # IMX555 (rear wide 1x) and IMX616 (front) do not yet have mainline drivers,
 # so S5K3L6 (rear ultrawide) and HI-847 (rear telephoto) are configured here.
 

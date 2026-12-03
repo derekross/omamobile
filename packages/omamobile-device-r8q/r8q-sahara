@@ -106,7 +106,7 @@ def load_memdump_module():
     path = os.environ.get("R8Q_MEMDUMP_MODULE")
     if not path:
         sibling = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run17_diag.py")
-        path = sibling if os.path.exists(sibling) else "/usr/local/bin/run17_diag.py"
+        path = sibling if os.path.exists(sibling) else "/usr/lib/omamobile/r8q/run17_diag.py"
     if not os.path.exists(path):
         return None
     import importlib.util

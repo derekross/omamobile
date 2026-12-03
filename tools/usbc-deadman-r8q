@@ -79,7 +79,7 @@ Physical recovery on r8q, in order:
   4. If an experimental overlay DTB breaks USB at boot, enter Samsung
      Download Mode (from power-off hold Volume Up + Volume Down and plug the
      USB cable) and flash the known-good stable image from
-     device/r8q/stable-image.conf via tools/r8q-flash-recovery.
+     device/r8q/stable-image.conf (flash the known-good image from fastboot).
 EOF
 }
 

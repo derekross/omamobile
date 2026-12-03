@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Omarchy Mobile: Adreno 650 (3d00000.gpu) devfreq governor and 305-587 MHz OPP range.
+# Omamobile: Adreno 650 (3d00000.gpu) devfreq governor and 305-587 MHz OPP range.
 # 587 MHz is the highest stock OPP; sustained clean under vkcube load (see board card 05). Min stays 305 so the
 # governor scales down when idle; max is the cap, not a pin.
 #

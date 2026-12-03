@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # tools/r8q-install: Automated installer & system configurator for Samsung Galaxy S20 FE (r8q).
 #
-# Sets up the complete Omarchy Mobile software stack:
+# Sets up the complete Omamobile software stack:
 # - Verifies storage guard allowlist (UFS_RW="userdata")
 # - Configures swapspace on fast UFS storage
 # - Configures signed [omamobile] & [omarchy] repositories and keyrings
@@ -45,7 +45,6 @@ repos = '''[omamobile]
 Include = /etc/pacman.d/omamobile-mirrorlist
 
 [omarchy]
-SigLevel = Optional TrustAll
 Server = https://pkgs.omarchy.org/stable/\$arch
 
 '''
@@ -58,25 +57,38 @@ EOF
 
 say "3. Installing keyrings..."
 ssh "$REMOTE" 'bash -s' << 'EOF'
-curl -sLO https://pkgs.omamobile.org/stable/aarch64/omamobile-keyring-20261026-1-any.pkg.tar.zst
-curl -sLO https://pkgs.omarchy.org/stable/aarch64/omarchy-keyring-20251027-1-any.pkg.tar.zst
-pacman -U --noconfirm omamobile-keyring-*.pkg.tar.zst omarchy-keyring-*.pkg.tar.zst
-rm -f omamobile-keyring-*.pkg.tar.zst omarchy-keyring-*.pkg.tar.zst
+if [[ -z "$(pacman-key --list-keys 2>/dev/null)" ]]; then pacman-key --init; fi
+pacman -Sy --noconfirm --needed omamobile-keyring omarchy-keyring
+pacman-key --populate archlinuxarm omamobile omarchy
 pacman -Sy
 EOF
 
-say "4. Installing Omarchy Mobile phone stack..."
+say "4. Installing Omamobile phone stack..."
 ssh "$REMOTE" 'pacman -S --noconfirm --needed hyprland quickshell omamobile-shell omamobile-omarchy omamobile-owl-widgets omamobile-apps sddm uwsm omarchy omarchy-settings extra/mesa extra/vulkan-mesa-implicit-layers extra/vulkan-freedreno'
+
+if [[ -z "${OMAMOBILE_PIN:-}" ]]; then
+  read -r -s -p "Enter PIN for alarm user: " OMAMOBILE_PIN </dev/tty
+  echo
+  read -r -s -p "Confirm PIN: " OMAMOBILE_PIN_CONFIRM </dev/tty
+  echo
+  [[ -n "$OMAMOBILE_PIN" ]] || die "PIN cannot be empty"
+  [[ "$OMAMOBILE_PIN" == "$OMAMOBILE_PIN_CONFIRM" ]] || die "PINs do not match"
+fi
+[[ -n "$OMAMOBILE_PIN" ]] || die "PIN cannot be empty"
 
 say "5. Configuring user alarm and S20 FE display profile..."
 ssh "$REMOTE" 'bash -s' << 'EOF'
 id -u alarm >/dev/null 2>&1 || useradd -m -s /bin/bash -G wheel,video,input,seat,audio alarm
 usermod -aG wheel,video,input,seat,audio alarm
-echo "alarm:${OMAMOBILE_PIN:-1234}" | chpasswd
 mkdir -p /home/alarm/.config/omamobile
 printf 'pin\n' > /home/alarm/.config/omamobile/credential
-echo 'alarm ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/10-alarm
+printf '%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-alarm
 chmod 440 /etc/sudoers.d/10-alarm
+visudo -cf /etc/sudoers.d/10-alarm
+EOF
+printf 'alarm:%s\n' "$OMAMOBILE_PIN" | ssh "$REMOTE" chpasswd
+unset OMAMOBILE_PIN OMAMOBILE_PIN_CONFIRM
+ssh "$REMOTE" 'bash -s' << 'EOF'
 
 # S20 FE shell spacing
 mkdir -p /home/alarm/.config/omarchy
@@ -164,8 +176,6 @@ LOGINDCONF
 systemctl mask --quiet sleep.target suspend.target hibernate.target \
   hybrid-sleep.target suspend-then-hibernate.target 2>/dev/null || true
 
-# Rescue shell on the USB serial port (the kernel console is on the same port).
-systemctl enable --quiet serial-getty@ttyGS0.service 2>/dev/null || true
 EOF
 
 say "7. Configuring SDDM autologin..."
@@ -192,4 +202,4 @@ systemctl enable bluetooth.service omamobile-r8q-wifi.service systemd-timesyncd.
 systemctl set-default graphical.target
 EOF
 
-say "Installation complete! The phone is ready to run the Omarchy Mobile phone interface."
+say "Installation complete! The phone is ready to run the Omamobile phone interface."

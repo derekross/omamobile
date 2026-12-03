@@ -21,9 +21,11 @@ usage() {
 Usage: tools/r8q-boot <command> [args]
 
 Commands:
-  pack [--dual-boot] [--overlay NAME]... [--rescue-test] [output_img]
+  pack [--dual-boot] [--overlay NAME]... [--rescue-test] [--ssh-key PATH] [output_img]
                                    Pack header-v2 image (defaults to \$KERNEL_OUT/recovery-omamobile.img)
                                    Overlays come from device/r8q/overlays/<NAME>.dtso or R8Q_OVERLAYS=
+                                   --ssh-key PATH: stage exactly this host key
+                                   (or set OMAMOBILE_SSH_KEY); required
                                    --rescue-test: also stage the kernel modules, the
                                    SDX55M BHI firmware (see R8Q_RESCUE_FW) and
                                    pciutils into the initramfs, for SD-less
@@ -50,7 +52,7 @@ EOF
 }
 
 cmd_pack() {
-  local dual_boot=0 rescue_test=0
+  local dual_boot=0 rescue_test=0 ssh_key=""
   local -a overlays=()
   local ov
   for ov in ${R8Q_OVERLAYS:-}; do
@@ -73,6 +75,15 @@ cmd_pack() {
         ;;
       --overlay=*)
         overlays+=("${1#--overlay=}")
+        shift
+        ;;
+      --ssh-key)
+        [[ -n "${2:-}" ]] || die "--ssh-key requires a path"
+        ssh_key="$2"
+        shift 2
+        ;;
+      --ssh-key=*)
+        ssh_key="${1#--ssh-key=}"
         shift
         ;;
       --)
@@ -149,18 +160,15 @@ cmd_pack() {
   chmod 644 "$stage/root/etc/omamobile-ufs-rw"
   echo "Samsung Galaxy S20 FE (r8q)" > "$stage/root/etc/omamobile-usb-product"
 
-  # Stage SSH authorized keys from host if available
+  # Stage the named SSH authorized key from the host
+  [[ -n "$ssh_key" ]] || ssh_key="${OMAMOBILE_SSH_KEY:-}"
+  [[ -n "$ssh_key" ]] || die "SSH key not set: pass --ssh-key PATH or set OMAMOBILE_SSH_KEY"
+  [[ -f "$ssh_key" ]] || die "SSH key not found: $ssh_key"
   mkdir -p "$stage/root/etc/dropbear" "$stage/root/root/.ssh"
-  for keyfile in "$HOME"/.ssh/id_*.pub "$HOME"/.ssh/*.pub; do
-    if [[ -f $keyfile ]]; then
-      cat "$keyfile" >> "$stage/root/etc/dropbear/authorized_keys"
-      cat "$keyfile" >> "$stage/root/root/.ssh/authorized_keys"
-    fi
-  done
+  cat "$ssh_key" > "$stage/root/etc/dropbear/authorized_keys"
+  cat "$ssh_key" > "$stage/root/root/.ssh/authorized_keys"
   chmod 700 "$stage/root/root/.ssh" 2>/dev/null || true
   chmod 600 "$stage/root/etc/dropbear/authorized_keys" "$stage/root/root/.ssh/authorized_keys" 2>/dev/null || true
-  # Allow passwordless root login as failsafe
-  sed -i 's/^root:[^:]*:/root::/' "$stage/root/etc/shadow" 2>/dev/null || true
 
   if ((rescue_test)); then
     # SD-less modem test: kernel modules and the SDX55M BHI firmware live
@@ -320,76 +328,11 @@ cmd_verify() {
   fi
 }
 
-cmd_flash_recovery() {
-  local img="${1:-$KERNEL_OUT/recovery-omamobile.img}"
-  local backup_dir="$HOME/android/backups/r8q-nv"
-  local expected_boot_sha="2210cd703c8ab9ea96874a071a362bc088dddc2b4df524d0e8be767a26b3e3b4"
-
-  [[ -f $img ]] || die "Image not found at $img (run pack first)"
-  [[ -d $backup_dir ]] || die "Backup directory not found at $backup_dir"
-
-  say "Safety check 1: Checking adb connection to phone"
-  adb get-state >/dev/null 2>&1 || die "Phone not detected over adb"
-
-  say "Safety check 2: Verifying primary LineageOS boot partition (sda23) is untouched"
-  local live_boot_sha
-  live_boot_sha=$(adb shell "sha256sum /dev/block/by-name/boot 2>/dev/null | awk '{print \$1}'" | tr -d '\r\n')
-  [[ $live_boot_sha == "$expected_boot_sha" ]] || die "Boot partition sha mismatch! Expected $expected_boot_sha, got '$live_boot_sha'"
-  say "LineageOS primary boot slot is 100% verified and untouched ($live_boot_sha)"
-
-  say "Pushing test recovery image to /data/local/tmp/"
-  local img_sha img_bytes
-  img_sha=$(sha256sum "$img" | awk '{print $1}')
-  img_bytes=$(stat -c%s "$img")
-  adb push "$img" /data/local/tmp/recovery-omamobile.img >/dev/null
-
-  say "Verifying pushed image checksum on phone"
-  local pushed_sha
-  pushed_sha=$(adb shell "sha256sum /data/local/tmp/recovery-omamobile.img 2>/dev/null | awk '{print \$1}'" | tr -d '\r\n')
-  [[ $pushed_sha == "$img_sha" ]] || die "Pushed image checksum mismatch on phone"
-
-  say "Writing test recovery image to /dev/block/by-name/recovery (sda24)"
-  adb shell "dd if=/data/local/tmp/recovery-omamobile.img of=/dev/block/by-name/recovery bs=4096 conv=fsync 2>/dev/null"
-  adb shell "rm -f /data/local/tmp/recovery-omamobile.img"
-
-  say "Verifying recovery partition readback checksum"
-  local blocks=$(( (img_bytes + 4095) / 4096 ))
-  local readback_sha
-  readback_sha=$(adb shell "dd if=/dev/block/by-name/recovery bs=4096 count=$blocks 2>/dev/null | { head -c $img_bytes; cat >/dev/null; } | sha256sum | awk '{print \$1}'" | tr -d '\r\n')
-  [[ $readback_sha == "$img_sha" ]] || die "Recovery readback checksum mismatch ($readback_sha != $img_sha)"
-
-  say "Recovery partition successfully updated and verified ($img_sha)"
-  say "Rebooting into test recovery image..."
-  adb reboot recovery
-  say "Phone rebooted to recovery. Waiting for USB network gadget on 172.16.42.1..."
-}
-
-cmd_restore_recovery() {
-  local backup="$HOME/android/backups/r8q-nv/recovery.img"
-  local expected_sha="36855fb919f3af98d0e4e45692672d4a96989e9090a4cc882754139543cfef35"
-
-  [[ -f $backup ]] || die "Stock recovery backup not found at $backup"
-  say "Safety check: checking adb connection"
-  adb get-state >/dev/null 2>&1 || die "Phone not detected over adb"
-
-  say "Restoring stock LineageOS recovery from $backup"
-  adb push "$backup" /data/local/tmp/recovery.img >/dev/null
-  adb shell "dd if=/data/local/tmp/recovery.img of=/dev/block/by-name/recovery bs=4096 conv=fsync 2>/dev/null"
-  adb shell "rm -f /data/local/tmp/recovery.img"
-
-  local restored_sha
-  restored_sha=$(adb shell "sha256sum /dev/block/by-name/recovery | awk '{print \$1}'" | tr -d '\r\n')
-  [[ $restored_sha == "$expected_sha" ]] || die "Restore sha mismatch!"
-  say "Stock LineageOS recovery successfully restored and verified ($restored_sha)"
-}
-
 cmd="${1:-}"
 shift || true
 case $cmd in
   pack) cmd_pack "$@" ;;
   verify) cmd_verify "$@" ;;
-  flash-recovery) cmd_flash_recovery "$@" ;;
-  restore-recovery) cmd_restore_recovery ;;
   info) cmd_info ;;
   *) usage; exit 1 ;;
 esac

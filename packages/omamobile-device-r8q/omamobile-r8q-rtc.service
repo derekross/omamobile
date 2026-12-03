@@ -2,7 +2,7 @@
 # r8q: the PMIC RTC resets on reboot, so carry the wall clock in a file.
 # Restores at boot (before any time-sync client), saves at shutdown.
 [Unit]
-Description=Omarchy Mobile: r8q wall-clock epoch save/restore
+Description=Omamobile: r8q wall-clock epoch save/restore
 DefaultDependencies=no
 After=local-fs.target
 Before=sysinit.target time-sync.target systemd-timesyncd.service chronyd.service shutdown.target
