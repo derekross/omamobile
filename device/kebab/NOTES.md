@@ -77,6 +77,7 @@ kernel's options are `defconfig` + `kernel/configs/omamobile.config` +
 ```
 git clone --single-branch -b kebab-v1-20261129 https://github.com/oianmol/linux-omamobile linux-kebab
 cd linux-kebab        # on a case-sensitive file system
+git rev-parse HEAD    # prints 7921e86b51b6...; a tag can move, this pins it
 make ARCH=arm64 O=$OUT defconfig
 scripts/kconfig/merge_config.sh -m -O $OUT $OUT/.config \
   <repo>/kernel/configs/omamobile.config <repo>/device/kebab/kernel.config
