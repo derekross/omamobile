@@ -254,5 +254,5 @@ done < <(find "$root" -type l)
   fi
 done) > "$OUT/MANIFEST"
 
-sed -n 's/^ro.vendor.build.fingerprint=//p' "$VENDOR_DIR/build.prop" | head -n1 > "$OUT/SOURCE"
+sed -n '/^ro\.vendor\.build\.fingerprint=/{s///p;q;}' "$VENDOR_DIR/build.prop" > "$OUT/SOURCE"
 say "Done: $(wc -l < "$OUT/MANIFEST") entries in $OUT/root ($(du -sh "$OUT/root" | cut -f1))"
