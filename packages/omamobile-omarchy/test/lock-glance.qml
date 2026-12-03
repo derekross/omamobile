@@ -316,11 +316,11 @@ Item {
       tryCompare(glance(), "showing", true, 2500)
     }
 
-    // Patch 0032: Quickshell's clock sleeps through a sleep, so it is off
+    // Patch 0038: Quickshell's clock sleeps through a sleep, so it is off
     // while the display is dark and on again at a wake, which reads the time.
     function test_clock_is_off_while_dark_and_on_at_a_wake() {
       var clock = findChild(glance(), "lockGlanceClock")
-      if (!clock) skip("this family has no patch 0032")
+      if (!clock) skip("this family has no patch 0038")
       compare(clock.enabled, true, "lit: the clock runs")
       blank()
       compare(clock.enabled, false, "dark: the clock is off")
@@ -734,7 +734,13 @@ Item {
       compare(harness.view.pinVisible, true)
       compare(one("lockPinClock").visible, false)
       compare(one("lockEmergencyCall").visible, false)
-      verify(findAll(harness.view, function(i) { return i.visible && String(i.text) === "Enter Password" }).length > 0)
+      // Omarchy's own prompt, whatever it says: a literal on 4.0.6, a
+      // translation on 4.5 (its key here, where no catalog is at hand).
+      // test/patches.py checks that our patches leave that expression alone.
+      var prompt = String(harness.view.placeholderText)
+      verify(prompt.length > 0 && prompt !== "Enter PIN", "a computer's lock asks for the password, not a PIN: " + prompt)
+      verify(findAll(harness.view, function(i) { return i.visible && String(i.text) === prompt }).length > 0,
+             "the password prompt shows: " + prompt)
       harness.wakes = 0
       mouseClick(harness.view, 240, 300)
       compare(harness.wakes, 1, "one click wakes a computer's dark lock (0029 is touch-only)")
