@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: MIT
-# Maintainer: Omarchy Mobile contributors
+# Maintainer: Omamobile contributors
 #
 # omamobile-llama: llama.cpp for on-device inference on the phone.
 #
 # CPU only, deliberately: the Adreno/Vulkan compute path wedges the GPU on
-# this board (device/r8q/NOTES.md §48), so
-# GPU_LAYERS stays 0 and the AI supervisor spawns this binary.
+# this board, so GPU_LAYERS stays 0 and the AI supervisor spawns this binary.
 #
 # The build is static and targets ARMv8.2-A with dot-product and FP16, the
 # features the Snapdragon 865's Kryo 585 cores implement. GGML_NATIVE is off
@@ -14,7 +13,7 @@
 pkgname=omamobile-llama
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
-pkgdesc="Omarchy Mobile: llama.cpp CPU inference backend (llama-server, llama-cli, llama-bench)"
+pkgdesc="Omamobile: llama.cpp CPU inference backend (llama-server, llama-cli, llama-bench)"
 arch=(aarch64)
 url="https://github.com/ggml-org/llama.cpp"
 license=(MIT)
@@ -39,7 +38,10 @@ build() {
     -DLLAMA_BUILD_TESTS=OFF \
     -DLLAMA_BUILD_EXAMPLES=OFF \
     -DLLAMA_BUILD_TOOLS=ON \
-    -DLLAMA_BUILD_SERVER=ON
+    -DLLAMA_BUILD_SERVER=ON \
+    -DLLAMA_USE_PREBUILT_UI=OFF \
+    -DLLAMA_BUILD_UI=OFF \
+    -DLLAMA_OPENSSL=OFF
   cmake --build build -j"$(nproc)" --target llama-server llama-cli llama-bench
 }
 

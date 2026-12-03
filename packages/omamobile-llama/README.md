@@ -18,7 +18,12 @@
 | GPU | **off** (`GGML_VULKAN=OFF`) |
 
 `GGML_NATIVE=OFF` with explicit `GGML_CPU_ARM_ARCH` makes the build identical
-in `makepkg` on the phone and in the project's aarch64 container.
+in `makepkg` on the phone and in the project's aarch64 container. Note that the
+resulting binaries require ARMv8.2-A cores with dot-product and FP16 support
+(`+dotprod+fp16`); older cores will need `GGML_CPU_ARM_ARCH` adjusted.
+`LLAMA_USE_PREBUILT_UI=OFF`, `LLAMA_BUILD_UI=OFF`, and `LLAMA_OPENSSL=OFF` keep
+the build offline and prevent `llama-server` from pulling unpinned UI assets or
+downloading models over the network.
 
 ## Why CPU only
 

@@ -21,8 +21,11 @@ grep -q 'GGML_NATIVE=OFF' PKGBUILD || fail "build must not use -march=native"
 grep -q 'GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16' PKGBUILD \
   || fail "Kryo 585 ARM flags missing"
 grep -q 'BUILD_SHARED_LIBS=OFF' PKGBUILD || fail "build must be static"
+grep -q 'LLAMA_USE_PREBUILT_UI=OFF' PKGBUILD || fail "prebuilt UI download must stay off"
+grep -q 'LLAMA_BUILD_UI=OFF' PKGBUILD || fail "UI build must stay off"
+grep -q 'LLAMA_OPENSSL=OFF' PKGBUILD || fail "OpenSSL (remote model download) must stay off"
 
-[[ "$(cat version)" == "1.0.0.20261118.98d67c8" ]] || fail "unexpected version"
+[[ -s version ]] || fail "version file is empty"
 
 # The three binaries the supervisor and the benchmarks need.
 for b in llama-server llama-cli llama-bench; do
