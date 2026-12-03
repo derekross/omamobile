@@ -1,0 +1,59 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copy this phone's own Motorola-signed firmware from a read-only backup of
+# its modem partition onto the running phone. Nothing here is committed or
+# redistributed: the files come from the owner's phone and go back to it.
+#
+#   device/leap/bringup/install-firmware MODEM_IMAGE
+#
+# MODEM_IMAGE is the ext2 image of modem_a (or modem_b) from the partition
+# backup. Installs under /usr/lib/firmware on root@${LEAP_SSH_HOST:-172.16.42.1}:
+#   qcom/gen80000_{sqe.fw,gmu.bin,aqe.fw}             Adreno 830
+#   qcom/sm8750/motorola/leap/gen80000_zap.mbn        its zap shader
+#   qcom/sm8750/motorola/leap/adsp.mdt, adsp.bNN,
+#     adsp_dtb.mdt, adsp_dtb.bNN                      ADSP (charger, gauge)
+#   ath12k/WCN7860/hw2.0/                             Wi-Fi (image/peach/):
+#     amss.bin          <- amss20.bin (the chip refuses linux-firmware's image)
+#     aux_ucode.bin     <- aux_ucode20.elf
+#     phy_ucode20.elf (ath12k loads it as the m3 image on this chip),
+#     tmel_peach_20.elf, qdss_trace_config_v2.cfg, Data20.msc
+#     board.bin         <- bdwlan.elf (the chip reports board id 0xff)
+#     regdb.bin
+#   ath12k stops without an interface if qdss_trace_config_v2.cfg is missing.
+set -euo pipefail
+img=${1:?usage: install-firmware MODEM_IMAGE}
+[[ -f $img ]] || { echo "no such file: $img" >&2; exit 1; }
+ssh=(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o LogLevel=ERROR root@${LEAP_SSH_HOST:-172.16.42.1})
+tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
+mkdir -p "$tmp/qcom/sm8750/motorola/leap"
+names=$(debugfs -R "ls -p /image" "$img" 2>/dev/null | awk -F/ '{print $6}')
+n=0
+for f in $names; do
+  case $f in
+    gen80000_sqe.fw|gen80000_gmu.bin|gen80000_aqe.fw) dest=$tmp/qcom/$f ;;
+    gen80000_zap.mbn|adsp.mdt|adsp.b[0-9][0-9]|adsp_dtb.mdt|adsp_dtb.b[0-9][0-9]) dest=$tmp/qcom/sm8750/motorola/leap/$f ;;
+    *) continue ;;
+  esac
+  debugfs -R "dump /image/$f $dest" "$img" >/dev/null 2>&1
+  [[ -s $dest ]] || { echo "could not read image/$f" >&2; exit 1; }
+  n=$((n + 1))
+done
+((n >= 60)) || { echo "only $n firmware files found in $img: not a leap modem image?" >&2; exit 1; }
+
+# Wi-Fi: image/peach/ and image/tmel_peach_20.elf, under the names ath12k asks for
+w=$tmp/ath12k/WCN7860/hw2.0
+mkdir -p "$w"
+wifi() {  # wifi SOURCE-IN-IMAGE NAME-FOR-ATH12K
+  debugfs -R "dump /image/$1 $w/$2" "$img" >/dev/null 2>&1
+  [[ -s $w/$2 ]] || { echo "could not read image/$1" >&2; exit 1; }
+}
+wifi peach/amss20.bin amss.bin
+wifi peach/phy_ucode20.elf phy_ucode20.elf
+wifi peach/aux_ucode20.elf aux_ucode.bin
+wifi peach/Data20.msc Data20.msc
+wifi peach/qdss_trace_config_v2.cfg qdss_trace_config_v2.cfg
+wifi peach/bdwlan.elf board.bin
+wifi peach/regdb.bin regdb.bin
+wifi tmel_peach_20.elf tmel_peach_20.elf
+tar -C "$tmp" -cf - qcom ath12k | "${ssh[@]}" 'rm -f /usr/lib/firmware/ath12k/WCN7860/hw2.0 2>/dev/null; tar -C /usr/lib/firmware --no-same-owner -xf - && sync'
+echo "installed $n files under /usr/lib/firmware/qcom on the phone"

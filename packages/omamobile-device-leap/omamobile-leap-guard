@@ -1,0 +1,132 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Battery and temperature guard for leap bring-up.
+#
+# The bring-up kernel has no thermal throttling below the SoC's 125 C
+# critical trips, and until the ADSP's charger domain runs it does not charge
+# either: on 2026-11-14 a session drained the battery to 3.03 V. This loop
+# keeps the phone inside limits with the only tools it has: capping the CPU
+# frequency and powering off.
+#
+#   SoC  >= 95 C   cap every CPU policy to its lowest frequency, lifted at
+#                  80 C (the kernel's own passive trips are at 85 C)
+#   SoC  >= 105 C  power off
+#   battery temperature >= 50 C               power off
+#   battery < 3.45 V or <= 3 % while its current is negative   power off
+#   battery < 3.30 V                           power off, whatever the gauge says
+#   no battery gauge at all                    power off after 2 hours
+#     (touch /etc/omamobile/leap-guard.no-limit to waive that last rule)
+#
+# Read-only on sysfs except scaling_max_freq.
+set -u
+# The kernel throttles itself now (passive trips at 70 and 90 C in
+# sm8750-motorola-leap-thermal.dtsi); this is the backstop above that.
+# Before the kernel had cooling maps a first boot reached 99 C within one
+# 10 s poll, so above HOT_AT the guard polls every second. Below it, every
+# 10 s: polling every second cost about 13 % of a CPU and 100 forks/s with
+# the screen off (2026-12-02), and reads go through bash builtins now.
+INTERVAL_HOT=${INTERVAL_HOT:-1} INTERVAL_COOL=${INTERVAL_COOL:-10} HOT_AT=${HOT_AT:-70000}
+STANDING_PCT=${STANDING_PCT:-100}
+CAP_AT=${CAP_AT:-95000} UNCAP_AT=${UNCAP_AT:-80000} OFF_AT=${OFF_AT:-105000}
+BAT_TEMP_OFF=500        # tenths of a degree C
+BAT_UV_OFF=3450000
+BAT_UV_HARD=3300000
+NO_GAUGE_LIMIT=7200
+capped=0 warned=0 last_status=-60 last_weak=-600
+uv=0 bt=0 pct=100 st=Unknown ua=0 in_ua=0 in_uv=0 bdir=""
+
+log() { echo "omamobile-leap-guard: $*"; }
+# Read one sysfs value into VAR without a fork (no command substitution);
+# DEFAULT if it can't be read.
+rdv() { local -n _rdv=$1; { read -r _rdv < "$2"; } 2>/dev/null || _rdv=${3:-}; }
+
+# Only ever on this phone: the last rule would power off any machine
+# without a battery.
+board=$([[ -r /proc/device-tree/compatible ]] && tr '\0' '\n' < /proc/device-tree/compatible | head -n 1)
+[[ $board == motorola,leap ]] || { log "board is ${board:-unknown}, not motorola,leap: not running"; exit 0; }
+off() { log "POWER OFF: $*"; wall "omamobile-leap-guard: powering off: $*" 2>/dev/null; sync; systemctl poweroff; sleep 60; }
+
+# Sets t (millidegrees) and hot_zone (the hottest zone's type)
+soc_max() {
+  local v f
+  t=0 hot_zone=""
+  for f in /sys/class/thermal/thermal_zone*/temp; do
+    { read -r v < "$f"; } 2>/dev/null || continue
+    if [[ $v =~ ^[0-9]+$ ]] && ((v > t)); then
+      t=$v
+      { read -r hot_zone < "${f%/temp}/type"; } 2>/dev/null || hot_zone=""
+    fi
+  done
+}
+battery_dir() {
+  local d
+  local ty
+  for d in /sys/class/power_supply/*; do
+    { read -r ty < "$d/type"; } 2>/dev/null || continue
+    [[ $ty == Battery ]] && { bdir=$d; return; }
+  done
+  bdir=""
+}
+cap() {
+  local p max
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do
+    if [[ $1 == min ]]; then
+      cat "$p/cpuinfo_min_freq" > "$p/scaling_max_freq" 2>/dev/null
+    else
+      max=$(cat "$p/cpuinfo_max_freq" 2>/dev/null) || continue
+      echo $((max * STANDING_PCT / 100)) > "$p/scaling_max_freq" 2>/dev/null
+    fi
+  done
+}
+cap standing
+((STANDING_PCT < 100)) && log "CPU frequency limited to $STANDING_PCT %"
+
+while :; do
+  soc_max
+  if ((t >= OFF_AT)); then off "SoC at $((t / 1000)) C ($hot_zone)"; fi
+  if ((t >= CAP_AT && !capped)); then cap min; capped=1; log "SoC at $((t / 1000)) C ($hot_zone): CPU frequency capped"; fi
+  if ((t <= UNCAP_AT && capped)); then cap standing; capped=0; log "SoC at $((t / 1000)) C: cap lifted"; fi
+
+  battery_dir; b=$bdir
+  if [[ -n $b ]]; then
+    rdv uv "$b/voltage_now" 0
+    rdv bt "$b/temp" 0
+    rdv pct "$b/capacity" 100
+    rdv st "$b/status" Unknown
+    # One line a minute, so a spell on a wall charger (no SSH) can be read back
+    if ((SECONDS - last_status >= 60)); then
+      last_status=$SECONDS
+      rdv ua "$b/current_now" 0
+      rdv in_ua /sys/class/power_supply/qcom-battmgr-usb/current_now 0
+      rdv in_uv /sys/class/power_supply/qcom-battmgr-usb/voltage_now 0
+      log "status: $st $pct % $((uv / 1000)) mV battery $((ua / 1000)) mA $((bt / 10)) C, usb in $((in_uv / 1000)) mV $((in_ua / 1000)) mA, SoC $((t / 1000)) C"
+    fi
+    [[ $bt =~ ^-?[0-9]+$ ]] && ((bt >= BAT_TEMP_OFF)) && off "battery at $((bt / 10)) C"
+    # The gauge says "Charging" whenever a cable is in, also on a port too
+    # weak to keep up (2026-11-15: "Charging" at -0.8 A all the way to a
+    # hard cutoff). So go by the current's sign, not the status word; and
+    # below BAT_UV_HARD power off whatever anything says.
+    rdv ua "$b/current_now" 0
+    [[ $ua =~ ^-?[0-9]+$ ]] || ua=0
+    [[ $uv =~ ^[0-9]+$ ]] || uv=0
+    ((uv > 0 && uv < BAT_UV_HARD)) && off "battery at $((uv / 1000)) mV"
+    if ((ua < 0)); then
+      ((uv > 0 && uv < BAT_UV_OFF)) && off "battery at $((uv / 1000)) mV and falling ($((ua / 1000)) mA)"
+      [[ $pct =~ ^[0-9]+$ ]] && ((pct <= 3)) && off "battery at $pct % and falling ($((ua / 1000)) mA)"
+      # Falling on external power: say so, once every ten minutes
+      rdv in_ua /sys/class/power_supply/qcom-battmgr-usb/current_now 0
+      if [[ $st == Charging ]] && ((SECONDS - last_weak >= 600)); then
+        last_weak=$SECONDS
+        log "WARNING: plugged in but the battery is falling ($((ua / 1000)) mA, input $((in_ua / 1000)) mA): this port or charger cannot keep up"
+        wall "Battery at $pct % and falling although plugged in: use a stronger charger" 2>/dev/null
+      fi
+    fi
+  else
+    up=$(cut -d. -f1 /proc/uptime)
+    if ((!warned)); then log "no battery gauge: the battery level is unknown and it is probably not charging"; warned=1; fi
+    if ((up >= NO_GAUGE_LIMIT)) && [[ ! -e /etc/omamobile/leap-guard.no-limit ]]; then
+      off "no battery gauge after $((up / 60)) minutes"
+    fi
+  fi
+  if ((t >= HOT_AT || capped)); then sleep "$INTERVAL_HOT"; else sleep "$INTERVAL_COOL"; fi
+done

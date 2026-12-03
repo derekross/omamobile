@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: MIT
+# Maintainer: local leap port (unpublished)
+pkgname=omamobile-device-leap
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Omamobile support for the Motorola razr ultra 2025 (leap): reboot-to-fastboot and USB networking"
+arch=(aarch64)
+url="https://github.com/derekross/omamobile"
+license=(MIT)
+depends=(bash systemd)
+
+build() {
+  # Same syscall as device/dodge/initramfs/reboot-to.c (same PMIC SDAM reboot reason). No libc.
+  gcc -nostdlib -static -ffreestanding -fno-stack-protector \
+    -fno-asynchronous-unwind-tables -Oz \
+    -o "$srcdir/reboot-to" "$startdir/reboot-to.c"
+}
+
+package() {
+  install -Dm755 "$srcdir/reboot-to" "$pkgdir/usr/local/bin/reboot-to"
+  install -Dm755 "$startdir/reboot" "$pkgdir/usr/local/bin/reboot"
+  install -Dm644 "$startdir/20-usb-gadget.network" \
+    "$pkgdir/usr/lib/systemd/network/20-usb-gadget.network"
+  install -Dm644 "$startdir/10-omamobile-usb.conf" \
+    "$pkgdir/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
+  install -Dm644 "$startdir/sshd-omamobile.conf" \
+    "$pkgdir/etc/ssh/sshd_config.d/omamobile.conf"
+  install -Dm644 "$startdir/sshd.sysusers" \
+    "$pkgdir/usr/lib/sysusers.d/sshd.conf"
+  # The console prompt has no keyboard on this phone, and it is
+  # Before=sysinit, so it holds the boot ahead of sshd.
+  install -d "$pkgdir/etc/systemd/system"
+  ln -s /dev/null "$pkgdir/etc/systemd/system/systemd-firstboot.service"
+  install -Dm644 "$startdir/leap-display.conf" \
+    "$pkgdir/usr/lib/modprobe.d/omamobile-leap-display.conf"
+  install -Dm755 "$startdir/leap-msm-modprobe" \
+    "$pkgdir/usr/lib/omamobile/leap-msm-modprobe"
+  install -Dm755 "$startdir/leap-wait-display" \
+    "$pkgdir/usr/lib/omamobile/leap-wait-display"
+  # Each touchscreen drives its own panel (loaded by omamobile-shell's phone.lua)
+  install -Dm644 "$startdir/hypr-device.lua" \
+    "$pkgdir/usr/share/omamobile/hypr/device.lua"
+  install -Dm644 "$startdir/sddm-leap.conf" \
+    "$pkgdir/usr/lib/systemd/system/sddm.service.d/10-omamobile-leap.conf"
+  # Picks msm's display or simpledrm's (device/leap/NOTES.md; simpledrm needs
+  # the patched Aquamarine in /usr/local/lib/leap)
+  install -Dm644 "$startdir/90-omamobile-leap-graphics" \
+    "$pkgdir/usr/share/uwsm/env.d/90-omamobile-leap-graphics"
+  # Battery and temperature guard: the bring-up kernel has neither
+  install -Dm755 "$startdir/omamobile-leap-guard" \
+    "$pkgdir/usr/lib/omamobile/omamobile-leap-guard"
+  install -Dm644 "$startdir/omamobile-leap-guard.service" \
+    "$pkgdir/usr/lib/systemd/system/omamobile-leap-guard.service"
+  # Suspend-to-idle only until deep sleep has been tested
+  install -Dm644 "$startdir/10-omamobile-leap-sleep.conf" \
+    "$pkgdir/usr/lib/systemd/sleep.conf.d/10-omamobile-leap.conf"
+  # A quiet console that blanks after a minute with no session (NOTES.md)
+  install -Dm644 "$startdir/60-omamobile-leap-console.conf" \
+    "$pkgdir/usr/lib/sysctl.d/60-omamobile-leap-console.conf"
+  install -Dm644 "$startdir/omamobile-leap-console-blank.service" \
+    "$pkgdir/usr/lib/systemd/system/omamobile-leap-console-blank.service"
+  # The haptics motor for feedbackd (HAPTICS-PLAN.md)
+  install -Dm644 "$startdir/72-omamobile-feedbackd.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/72-omamobile-feedbackd.rules"
+  install -Dm644 "$startdir/omamobile-feedbackd-rescan.service" \
+    "$pkgdir/usr/lib/systemd/system/omamobile-feedbackd-rescan.service"
+  # The default theme's 7 ms taps are too faint for this LRA; feedbackd
+  # picks this theme by the DT compatible and inherits the rest from default
+  install -Dm644 "$startdir/feedbackd-theme-motorola-leap.json" \
+    "$pkgdir/usr/share/feedbackd/themes/motorola,leap.json"
+  install -Dm644 "$startdir/omamobile-mirrorlist" \
+    "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
+  install -Dm644 "$startdir/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # Enable sshd, networkd, the guard and the console blank. Nothing else starts.
+  local wants="$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+  install -d "$wants"
+  ln -s ../systemd-networkd.service "$wants/systemd-networkd.service"
+  ln -s ../sshd.service "$wants/sshd.service"
+  ln -s ../omamobile-leap-guard.service "$wants/omamobile-leap-guard.service"
+  ln -s ../omamobile-leap-console-blank.service \
+    "$wants/omamobile-leap-console-blank.service"
+}

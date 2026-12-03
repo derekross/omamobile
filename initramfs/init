@@ -554,12 +554,17 @@ boot_nfs() {
 # missing we stay here in the initramfs shell.
 boot_arch() {
   grep -q omamobile.initramfs /proc/cmdline && return 1
-  local dev="" s info label check
-  for s in /sys/block/sda/sda*; do
-    grep -qx PARTNAME=userdata "$s/uevent" 2>/dev/null && dev=/dev/${s##*/}
+  local dev="" sys="" s disk info label check
+  # userdata is on sda on most phones; a descriptor's UFS_RW_LUNS names the
+  # other LUNs that may hold allowlisted partitions (leap: sde). No other
+  # LUN is searched, so a partition named userdata elsewhere is never used.
+  for s in /sys/block/sd*/sd*; do
+    disk=${s%/*}
+    ufs_rw_disk "${disk##*/}" || continue
+    grep -qx PARTNAME=userdata "$s/uevent" 2>/dev/null && { dev=/dev/${s##*/}; sys=$s; }
   done
   [ -n "$dev" ] || { say "arch: no userdata partition"; return 1; }
-  [ "$(cat /sys/block/sda/${dev#/dev/}/ro)" = 0 ] || { say "arch: userdata is read-only"; return 1; }
+  [ "$(cat "$sys/ro")" = 0 ] || { say "arch: userdata is read-only"; return 1; }
   # Strict identification is opt-in: old hand-installed roots may be unlabelled.
   # The descriptor packs this file only when it requests the root protection.
   if [ -e /etc/omamobile-root-label ]; then

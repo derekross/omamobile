@@ -1,0 +1,33 @@
+{
+  "name": "motorola,leap",
+  "parent-theme": "default",
+  "profiles": [
+    {
+      "name": "quiet",
+      "feedbacks": [
+        {
+          "event-name": "button-pressed",
+          "type": "VibraPattern",
+          "magnitudes": [ 0.8 ],
+          "durations": [ 25 ]
+        },
+        {
+          "event-name": "key-pressed",
+          "type": "VibraPattern",
+          "magnitudes": [ 0.8 ],
+          "durations": [ 25 ]
+        },
+        {
+          "event-name": "button-released",
+          "type": "VibraRumble",
+          "duration": 20
+        },
+        {
+          "event-name": "key-released",
+          "type": "VibraRumble",
+          "duration": 20
+        }
+      ]
+    }
+  ]
+}

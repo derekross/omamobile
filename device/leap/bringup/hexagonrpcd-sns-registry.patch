@@ -1,0 +1,904 @@
+diff --git a/hexagonrpcd/apps_std.c b/hexagonrpcd/apps_std.c
+index 7172bf0..c4f0aa4 100644
+--- a/hexagonrpcd/apps_std.c
++++ b/hexagonrpcd/apps_std.c
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include <errno.h>
++#include <fcntl.h>
+ #include <libhexagonrpc/error.h>
+ #include <stdio.h>
+ #include <stdint.h>
+@@ -60,8 +61,6 @@ static uint32_t apps_std_fflush(void *data,
+ 	printf("ignore fflush(%u)\n", *fd);
+ #endif
+ 
+-	memset(outbufs[0].p, 0, outbufs[0].s);
+-
+ 	return 0;
+ }
+ 
+@@ -120,6 +119,22 @@ static uint32_t apps_std_fread(void *data,
+ 	return 0;
+ }
+ 
++static uint32_t apps_std_fwrite(void *data,
++				const struct fastrpc_io_buffer *inbufs,
++				struct fastrpc_io_buffer *outbufs)
++{
++	struct apps_std_ctx *ctx = data;
++	const uint32_t *fd = inbufs[0].p;
++	uint32_t *out = outbufs[0].p;
++	ssize_t count = hexagonfs_write(ctx->fds, *fd, inbufs[1].s, inbufs[1].p);
++
++	if (count < 0)
++		return AEE_EFAILED;
++	out[0] = count;
++	out[1] = 0; /* feof is clear on write. */
++	return 0;
++}
++
+ static uint32_t apps_std_fseek(void *data,
+ 			       const struct fastrpc_io_buffer *inbufs,
+ 			       struct fastrpc_io_buffer *outbufs)
+@@ -127,12 +142,14 @@ static uint32_t apps_std_fseek(void *data,
+ 	struct apps_std_ctx *ctx = data;
+ 	const struct {
+ 		uint32_t fd;
+-		uint32_t pos;
++		int32_t pos;
+ 		uint32_t whence;
+ 	} *first_in = inbufs[0].p;
+ 	int ret;
+ 	int whence;
+ 
++	if (first_in->whence >= HRPC_ARRAY_SIZE(apps_std_whence_table))
++		return AEE_EBADPARM;
+ 	whence = apps_std_whence_table[first_in->whence];
+ 
+ 	ret = hexagonfs_lseek(ctx->fds, first_in->fd, first_in->pos, whence);
+@@ -150,27 +167,44 @@ static uint32_t apps_std_fseek(void *data,
+ 	return 0;
+ }
+ 
++/* Accept the standard binary and update spellings only. */
++static int file_open_flags(const char *mode)
++{
++	int flags;
++
++	switch (*mode++) {
++	case 'r': flags = O_RDONLY; break;
++	case 'w': flags = O_WRONLY | O_CREAT | O_TRUNC; break;
++	case 'a': flags = O_WRONLY | O_CREAT | O_APPEND; break;
++	default: return -EINVAL;
++	}
++
++	if (!strcmp(mode, "") || !strcmp(mode, "b"))
++		return flags;
++	if (!strcmp(mode, "+") || !strcmp(mode, "+b") || !strcmp(mode, "b+"))
++		return (flags & ~O_ACCMODE) | O_RDWR;
++	return -EINVAL;
++}
++
+ static uint32_t apps_std_fopen_with_env(void *data,
+ 					const struct fastrpc_io_buffer *inbufs,
+ 					struct fastrpc_io_buffer *outbufs)
+ {
+ 	struct apps_std_ctx *ctx = data;
+ 	uint32_t *out = outbufs[0].p;
+-	char rw_mode;
++	int flags;
+ 	int dirfd, fd;
+ 
+ 	// The name and environment variable must also be NULL-terminated
+-	if (((const char *) inbufs[1].p)[inbufs[1].s - 1] != 0
++	if (!inbufs[1].s || !inbufs[3].s || !inbufs[4].s
++	 || ((const char *) inbufs[1].p)[inbufs[1].s - 1] != 0
+ 	 || ((const char *) inbufs[3].p)[inbufs[3].s - 1] != 0
+ 	 || ((const char *) inbufs[4].p)[inbufs[4].s - 1] != 0)
+ 		return AEE_EBADPARM;
+ 
+-	rw_mode = ((const char *) inbufs[4].p)[0];
+-	if (rw_mode == 'w' || rw_mode == 'a') {
+-		fprintf(stderr, "Tried to open %s for writing\n",
+-				(const char *) inbufs[3].p);
+-		return AEE_EUNSUPPORTED;
+-	}
++	flags = file_open_flags(inbufs[4].p);
++	if (flags < 0)
++		return AEE_EBADPARM;
+ 
+ 	if (!strcmp(inbufs[1].p, "ADSP_LIBRARY_PATH")) {
+ 		dirfd = ctx->adsp_library_dirfd;
+@@ -188,18 +222,18 @@ static uint32_t apps_std_fopen_with_env(void *data,
+ 		return AEE_EFAILED;
+ 	}
+ 
+-	fd = hexagonfs_openat(ctx->fds, ctx->rootfd, dirfd, inbufs[3].p);
++	fd = hexagonfs_openat_mode(ctx->fds, ctx->rootfd, dirfd, inbufs[3].p, flags);
+ 	if (fd < 0) {
+ 		fprintf(stderr, "Could not open %s: %s\n",
+ 				(const char *) inbufs[3].p,
+-				strerror(errno));
+-		return AEE_EFAILED;
++				strerror(-fd));
++		return fd == -EROFS ? AEE_EUNSUPPORTED : AEE_EFAILED;
+ 	}
+ 
+ #ifdef HEXAGONRPC_VERBOSE
+-	printf("openat($%s, %s, %c) -> %d\n", (const char *) inbufs[1].p,
++	printf("openat($%s, %s, %s) -> %d\n", (const char *) inbufs[1].p,
+ 					      (const char *) inbufs[3].p,
+-					      rw_mode,
++					      (const char *) inbufs[4].p,
+ 					      fd);
+ #endif
+ 
+@@ -420,7 +454,10 @@ static const struct fastrpc_function_impl apps_std_procs[] = {
+ 		.def = &apps_std_fread_def,
+ 		.impl = apps_std_fread,
+ 	},
+-	{ .def = NULL, .impl = NULL, },
++	{
++		.def = &apps_std_fwrite_def,
++		.impl = apps_std_fwrite,
++	},
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+diff --git a/hexagonrpcd/hexagonfs.c b/hexagonrpcd/hexagonfs.c
+index bd9f353..0f14d6e 100644
+--- a/hexagonrpcd/hexagonfs.c
++++ b/hexagonrpcd/hexagonfs.c
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include <errno.h>
++#include <fcntl.h>
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <stdio.h>
+@@ -62,90 +63,67 @@ static char *copy_segment_and_advance(const char *path,
+ 	return segment;
+ }
+ 
+-static struct hexagonfs_fd *pop_dir(struct hexagonfs_fd *dir,
+-				    struct hexagonfs_fd *root)
++/* A table entry, the current path walk, and each child's up pointer
++ * own one reference apiece. Closing a parent handle may precede its child.
++ */
++static void put_fd(struct hexagonfs_fd *fd)
+ {
+-	struct hexagonfs_fd *up;
++	while (fd && --fd->refs == 0) {
++		struct hexagonfs_fd *up = fd->up;
+ 
+-	if (dir != root && dir->up != NULL) {
+-		up = dir->up;
+-
+-		if (!dir->is_assigned) {
+-			dir->ops->close(dir->data);
+-			free(dir);
+-		}
+-	} else {
+-		up = dir;
++		fd->ops->close(fd->data);
++		free(fd);
++		fd = up;
+ 	}
+-
+-	return up;
+ }
+ 
+-static int allocate_file_number(struct hexagonfs_fd **fds,
+-				struct hexagonfs_fd *fd)
++static int next_file_number(struct hexagonfs_fd **fds)
+ {
+ 	size_t i;
+ 
+ 	for (i = 0; i < HEXAGONFS_MAX_FD; i++) {
+-		if (fds[i] == NULL) {
+-			fd->is_assigned = true;
+-			fds[i] = fd;
++		if (fds[i] == NULL)
+ 			return i;
+-		}
+ 	}
+ 
+ 	return -EMFILE;
+ }
+ 
+-static void destroy_file_descriptor(struct hexagonfs_fd *fd)
+-{
+-	struct hexagonfs_fd *curr = fd;
+-	struct hexagonfs_fd *next;
+-
+-	while (curr != NULL && !curr->is_assigned) {
+-		next = curr->up;
+-		curr->ops->close(curr->data);
+-		free(curr);
+-
+-		curr = next;
+-	}
+-}
+-
+ int hexagonfs_open_root(struct hexagonfs_fd **fds, struct hexagonfs_dirent *root)
+ {
+ 	struct hexagonfs_fd *fd;
++	int slot = next_file_number(fds);
+ 	int ret;
+ 
++	if (slot < 0)
++		return slot;
+ 	fd = malloc(sizeof(struct hexagonfs_fd));
+ 	if (fd == NULL)
+ 		return -ENOMEM;
+ 
+-	fd->is_assigned = false;
++	fd->refs = 1;
+ 	fd->up = NULL;
+ 	fd->ops = root->ops;
+ 
+ 	ret = root->ops->from_dirent(root->u.ptr, true, &fd->data);
+-	if (ret)
+-		goto err;
++	if (ret) {
++		free(fd);
++		return ret;
++	}
+ 
+-	ret = allocate_file_number(fds, fd);
+-	if (ret < 0)
+-		goto err;
+-
+-	return ret;
+-
+-err:
+-	destroy_file_descriptor(fd);
+-	return ret;
++	fds[slot] = fd;
++	return slot;
+ }
+ 
+-int hexagonfs_openat(struct hexagonfs_fd **fds, int rootfd, int dirfd, const char *name)
++int hexagonfs_openat_mode(struct hexagonfs_fd **fds, int rootfd, int dirfd,
++			  const char *name, int flags)
+ {
+ 	struct hexagonfs_fd *fd;
+ 	const char *curr = name;
+ 	char *segment;
+ 	bool expect_dir;
+ 	int selected = dirfd;
++	int slot = next_file_number(fds);
+ 	int ret = 0;
+ 
+ 	if (*curr == '/') {
+@@ -155,7 +133,15 @@ int hexagonfs_openat(struct hexagonfs_fd **fds, int rootfd, int dirfd, const cha
+ 			curr++;
+ 	}
+ 
++	if (selected < 0 || selected >= HEXAGONFS_MAX_FD || !fds[selected])
++		return -EBADF;
++	if (flags != O_RDONLY && (name[0] != '/' || !*curr))
++		return -EROFS;
++
++	if (slot < 0)
++		return slot;
+ 	fd = fds[selected];
++	fd->refs++;
+ 
+ 	while (*curr != '\0' && !ret) {
+ 		segment = copy_segment_and_advance(curr, &expect_dir, &curr);
+@@ -164,10 +150,22 @@ int hexagonfs_openat(struct hexagonfs_fd **fds, int rootfd, int dirfd, const cha
+ 			goto err;
+ 		}
+ 
+-		if (!strcmp(segment, ".")) {
++		if (flags != O_RDONLY && (!strcmp(segment, "..") ||
++		    (!*curr && (expect_dir || !strcmp(segment, "."))))) {
++			ret = -EROFS;
++		} else if (!strcmp(segment, ".")) {
+ 			goto next;
+ 		} else if (!strcmp(segment, "..")) {
+-			fd = pop_dir(fd, fds[rootfd]);
++			if (fd != fds[rootfd] && fd->up) {
++				struct hexagonfs_fd *up = fd->up;
++
++				up->refs++;
++				put_fd(fd);
++				fd = up;
++			}
++		} else if (flags != O_RDONLY && !*curr) {
++			ret = fd->ops->open_write ?
++				fd->ops->open_write(fd, segment, flags, &fd) : -EROFS;
+ 		} else {
+ 			ret = fd->ops->openat(fd, segment, expect_dir, &fd);
+ 		}
+@@ -179,18 +177,29 @@ int hexagonfs_openat(struct hexagonfs_fd **fds, int rootfd, int dirfd, const cha
+ 	if (ret)
+ 		goto err;
+ 
+-	ret = allocate_file_number(fds, fd);
+-	if (ret)
+-		goto err;
+-
+-	return ret;
++	fds[slot] = fd;
++	return slot;
+ 
+ err:
+-	destroy_file_descriptor(fd);
++	put_fd(fd);
+ 
+ 	return ret;
+ }
+ 
++int hexagonfs_openat(struct hexagonfs_fd **fds, int rootfd, int dirfd, const char *name)
++{
++	return hexagonfs_openat_mode(fds, rootfd, dirfd, name, O_RDONLY);
++}
++
++ssize_t hexagonfs_write(struct hexagonfs_fd **fds, int fileno, size_t size, const void *ptr)
++{
++	if (fileno < 0 || fileno >= HEXAGONFS_MAX_FD || !fds[fileno])
++		return -EBADF;
++	if (!fds[fileno]->ops->write)
++		return -EROFS;
++	return fds[fileno]->ops->write(fds[fileno], size, ptr);
++}
++
+ int hexagonfs_close(struct hexagonfs_fd **fds, int fileno)
+ {
+ 	struct hexagonfs_fd *fd;
+@@ -202,8 +211,7 @@ int hexagonfs_close(struct hexagonfs_fd **fds, int fileno)
+ 	if (fd == NULL || fd->ops == NULL)
+ 		return -EBADF;
+ 
+-	fd->is_assigned = false;
+-	destroy_file_descriptor(fd);
++	put_fd(fd);
+ 
+ 	fds[fileno] = NULL;
+ 
+diff --git a/hexagonrpcd/hexagonfs.h b/hexagonrpcd/hexagonfs.h
+index 7682604..d67d018 100644
+--- a/hexagonrpcd/hexagonfs.h
++++ b/hexagonrpcd/hexagonfs.h
+@@ -38,6 +38,9 @@ struct hexagonfs_file_ops {
+ 		      const char *segment,
+ 		      bool expect_dir,
+ 		      struct hexagonfs_fd **out);
++	int (*open_write)(struct hexagonfs_fd *dir, const char *segment,
++			  int flags, struct hexagonfs_fd **out);
++	ssize_t (*write)(struct hexagonfs_fd *fd, size_t size, const void *ptr);
+ 	int (*readdir)(struct hexagonfs_fd *fd, size_t size, char *out);
+ 	ssize_t (*read)(struct hexagonfs_fd *fd, size_t size, void *ptr);
+ 	int (*stat)(struct hexagonfs_fd *fd, struct stat *stats);
+@@ -56,7 +59,7 @@ struct hexagonfs_dirent {
+ };
+ 
+ struct hexagonfs_fd {
+-	bool is_assigned;
++	unsigned int refs;
+ 	struct hexagonfs_fd *up;
+ 	void *data;
+ 
+@@ -64,6 +67,7 @@ struct hexagonfs_fd {
+ };
+ 
+ extern struct hexagonfs_file_ops hexagonfs_mapped_ops;
++extern struct hexagonfs_file_ops hexagonfs_registry_ops;
+ extern struct hexagonfs_file_ops hexagonfs_mapped_or_empty_ops;
+ extern struct hexagonfs_file_ops hexagonfs_mapped_sysfs_ops;
+ extern struct hexagonfs_file_ops hexagonfs_plat_subtype_name_ops;
+@@ -71,6 +75,9 @@ extern struct hexagonfs_file_ops hexagonfs_virt_dir_ops;
+ 
+ int hexagonfs_open_root(struct hexagonfs_fd **fds, struct hexagonfs_dirent *root);
+ int hexagonfs_openat(struct hexagonfs_fd **fds, int rootfd, int dirfd, const char *name);
++int hexagonfs_openat_mode(struct hexagonfs_fd **fds, int rootfd, int dirfd,
++			  const char *name, int flags);
++ssize_t hexagonfs_write(struct hexagonfs_fd **fds, int fileno, size_t size, const void *ptr);
+ int hexagonfs_close(struct hexagonfs_fd **fds, int fileno);
+ 
+ int hexagonfs_fstat(struct hexagonfs_fd **fds, int fileno, struct stat *stats);
+diff --git a/hexagonrpcd/hexagonfs_mapped.c b/hexagonrpcd/hexagonfs_mapped.c
+index fd28c8c..1d2f7a8 100644
+--- a/hexagonrpcd/hexagonfs_mapped.c
++++ b/hexagonrpcd/hexagonfs_mapped.c
+@@ -22,6 +22,8 @@
+ #include <dirent.h>
+ #include <errno.h>
+ #include <fcntl.h>
++#include <linux/openat2.h>
++#include <sys/syscall.h>
+ #include <unistd.h>
+ #include <stdbool.h>
+ #include <stdlib.h>
+@@ -78,15 +80,72 @@ err:
+ 	return ret;
+ }
+ 
+-static int mapped_openat(struct hexagonfs_fd *dir,
++/* Open one component at a time below the private registry. No symlinks
++ * or mount crossings, and truncate only an already checked regular file.
++ */
++static int registry_open(int dirfd, const char *name, int flags, bool root)
++{
++	struct open_how how = {
++		.flags = (flags & ~O_TRUNC) | O_CLOEXEC | O_NONBLOCK | O_NOCTTY,
++		.mode = (flags & O_CREAT) ? 0600 : 0,
++		.resolve = RESOLVE_NO_SYMLINKS,
++	};
++	struct stat st;
++	int fd, ret;
++
++	if (!root)
++		how.resolve |= RESOLVE_BENEATH | RESOLVE_NO_XDEV;
++	if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
++		if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))
++			return -EACCES;
++	} else if (errno != ENOENT) {
++		return -errno;
++	}
++
++	fd = syscall(SYS_openat2, dirfd, name, &how, sizeof(how));
++	if (fd < 0)
++		return -errno;
++	if (fstat(fd, &st) < 0) {
++		ret = -errno;
++	} else if (S_ISREG(st.st_mode) && st.st_nlink == 1) {
++		if (!(flags & O_TRUNC) || ftruncate(fd, 0) == 0)
++			return fd;
++		ret = -errno;
++	} else if (S_ISDIR(st.st_mode) && (flags & O_ACCMODE) == O_RDONLY) {
++		return fd;
++	} else {
++		ret = -EACCES;
++	}
++	close(fd);
++	return ret;
++}
++
++static int registry_from_dirent(const void *path, bool dir, void **fd_data)
++{
++	struct mapped_ctx *ctx = calloc(1, sizeof(*ctx));
++	int fd;
++
++	if (!ctx)
++		return -ENOMEM;
++	fd = registry_open(AT_FDCWD, path, O_DIRECTORY, true);
++	if (fd < 0) {
++		free(ctx);
++		return fd;
++	}
++	ctx->fd = fd;
++	*fd_data = ctx;
++	return 0;
++}
++
++static int mapped_open_child(struct hexagonfs_fd *dir,
+ 			 const char *segment,
+-			 bool expect_dir,
++			 bool expect_dir, int flags,
+ 			 struct hexagonfs_fd **out)
+ {
+ 	struct mapped_ctx *dir_ctx = dir->data;
+ 	struct hexagonfs_fd *fd;
+ 	struct mapped_ctx *ctx;
+-	int flags = O_RDONLY;
++	bool scratch = dir->ops == &hexagonfs_registry_ops;
+ 	int ret;
+ 
+ 	ctx = malloc(sizeof(struct mapped_ctx));
+@@ -102,17 +161,25 @@ static int mapped_openat(struct hexagonfs_fd *dir,
+ 	if (expect_dir)
+ 		flags |= O_DIRECTORY;
+ 
+-	ctx->fd = openat(dir_ctx->fd, segment, flags);
+-	if (ctx->fd == -1) {
+-		ret = -errno;
+-		goto err_free_fd;
++	if (scratch) {
++		ctx->fd = registry_open(dir_ctx->fd, segment, flags, false);
++		if (ctx->fd < 0) {
++			ret = ctx->fd;
++			goto err_free_fd;
++		}
++	} else {
++		ctx->fd = openat(dir_ctx->fd, segment, flags);
++		if (ctx->fd < 0) {
++			ret = -errno;
++			goto err_free_fd;
++		}
+ 	}
+ 
+ 	ctx->dir = NULL;
+ 
+-	fd->is_assigned = false;
++	fd->refs = 1;
+ 	fd->up = dir;
+-	fd->ops = &hexagonfs_mapped_ops;
++	fd->ops = scratch ? &hexagonfs_registry_ops : &hexagonfs_mapped_ops;
+ 	fd->data = ctx;
+ 
+ 	*out = fd;
+@@ -126,6 +193,26 @@ err:
+ 	return ret;
+ }
+ 
++static int mapped_openat(struct hexagonfs_fd *dir, const char *name, bool expect_dir,
++			 struct hexagonfs_fd **out)
++{
++	return mapped_open_child(dir, name, expect_dir, O_RDONLY, out);
++}
++
++static int registry_open_write(struct hexagonfs_fd *dir, const char *name,
++			       int flags, struct hexagonfs_fd **out)
++{
++	return mapped_open_child(dir, name, false, flags, out);
++}
++
++static ssize_t registry_write(struct hexagonfs_fd *fd, size_t size, const void *ptr)
++{
++	struct mapped_ctx *ctx = fd->data;
++	ssize_t count = write(ctx->fd, ptr, size);
++
++	return count < 0 ? -errno : count;
++}
++
+ static ssize_t mapped_read(struct hexagonfs_fd *fd, size_t size, void *out)
+ {
+ 	struct mapped_ctx *ctx = fd->data;
+@@ -322,6 +409,18 @@ static int mapped_sysfs_stat(struct hexagonfs_fd *fd, struct stat *stats)
+ 	return 0;
+ }
+ 
++struct hexagonfs_file_ops hexagonfs_registry_ops = {
++	.close = mapped_close,
++	.from_dirent = registry_from_dirent,
++	.openat = mapped_openat,
++	.open_write = registry_open_write,
++	.write = registry_write,
++	.read = mapped_read,
++	.readdir = mapped_readdir,
++	.seek = mapped_seek,
++	.stat = mapped_stat,
++};
++
+ struct hexagonfs_file_ops hexagonfs_mapped_ops = {
+ 	.close = mapped_close,
+ 	.from_dirent = mapped_from_dirent,
+diff --git a/hexagonrpcd/hexagonfs_virt_dir.c b/hexagonrpcd/hexagonfs_virt_dir.c
+index eaba520..18d9f5b 100644
+--- a/hexagonrpcd/hexagonfs_virt_dir.c
++++ b/hexagonrpcd/hexagonfs_virt_dir.c
+@@ -78,7 +78,7 @@ static int virt_dir_openat(struct hexagonfs_fd *dir,
+ 	if (fd == NULL)
+ 		return -ENOMEM;
+ 
+-	fd->is_assigned = false;
++	fd->refs = 1;
+ 	fd->up = dir;
+ 	fd->ops = ent->ops;
+ 
+diff --git a/hexagonrpcd/interface/apps_std.c b/hexagonrpcd/interface/apps_std.c
+index 67b3ace..65594c1 100644
+--- a/hexagonrpcd/interface/apps_std.c
++++ b/hexagonrpcd/interface/apps_std.c
+@@ -75,6 +75,19 @@ const struct hrpc_method_def_interp4 apps_std_fread_def = {
+ 	.inner_types = NULL,
+ };
+ 
++static const struct hrpc_arg_def_interp4 apps_std_fwrite_args[] = {
++	{ HRPC_ARG_WORD, sizeof(uint32_t) },
++	{ HRPC_ARG_BLOB_SEQ, sizeof(char) },
++	{ HRPC_ARG_OUT_BLOB, sizeof(uint32_t) },
++	{ HRPC_ARG_OUT_BLOB, sizeof(uint32_t) },
++};
++
++const struct hrpc_method_def_interp4 apps_std_fwrite_def = {
++	.msg_id = 5,
++	.n_args = HRPC_ARRAY_SIZE(apps_std_fwrite_args),
++	.args = apps_std_fwrite_args,
++};
++
+ static struct hrpc_arg_def_interp4 apps_std_fseek_args[] = {
+ 	{ HRPC_ARG_WORD, sizeof(uint32_t) },
+ 	{ HRPC_ARG_WORD, sizeof(uint32_t) },
+diff --git a/hexagonrpcd/interface/apps_std.h b/hexagonrpcd/interface/apps_std.h
+index b80a1ca..a25df0d 100644
+--- a/hexagonrpcd/interface/apps_std.h
++++ b/hexagonrpcd/interface/apps_std.h
+@@ -28,6 +28,7 @@ extern struct hrpc_method_def_interp4 apps_std_freopen_def;
+ extern struct hrpc_method_def_interp4 apps_std_fflush_def;
+ extern struct hrpc_method_def_interp4 apps_std_fclose_def;
+ extern struct hrpc_method_def_interp4 apps_std_fread_def;
++extern const struct hrpc_method_def_interp4 apps_std_fwrite_def;
+ extern struct hrpc_method_def_interp4 apps_std_fseek_def;
+ extern struct hrpc_method_def_interp4 apps_std_fopen_with_env_def;
+ extern struct hrpc_method_def_interp4 apps_std_opendir_def;
+diff --git a/hexagonrpcd/listener.h b/hexagonrpcd/listener.h
+index 8938b87..476f320 100644
+--- a/hexagonrpcd/listener.h
++++ b/hexagonrpcd/listener.h
+@@ -46,6 +46,7 @@ extern const struct fastrpc_interface localctl_interface;
+ 
+ extern const struct fastrpc_interface apps_mem_interface;
+ extern const struct fastrpc_interface apps_std_interface;
++extern const struct fastrpc_interface sns_registry_interface;
+ 
+ int run_fastrpc_listener(int fd,
+ 			 size_t n_ifaces,
+diff --git a/hexagonrpcd/meson.build b/hexagonrpcd/meson.build
+index 11244ef..02ae897 100644
+--- a/hexagonrpcd/meson.build
++++ b/hexagonrpcd/meson.build
+@@ -14,6 +14,7 @@ executable('hexagonrpcd',
+   'localctl.c',
+   'rpcd.c',
+   'rpcd_builder.c',
++  'sns_registry.c',
+   c_args : cflags,
+   include_directories : include,
+   install : true,
+diff --git a/hexagonrpcd/rpcd.c b/hexagonrpcd/rpcd.c
+index 600237b..882b9fa 100644
+--- a/hexagonrpcd/rpcd.c
++++ b/hexagonrpcd/rpcd.c
+@@ -77,6 +77,7 @@ static void print_usage(const char *argv0)
+ 	       "\t-f DEVICE\tFastRPC device node to attach to\n"
+ 	       "\t-p PROGRAM\tRun client program with shared file descriptor\n"
+ 	       "\t-R DIR\t\tRoot directory of served files (default: /usr/share/qcom/)\n"
++	       "\t-W\t\tUse writable sensors/registry-scratch under -R (requires -s)\n"
+ 	       "\t-s\t\tAttach to sensorspd\n"
+ 	       "\t-h\t\tPrint help and exit\n");
+ }
+@@ -188,18 +189,21 @@ static int start_clients(size_t n_progs, const char **progs, pid_t *pids)
+ 	return 0;
+ }
+ 
+-static void *start_reverse_tunnel(int fd, const char *device_dir, const char *dsp)
++static void *start_reverse_tunnel(int fd, const char *device_dir, const char *dsp,
++				  bool registry_scratch)
+ {
+ 	struct fastrpc_interface **ifaces;
+ 	struct hexagonfs_dirent *root_dir;
+-	size_t n_ifaces = 3;
++	size_t n_ifaces = 4;
+ 	int ret;
+ 
+ 	ifaces = malloc(sizeof(struct fastrpc_interface) * n_ifaces);
+ 	if (ifaces == NULL)
+ 		return NULL;
+ 
+-	root_dir = construct_root_dir(device_dir, dsp);
++	root_dir = construct_root_dir(device_dir, dsp, registry_scratch);
++	if (!root_dir)
++		goto err;
+ 
+ 	/*
+ 	 * The apps_remotectl interface patiently waits for this function to
+@@ -211,6 +215,7 @@ static void *start_reverse_tunnel(int fd, const char *device_dir, const char *ds
+ 	// Dynamic interfaces with no hardcoded handle
+ 	ifaces[1] = fastrpc_apps_std_init(root_dir);
+ 	ifaces[2] = fastrpc_apps_mem_init(fd);
++	ifaces[3] = (struct fastrpc_interface *) &sns_registry_interface;
+ 
+ 	ret = register_fastrpc_listener(fd);
+ 	if (ret)
+@@ -355,7 +360,7 @@ int main(int argc, char* argv[])
+ 	pid_t *pids;
+ 	size_t n_progs = 0;
+ 	int fd, ret, opt;
+-	bool attach_sns = false;
++	bool attach_sns = false, registry_scratch = false, explicit_root = false;
+ 
+ 	progs = malloc(sizeof(const char *) * argc);
+ 	if (progs == NULL) {
+@@ -373,7 +378,7 @@ int main(int argc, char* argv[])
+ 	if (guessed_device_dir != NULL)
+ 		device_dir = guessed_device_dir;
+ 
+-	while ((opt = getopt(argc, argv, "c:d:f:p:R:sh")) != -1) {
++	while ((opt = getopt(argc, argv, "c:d:f:p:R:sWh")) != -1) {
+ 		switch (opt) {
+ 			case 'c':
+ 				create_shell = optarg;
+@@ -388,7 +393,11 @@ int main(int argc, char* argv[])
+ 				progs[n_progs] = optarg;
+ 				n_progs++;
+ 				break;
++			case 'W':
++				registry_scratch = true;
++				break;
+ 			case 'R':
++				explicit_root = true;
+ 				device_dir = optarg;
+ 				break;
+ 			case 's':
+@@ -404,7 +413,7 @@ int main(int argc, char* argv[])
+ 		}
+ 	}
+ 
+-	if (!fastrpc_node) {
++	if (!fastrpc_node || (registry_scratch && (!attach_sns || !explicit_root))) {
+ 		print_usage(argv[0]);
+ 		goto err_free_pids;
+ 	}
+@@ -438,7 +447,7 @@ int main(int argc, char* argv[])
+ 	if (ret)
+ 		goto err_close_dev;
+ 
+-	start_reverse_tunnel(fd, device_dir, dsp);
++	start_reverse_tunnel(fd, device_dir, dsp, registry_scratch);
+ 
+ 	terminate_clients(n_progs, pids);
+ 
+diff --git a/hexagonrpcd/rpcd_builder.c b/hexagonrpcd/rpcd_builder.c
+index d374958..19178e7 100644
+--- a/hexagonrpcd/rpcd_builder.c
++++ b/hexagonrpcd/rpcd_builder.c
+@@ -30,6 +30,7 @@
+ #define DSP_LIBS		"/dsp/"
+ #define SENSORS_CONFIG		"/sensors/config/"
+ #define SENSORS_REGISTRY	"/sensors/registry/"
++#define SENSORS_SCRATCH		"/sensors/registry-scratch"
+ #define SNS_REG_CONFIG		"/sensors/sns_reg.conf"
+ #define SYSFS_SOCINFO		"/socinfo/"
+ 
+@@ -109,9 +110,12 @@ static struct hexagonfs_dirent *hfs_map_or_empty(const char *name, const char *p
+  *
+  * TODO: Make this free()-able with reference counts
+  */
+-struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
++struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp,
++					   bool registry_scratch)
+ {
+ 	char *acdbdata, *dsp_libs, *sns_cfg, *sns_reg, *sns_reg_config, *socinfo;
++	const char *reg_path = registry_scratch ? SENSORS_SCRATCH : SENSORS_REGISTRY;
++	struct hexagonfs_dirent *registry;
+ 	size_t n_prefix;
+ 	struct hexagonfs_dirent *persist_dir, *vendor_dir;
+ 
+@@ -119,7 +123,7 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 
+ 	acdbdata = malloc(n_prefix + strlen(ACDBDATA) + 1);
+ 	sns_cfg = malloc(n_prefix + strlen(SENSORS_CONFIG) + 1);
+-	sns_reg = malloc(n_prefix + strlen(SENSORS_REGISTRY) + 1);
++	sns_reg = malloc(n_prefix + strlen(reg_path) + 1);
+ 	sns_reg_config = malloc(n_prefix + strlen(SNS_REG_CONFIG) + 1);
+ 	socinfo = malloc(n_prefix + strlen(SYSFS_SOCINFO) + 1);
+ 
+@@ -137,7 +141,7 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 
+ 	if (sns_reg != NULL) {
+ 		strcpy(sns_reg, prefix);
+-		strcat(sns_reg, SENSORS_REGISTRY);
++		strcat(sns_reg, reg_path);
+ 	}
+ 
+ 	if (sns_reg_config != NULL) {
+@@ -160,11 +164,20 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 	 * Some platforms need this in / and some need it in /mnt/vendor. Form
+ 	 * a hard link between both locations.
+ 	 */
++	if (!sns_reg)
++		return NULL;
++
++	if (registry_scratch) {
++		registry = hfs_map("registry", sns_reg);
++		if (registry)
++			registry->ops = &hexagonfs_registry_ops;
++	} else {
++		registry = hfs_mkdir("registry", 1, hfs_map("registry", sns_reg));
++	}
++
+ 	persist_dir = hfs_mkdir("persist", 1,
+ 				hfs_mkdir("sensors", 1,
+-					hfs_mkdir("registry", 1,
+-						hfs_map("registry", sns_reg)
+-					)
++					registry
+ 				)
+ 		      );
+ 
+diff --git a/hexagonrpcd/rpcd_builder.h b/hexagonrpcd/rpcd_builder.h
+index b68e6c4..e112742 100644
+--- a/hexagonrpcd/rpcd_builder.h
++++ b/hexagonrpcd/rpcd_builder.h
+@@ -24,6 +24,7 @@
+ 
+ #include "hexagonfs.h"
+ 
+-struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp);
++struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp,
++					   bool registry_scratch);
+ 
+ #endif
+diff --git a/hexagonrpcd/sns_registry.c b/hexagonrpcd/sns_registry.c
+new file mode 100644
+index 0000000..24e9453
+--- /dev/null
++++ b/hexagonrpcd/sns_registry.c
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++/*
++ * Minimal sns_registry interface for the sensors PD.
++ *
++ * Newer sensor firmware opens "sns_registry" on the application processor
++ * and calls its only method, get_property(name, value), to read Android
++ * system properties. Supply the regional selector for leap (retus). Other
++ * properties take the empty default.
++ */
++
++#include <libhexagonrpc/error.h>
++#include <libhexagonrpc/hexagonrpc.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "iobuffer.h"
++#include "listener.h"
++
++static const struct hrpc_arg_def_interp4 sns_registry_get_property_args[] = {
++	{ HRPC_ARG_BLOB_SEQ, sizeof(char) },
++	{ HRPC_ARG_OUT_BLOB_SEQ, sizeof(char) },
++};
++
++static const struct hrpc_method_def_interp4 sns_registry_get_property_def = {
++	.msg_id = 0,
++	.n_args = HRPC_ARRAY_SIZE(sns_registry_get_property_args),
++	.args = sns_registry_get_property_args,
++	.n_inner_types = 0,
++	.inner_types = NULL,
++};
++
++static uint32_t sns_registry_get_property(void *data,
++					  const struct fastrpc_io_buffer *inbufs,
++					  struct fastrpc_io_buffer *outbufs)
++{
++	const char *name = inbufs[1].p;
++
++	(void) data;
++
++	if (inbufs[1].s == 0 || name[inbufs[1].s - 1] != 0)
++		return AEE_EBADPARM;
++
++	/* Android PROP_VALUE_MAX; this method has only one output buffer. */
++	if (outbufs[0].s < 92)
++		return AEE_EBADPARM;
++
++	memset(outbufs[0].p, 0, outbufs[0].s);
++	if (!strcmp(name, "vendor.sensor.use_prc_config"))
++		memcpy(outbufs[0].p, "false", sizeof("false"));
++
++	fprintf(stderr, "sns_registry: get_property(%s) -> %s\n", name,
++		*(const char *)outbufs[0].p ? (const char *)outbufs[0].p : "unset");
++
++	return 0;
++}
++
++static const struct fastrpc_function_impl sns_registry_procs[] = {
++	{ .def = &sns_registry_get_property_def, .impl = sns_registry_get_property, },
++};
++
++const struct fastrpc_interface sns_registry_interface = {
++	.name = "sns_registry",
++	.data = NULL,
++	.n_procs = 1,
++	.procs = sns_registry_procs,
++};
+diff --git a/tests/test_hexagonfs.c b/tests/test_hexagonfs.c
+index 38e767d..1ff292e 100644
+--- a/tests/test_hexagonfs.c
++++ b/tests/test_hexagonfs.c
+@@ -30,7 +30,7 @@
+ static int test_mapped_seq_read(const char *path)
+ {
+ 	struct hexagonfs_fd file = {
+-		.is_assigned = true,
++		.refs = 1,
+ 		.up = NULL,
+ 		.ops = &hexagonfs_mapped_ops,
+ 	};

@@ -1,0 +1,63 @@
+#!/omamobile/busybox sh
+# SPDX-License-Identifier: MIT
+# Stage 1 of the leap kexec chain-loader (device/leap/chainload/), after
+# device/dodge/chainload/init.
+#
+# Runs as PID 1 from the kernel's built-in initramfs (CONFIG_CMDLINE_FORCE
+# rdinit=/omamobile/init). ABL started this kernel on the stock DTB. It
+# mounts proc and sysfs only, never opens a block device, and kexecs
+# stage 2: our kernel, our DTB, the shared initramfs.
+#
+# Unlike dodge there is no rooted capture of this phone's memory map, so
+# the map is not baked in at pack time: stage 1 copies the `reg` ABL wrote
+# into the running FDT's memory node into stage 2's DTB, with fdtput.
+# Failure holds for 230 s and resets. PID 1 never exits.
+B=/omamobile/busybox
+RUN="/omamobile/lib/ld-musl-aarch64.so.1 --library-path /omamobile/lib"
+log() { echo "omamobile-chain: $1" > /dev/kmsg 2>/dev/null || true; }
+hold() {
+  log "$1"
+  $B sleep 230
+  echo b > /proc/sysrq-trigger
+  while :; do $B sleep 60; done
+}
+$B mount -t proc proc /proc
+$B mount -t sysfs sysfs /sys 2>/dev/null || true
+CMDLINE=$($B cat /omamobile/cmdline)
+if $B grep -E '^/dev/sd' /proc/mounts >/dev/null 2>&1; then
+  hold "refuse: block device mounted in stage 1"
+fi
+
+MEM_REG=""
+for cand in /proc/device-tree/memory/reg /proc/device-tree/memory@*/reg; do
+  if [ -f "$cand" ]; then MEM_REG=$cand; break; fi
+done
+[ -n "$MEM_REG" ] || hold "refuse: no memory node in the running FDT"
+# 16 bytes per bank (2 address cells, 2 size cells), at least one bank
+SIZE=$($B stat -c %s "$MEM_REG")
+[ "$SIZE" -ge 16 ] && [ $((SIZE % 16)) -eq 0 ] || hold "refuse: memory reg is $SIZE bytes"
+WORDS=$($B hexdump -v -e '4/1 "%02x" " "' "$MEM_REG")
+log "memory reg ($SIZE bytes): $WORDS"
+# Total size must be plausible: more than 1 GiB (sum of the size cells)
+set -- $WORDS
+TOTAL=0
+while [ $# -ge 4 ]; do
+  TOTAL=$((TOTAL + (0x$3 << 32) + 0x$4))
+  shift 4
+done
+[ "$TOTAL" -gt 1073741824 ] || hold "refuse: memory map totals $TOTAL bytes"
+
+$B cp /omamobile/stage2.dtb /stage2.dtb
+# shellcheck disable=SC2086
+$RUN /omamobile/fdtput -t x /stage2.dtb /memory@a0000000 reg $WORDS \
+  || hold "refuse: fdtput failed"
+log "kexec stage 2, memory $((TOTAL >> 20)) MiB"
+if $RUN /omamobile/kexec -c -l /omamobile/Image --dtb=/stage2.dtb \
+    --initrd=/omamobile/initrd --command-line="$CMDLINE"; then
+  $RUN /omamobile/kexec -e
+  $B sleep 200
+else
+  $B sleep 230
+fi
+echo b > /proc/sysrq-trigger
+while :; do $B sleep 60; done
