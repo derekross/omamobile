@@ -196,7 +196,17 @@ class Proximity:
             pass
 
 
+def wake_turned_off():
+    """~/.config/omamobile/doubletap-off: the owner turned the double-tap wake
+    off (a touchscreen that can report one touch as two woke the phone). Only
+    the wake: the dark-and-unlocked lock below keeps running."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.exists(os.path.join(base, "omamobile", "doubletap-off"))
+
+
 def wake():
+    if wake_turned_off():
+        return
     subprocess.run(["omamobile-keys", "double-tap"], check=False)
 
 
