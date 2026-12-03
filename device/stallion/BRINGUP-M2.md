@@ -478,3 +478,14 @@ Kernel `7.3.0-rc6-omamobile-push1-g5b6673e9ccd9`: the pull requests' heads after
 - **Fingerprint** [V]: `goodix-fp` binds without the node's `status` line; `omamobile-fp` active.
 - **Not run:** the lock's retry for a late sensor file (#1179's new head isn't installed), a 6 GHz join on these heads, a miss after a reading, the amplifiers' path with no firmware.
 - **Slot B's tries:** three after the flash, one spent by this boot: two left.
+
+### 2026-12-03, afternoon: the speaker's quiet-then-loud start, recorded, and the GPU's top level
+
+Same boot as the night's entry above (`7.3.0-rc6-omamobile-push1-g5b6673e9ccd9`), about 15 h up, the owner away; the lead over USB SSH with a sleep inhibitor held.
+
+- **The speaker's start, on the microphones** [V]: `arecord -D hw:0,8` (EP1 capture, both microphones) during `aplay -D hw:0,5` (EP6) of -20 dBFS tones, PipeWire idle, 50 ms RMS windows.
+  - **Two 2 s 660 Hz tones 3 s apart** (the night's case the owner heard as "quiet, then louder"): about -47 dBFS for 1.3 to 1.85 s, then one step of about 32 dB to -15 dBFS (mic 0) or -18 dBFS (mic 1) for the rest of the tone. The step falls within one 50 ms window, at the same time on both microphones. The room reads about -60.
+  - **1 s 1 kHz tones:** level at -42 dBFS for the whole second after idle or a 3 s gap. A tone 1 s after the previous one opened loud (-19 dBFS for 100 ms, -11 dBFS for 450 ms in another run) and then dropped to -42.
+- **Not the amplifiers' settings** [V]: page 0 registers 0x0c to 0x0f on both TAS2572s held stock's values at rest, in the quiet part and in the loud part (top 0x91, 0x40, 0x48, 0x4a; bottom 0x91, 0x44, 0x4c, 0x4e). The speaker tuning service had run this boot with all four commands taken. The AoC's log at the stream's start showed one "DeepBuffer, ZeroEP 480 frames" (the ring start linux-omamobile#324 queues again) and nothing after it.
+- **Open:** which stage makes the step. The AoC's speaker protection is the likeliest [I]: the 11-28 entries show it holding the output down while its coil readings are off. Its resistance and temperature (keys 21-24) weren't read during these tones. That's the next reading.
+- **The GPU at 890 MHz** [V]: devfreq `1f000000.gpu` offers 150 to 890 MHz in 13 levels. `trans_stat` has 1236 ms at 890 MHz this boot over 55 transitions, from ordinary use. The `gpu` and `g3d` clocks report devfreq's rate. No GPU fault, timeout or reset line in the kernel log. Not yet under a sustained load.
