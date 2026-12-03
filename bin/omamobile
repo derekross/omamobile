@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# omamobile: Omarchy Mobile development tool (native Omarchy on Pixel).
+# omamobile: Omamobile development tool (native Omarchy on Pixel).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
@@ -267,6 +267,20 @@ images_for_device() {
   [[ $got == "$DEVICE" ]] || die "$1 holds images for '${got:-an unknown device}', not $DEVICE (run: DEVICE=$DEVICE omamobile images)"
 }
 
+# An AVB_FOOTERS image is padded to its declared partition size (bin/omamobile
+# images), because ABL reads the footer from the end of the partition: refuse a
+# short or oversized image before contacting the phone.
+check_avb_image_sizes() {
+  local img=$1 e p avb isize
+  for e in ${DEV_AVB_FOOTERS:-}; do
+    p=${e%%:*} avb=$((${e#*:}))
+    [[ -f "$img/$p.img" ]] || die "missing $img/$p.img (run: omamobile images)"
+    isize=$(stat -c %s "$img/$p.img")
+    ((isize == avb)) ||
+      die "$p.img is $isize bytes, not the $avb bytes device/$DEVICE/device.conf's AVB_FOOTERS pads it to (bin/omamobile images)"
+  done
+}
+
 # Is <image>_b on the device's storage-guard allowlist?
 slot_b_allowed() { [[ " $DEV_UFS_RW " == *" ${1}_b "* ]]; }
 
@@ -326,18 +340,35 @@ cmd_capture() {
     fastboot -s "$(fastboot_serial)" getvar all > "$dir/fastboot-getvar-all.txt" 2>&1
   elif adb get-state >/dev/null 2>&1; then
     say "Capturing Android state into $dir"
-    local root=""
-    [[ "$(adb shell id -u)" == 0 ]] && root=1
+    # Root is adb's own (a userdebug build, adb root), or Magisk's su, which
+    # answers only once the owner has granted Shell in its Superuser tab.
+    # An ungranted su waits for an answer on the phone, hence the timeout.
+    local root="" su=""
+    if [[ "$(adb shell id -u | tr -d '\r')" == 0 ]]; then
+      root=1
+    elif [[ "$(timeout 30 adb shell "su -c 'id -u'" 2>/dev/null | tr -d '\r')" == 0 ]]; then
+      root=1 su=1
+    elif adb shell 'command -v su' >/dev/null 2>&1; then
+      echo "  (su is there but did not answer as root: grant Shell in Magisk's Superuser tab for the capture, and revoke it there when it is done)"
+    fi
+    # Run one command as root: adb's own shell, or through su
+    capture_as_root() { if [[ -n $su ]]; then adb shell "su -c '$1'"; else adb shell "$1"; fi; }
+    # The reads that keep their errors in their file may each fail in part:
+    # a stock build can deny a file (Samsung's denies /proc/cmdline to the
+    # shell) or lack a directory (no /vendor_dlkm), and the rest still runs
+    partial() { echo "  ($1 is incomplete: the phone refused part of it, the error is inside)"; }
     adb shell getprop > "$dir/getprop.txt"
     adb shell 'ls -l /dev/block/by-name/' > "$dir/partitions-by-name.txt"
-    adb shell cat /proc/cpuinfo /proc/meminfo /proc/cmdline > "$dir/proc.txt" 2>&1
-    adb shell 'ls -lR /vendor/lib/modules /vendor_dlkm/lib/modules' > "$dir/vendor-modules.txt" 2>&1
+    adb shell cat /proc/cpuinfo /proc/meminfo /proc/cmdline > "$dir/proc.txt" 2>&1 || partial proc.txt
+    adb shell 'ls -lR /vendor/lib/modules /vendor_dlkm/lib/modules' > "$dir/vendor-modules.txt" 2>&1 || partial vendor-modules.txt
     if [[ -n "$root" ]]; then
       say "Root available: device tree, kernel log, modules, interrupts, memory map"
-      adb shell cat /sys/firmware/fdt > "$dir/live.dtb"
-      adb shell dmesg > "$dir/dmesg.txt"
-      adb shell cat /proc/modules /proc/interrupts /proc/iomem > "$dir/proc-root.txt" 2>&1
-      adb shell 'ls /vendor/firmware' > "$dir/vendor-firmware.txt" 2>&1
+      capture_as_root 'cat /sys/firmware/fdt' > "$dir/live.dtb"
+      capture_as_root dmesg > "$dir/dmesg.txt"
+      capture_as_root 'cat /proc/modules /proc/interrupts /proc/iomem' > "$dir/proc-root.txt" 2>&1 || partial proc-root.txt
+      capture_as_root 'ls /vendor/firmware' > "$dir/vendor-firmware.txt" 2>&1 || partial vendor-firmware.txt
+      # The grant outlasts the capture: root over adb on an everyday phone
+      [[ -z $su ]] || echo "  (done with root: revoke Shell in Magisk's Superuser tab if you granted it for this capture)"
     else
       echo "  (no root: skipping device tree, dmesg and memory map)"
     fi
@@ -390,7 +421,7 @@ cmd_kernel() {
   # MANIFEST: clang's own version line (the Android build and llvm-project
   # commit) and the directory's name, never a path (MANIFEST is published)
   {
-    echo "clang: $("$CLANG_DIR/bin/clang" --version | head -1)"
+    echo "clang: $("$CLANG_DIR/bin/clang" --version | sed -n 1p)"
     echo "clang source: $CLANG_SOURCE, $(basename "$CLANG_DIR")"
   } > "$KERNEL_OUT/toolchain.txt"
   say "$(head -1 "$KERNEL_OUT/toolchain.txt")"
@@ -560,7 +591,7 @@ initramfs_config() {
   # pack it as one line with single spaces, the form the init accepts
   read -ra rw <<<"$DEV_UFS_RW"
   # The USB gadget's product string: USB_PRODUCT, else NAME. Neither: no
-  # file, and the init says "Omarchy Mobile". A USB string descriptor holds
+  # file, and the init says "Omamobile". A USB string descriptor holds
   # at most 126 characters; printable ASCII keeps it one plain line.
   local product=${DEV_USB_PRODUCT:-${DEV_NAME:-}}
   if [[ -n $product ]]; then
@@ -639,7 +670,7 @@ pack_initramfs_modules() {
   mkdir -p "$dest"
   for m in "$@"; do
     [[ $m =~ ^[a-z0-9_-]+$ ]] || die "INITRAMFS_MODULES: bad module name '$m'"
-    ko=$(find "$mdir" -name "$m.ko" | head -1)
+    ko=$(find "$mdir" -name "$m.ko" | sed -n 1p)
     if [[ -z $ko ]] && grep -q "/$m\.ko\$" "$mdir/modules.builtin" 2>/dev/null; then
       say "INITRAMFS_MODULES: $m is built in"
       continue
@@ -823,7 +854,7 @@ cmd_initramfs() {
   if [[ -f $ROOT/packages/$DEV_PACKAGE/src/omamobile-bootctl.c ]]; then
     [[ -n ${CLANG_DIR:-} && -d $CLANG_DIR ]] || die "no clang found: run tools/fetch-toolchain (or 'lineage-ref sync', or set CLANG_DIR)"
     sysroot=$(alpine_sysroot)
-    builtins=$(find "$CLANG_DIR/lib/clang" -name 'libclang_rt.builtins-aarch64-android.a' | head -1)
+    builtins=$(find "$CLANG_DIR/lib/clang" -name 'libclang_rt.builtins-aarch64-android.a' | sed -n 1p)
     "$CLANG_DIR/bin/clang" --target=aarch64-linux-musl --sysroot="$sysroot" -fuse-ld=lld -static -nostdlib -O2 \
       -o "$stage/usr/local/bin/devmem" "$sysroot/usr/lib/crt1.o" "$sysroot/usr/lib/crti.o" \
       "$ROOT/tools/devmem.c" -L"$sysroot/usr/lib" -lc "$builtins" "$sysroot/usr/lib/crtn.o"
@@ -1276,6 +1307,7 @@ cmd_flash() {
   [[ $DEV_BOOT_METHOD != qcom-abl ]] ||
     die "flash refuses BOOT_METHOD=qcom-abl (no in-tree day-2 update path yet; see device/$DEVICE/BRINGUP-M1.md)"
   images_for_device "$img"
+  check_avb_image_sizes "$img"
   in_fastboot || die "phone not in fastboot (try: omamobile fastboot)"
   local serial cur
   serial=$(fastboot_serial) || exit 1
@@ -1285,7 +1317,7 @@ cmd_flash() {
   # from stock Android on A, which a development phone falls back to (and
   # `omamobile fastboot` crashes it into), so that case is named by hand
   # with --from-slot-a.
-  cur=$(timeout 10 fastboot -s "$serial" getvar current-slot 2>&1 | sed -n 's/^current-slot: *_\{0,1\}\([ab]\)$/\1/p' | head -1)
+  cur=$(timeout 10 fastboot -s "$serial" getvar current-slot 2>&1 | sed -n 's/^current-slot: *_\{0,1\}\([ab]\)$/\1/p' | sed -n 1p)
   if [[ $cur == a ]]; then
     ((from_a)) || die "this phone runs from slot A (a release from slot A, or stock Android); flash writes slot B and makes it active, development only. A development phone that fell back to stock on slot A: omamobile flash --from-slot-a"
     printf '\e[1;31m' >&2
@@ -1339,6 +1371,7 @@ cmd_push() {
   [[ $DEV_BOOT_METHOD != qcom-abl ]] ||
     die "push refuses BOOT_METHOD=qcom-abl (no in-tree day-2 update path yet; see device/$DEVICE/BRINGUP-M1.md)"
   images_for_device "$img"
+  check_avb_image_sizes "$img"
   "$ssh" true || die "phone not reachable at 172.16.42.1"
   # Read-only, before anything else (modules-push included): push writes
   # slot B, so the phone must say it runs from B. A release installed on the

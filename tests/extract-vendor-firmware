@@ -107,6 +107,18 @@ make_vendor() {
     for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do echo "WMDR $f $g" > "$v/firmware/$f"; done
     return
   fi
+  if [[ $dev == akita ]]; then
+    # The chip revision's four Wi-Fi files, beside a region NVRAM the tool
+    # must not take, and the Bluetooth patch
+    printf 'fictional 4383a3-roml Version=20.0.1 (%s)\n' "$g" > "$v/firmware/fw_bcmdhd.bin_4383_a3"
+    printf 'NVRAMRev=%s\n' "$g" > "$v/firmware/bcmdhd.cal_4383_a3"
+    printf 'NVRAMRev=region-%s\n' "$g" > "$v/firmware/bcmdhd.cal_MMW"
+    echo "clm $g" > "$v/firmware/bcmdhd_clm.blob_4383_a3"
+    echo "txcap $g" > "$v/firmware/bcmdhd_txcap.blob_4383_a3"
+    echo "fictional BCM4383A3 REL $g" > "$v/firmware/brcm/BCM.hcd"
+    echo "{\"accel\": \"$g\"}" > "$v/etc/sensors/registry/fictional_accel.json"
+    return
+  fi
   printf 'fictional 4389c1-roml Version=1.0.1 (%s)\n' "$g" > "$v/firmware/fw_bcmdhd.bin"
   printf 'NVRAMRev=%s\n' "$g" > "$v/firmware/bcmdhd.cal"
   echo "clm $g" > "$v/firmware/bcmdhd_clm.blob"
@@ -135,7 +147,25 @@ mfc_fw() {
 make_vendor "$t/v1" cheetah gen1
 make_vendor "$t/v2" cheetah gen2
 make_vendor "$t/husky" husky gen3
+make_vendor "$t/akita" akita gen5
 make_vendor "$t/panther" panther gen4
+
+# Dipper reads local backup copies and keeps the split modem firmware beside
+# each renamed MDT header.
+mkdir -p "$t/dipper-source/vendor/firmware" "$t/dipper-source/vendor" \
+  "$t/dipper-source/modem/image" "$t/dipper-source/bluetooth/image"
+echo 'ro.product.vendor.device=dipper' > "$t/dipper-source/vendor/build.prop"
+for f in a630_zap ipa_fws; do
+  echo "$f metadata" > "$t/dipper-source/vendor/firmware/$f.mdt"
+  echo "$f segment" > "$t/dipper-source/vendor/firmware/$f.b00"
+done
+for f in adsp cdsp modem venus; do
+  echo "$f metadata" > "$t/dipper-source/modem/image/$f.mdt"
+  echo "$f segment" > "$t/dipper-source/modem/image/$f.b00"
+done
+echo mba > "$t/dipper-source/modem/image/mba.mbn"
+echo crnv > "$t/dipper-source/bluetooth/image/crnv21.bin"
+echo crbtfw > "$t/dipper-source/bluetooth/image/crbtfw21.tlv"
 
 FW=usr/lib/firmware/updates
 REG=usr/share/omamobile/sensors/registry
@@ -154,6 +184,21 @@ cs40l26-dvl.bin
 cs40l26-svc.bin
 cs40l26.bin
 cs40l26.wmfw"
+DIPPER_FILES="cdsp.b00
+cdsp.mdt
+qca/Xiaomi/dipper/crnv21.bin
+qca/crbtfw21.tlv
+qcom/sdm845/Xiaomi/dipper/a630_zap.b00
+qcom/sdm845/Xiaomi/dipper/a630_zap.mbn
+qcom/sdm845/Xiaomi/dipper/adsp.b00
+qcom/sdm845/Xiaomi/dipper/adsp.mbn
+qcom/sdm845/Xiaomi/dipper/ipa_fws.b00
+qcom/sdm845/Xiaomi/dipper/ipa_fws.mbn
+qcom/sdm845/Xiaomi/dipper/mba.mbn
+qcom/sdm845/Xiaomi/dipper/modem.b00
+qcom/sdm845/Xiaomi/dipper/modem.mbn
+qcom/venus-5.2/venus.b00
+qcom/venus-5.2/venus.mbn"
 
 # run VENDOR IMG ARGS...: the tool with the stand-ins first on PATH
 run() {
@@ -206,6 +251,42 @@ else
   cat "$t/log"; fail "fresh: a first run succeeds"
 fi
 
+o=$t/dipper
+if run "$t/dipper-source" "$t/dipper-source" -d dipper -o "$o"; then
+  [[ $(listed "$o") == "$DIPPER_FILES" ]] || fail "dipper: checksum list names DTS firmware and modem segments"
+  [[ $(cat "$o/$FW/qcom/sdm845/Xiaomi/dipper/a630_zap.mbn") == "a630_zap metadata" &&
+     $(cat "$o/$FW/qcom/sdm845/Xiaomi/dipper/a630_zap.b00") == "a630_zap segment" &&
+     $(cat "$o/$FW/qcom/sdm845/Xiaomi/dipper/adsp.mbn") == "adsp metadata" &&
+     $(cat "$o/$FW/qcom/sdm845/Xiaomi/dipper/adsp.b00") == "adsp segment" &&
+     $(cat "$o/$FW/cdsp.mdt") == "cdsp metadata" &&
+     $(cat "$o/$FW/cdsp.b00") == "cdsp segment" &&
+     $(cat "$o/$FW/qcom/venus-5.2/venus.mbn") == "venus metadata" &&
+     $(cat "$o/$FW/qcom/venus-5.2/venus.b00") == "venus segment" &&
+     $(cat "$o/$FW/qca/Xiaomi/dipper/crnv21.bin") == "crnv" &&
+     $(cat "$o/$FW/qca/crbtfw21.tlv") == "crbtfw" ]] ||
+    fail "dipper: vendor and modem MDT metadata keep their split segments"
+  (cd "$o/$FW" && sha256sum --quiet -c "$o/vendor-firmware.sha256") || fail "dipper: output checksums match"
+  pass_since "$n" "dipper: partition roots map firmware and split modem segments"
+else
+  cat "$t/log"; fail "dipper: partition-root extraction succeeds"
+fi
+
+cp "$t/dipper-source/vendor/firmware/a630_zap.b00" "$t/a630_zap.b00"
+rm "$t/dipper-source/vendor/firmware/a630_zap.b00"
+if run "$t/dipper-source" "$t/dipper-source" -d dipper -o "$t/dipper-missing-segment"; then
+  fail "dipper: missing split firmware segment is refused"
+fi
+grep -qF 'vendor/firmware/a630_zap has no .bNN segment' "$t/log" || fail "dipper: missing split segment is named"
+mv "$t/a630_zap.b00" "$t/dipper-source/vendor/firmware/a630_zap.b00"
+cp "$t/dipper-source/vendor/build.prop" "$t/build.prop"
+echo 'ro.product.vendor.device=other' > "$t/dipper-source/vendor/build.prop"
+if run "$t/dipper-source" "$t/dipper-source" -d dipper -f -o "$t/dipper-wrong-device"; then
+  fail "dipper: a backup for another device is refused"
+fi
+grep -qF "vendor/build.prop identifies 'other', not dipper" "$t/log" || fail "dipper: source device mismatch is named"
+mv "$t/build.prop" "$t/dipper-source/vendor/build.prop"
+pass "dipper: wrong-device and missing split firmware backups are refused"
+
 # --- A reused output directory -------------------------------------------------
 o=$t/reuse n=$failed
 seed "$o"
@@ -236,6 +317,29 @@ else
   cat "$t/log"; fail "husky: a run over a cheetah generation succeeds"
 fi
 
+o=$t/akita-reuse n=$failed
+seed "$o"
+if run "$t/akita" "$t/ext4.img" -d akita -o "$o"; then
+  [[ ! -e $o/usr/share/omamobile/sensors ]] || fail "akita: no sensor registry (no AoC driver yet)"
+  [[ $(listed "$o" | tr '\n' ' ') == "brcm/BCM.google,zuma-akita.hcd brcm/brcmfmac4383-pcie.google,zuma-akita.bin brcm/brcmfmac4383-pcie.google,zuma-akita.clm_blob brcm/brcmfmac4383-pcie.google,zuma-akita.txcap_blob brcm/brcmfmac4383-pcie.google,zuma-akita.txt " ]] ||
+    fail "akita: the checksum list names akita's four Wi-Fi files and its Bluetooth patch only"
+  [[ $(find "$o/$FW" -type f | wc -l) == 5 ]] || fail "akita: no cheetah firmware stays"
+  [[ $(cat "$o/$FW/brcm/brcmfmac4383-pcie.google,zuma-akita.txt") == "NVRAMRev=gen5" ]] ||
+    fail "akita: the NVRAM is the chip revision's, not a region's"
+  grep -qF 'Bluetooth patch: BCM4383A3 REL gen5' "$t/log" || fail "akita: the Bluetooth patch's release is reported"
+  pass_since "$n" "akita: a run over a cheetah generation leaves only akita's files"
+else
+  cat "$t/log"; fail "akita: a run over a cheetah generation succeeds"
+fi
+
+o=$t/akita-wrong n=$failed
+if run "$t/husky" "$t/ext4.img" -d akita -o "$o"; then
+  fail "akita: husky's vendor image is refused"
+else
+  grep -qF "vendor partition is for 'husky', not akita" "$t/log" || { cat "$t/log"; fail "akita: the refusal names the vendor's device"; }
+  pass_since "$n" "akita: another device's vendor image is refused"
+fi
+
 o=$t/panther-out n=$failed
 rm -rf "$o"
 if run "$t/panther" "$t/ext4.img" -d panther -o "$o"; then
@@ -260,6 +364,9 @@ refuses "panther: a missing MFC firmware" "/vendor/firmware/mfc_fw.bin is missin
 # patch (here the 7 Pro's) is refused
 rm -rf "$t/husky-otherbt"; cp -r "$t/husky" "$t/husky-otherbt"; echo "BCM4389C1 fictional" > "$t/husky-otherbt/firmware/brcm/BCM.hcd"
 refuses "husky: another chip's Bluetooth patch" "BCM.hcd is not a Pixel 8 Pro (G5SN_V<n>_HK3) Bluetooth patch" "$t/husky-otherbt" "$t/ext4.img" -d husky
+# akita's Bluetooth patch must be a BCM4383 A3's: the 8 Pro's is refused
+rm -rf "$t/akita-otherbt"; cp -r "$t/akita" "$t/akita-otherbt"; echo "fictional G5SN_V17_HK3 REL" > "$t/akita-otherbt/firmware/brcm/BCM.hcd"
+refuses "akita: another chip's Bluetooth patch" "BCM.hcd is not a BCM4383A3 Bluetooth patch" "$t/akita-otherbt" "$t/ext4.img" -d akita
 # husky runs the haptics checks too: a Halo WMFW that isn't the CS40L26's is refused
 rm -rf "$t/husky-otherhap"; cp -r "$t/husky" "$t/husky-otherhap"; halo "calib fictional" > "$t/husky-otherhap/firmware/cs40l26.wmfw"
 refuses "husky: another part's haptics firmware" "cs40l26.wmfw is not a CS40L26 firmware" "$t/husky-otherhap" "$t/ext4.img" -d husky
@@ -364,6 +471,63 @@ for root in / // /usr/.. "$t/link-to-root"; do
     pass "$name: refused before anything is written"
   fi
 done
+rm -rf "$t/work-root"
+if "$EVF" -w "$t/work-root" -o "" "$t/junk.img" > "$t/log" 2>&1; then
+  fail "-o '' (empty): refused"
+elif [[ $(sed -n '/^error: /p' "$t/log") != "error: can't resolve -o ''" || -e $t/work-root ]]; then
+  cat "$t/log"; fail "-o '' (empty): refused before anything is written"
+else
+  pass "-o '' (empty): refused before anything is written"
+fi
+nl_bind=$t/root-nl$'\n'
+mkdir -p "$t/root-bind" "$nl_bind"
+wrap=()
+bwrap_cmd=(bwrap --ro-bind / / --dev /dev --proc /proc --bind "$t" "$t" --ro-bind / "$t/root-bind" --ro-bind / "$nl_bind")
+if "${bwrap_cmd[@]}" bash -c '[[ $1 -ef / && $2 -ef / ]]' _ "$t/root-bind" "$nl_bind" 2>/dev/null; then
+  wrap=("${bwrap_cmd[@]}")
+elif unshare --user --map-root-user --mount \
+     bash -c 'mount --bind / "$1" && mount --bind / "$2" && [[ $1 -ef / && $2 -ef / ]]' _ "$t/root-bind" "$nl_bind" 2>/dev/null; then
+  wrap=(unshare --user --map-root-user --mount bash -c 'mount --bind / "$1" && mount --bind / "$2" && shift 2 && exec "$@"' _ "$t/root-bind" "$nl_bind")
+fi
+if ((${#wrap[@]})); then
+  for root in "$t/root-bind" "$nl_bind"; do
+    name="-o ${root#"$t/"}" name=${name//$'\n'/\\n}
+    rm -rf "$t/work-root"
+    if "${wrap[@]}" "$EVF" -w "$t/work-root" -o "$root" "$t/junk.img" > "$t/log" 2>&1; then
+      fail "$name (bind mount of /): refused"
+    elif ! grep -qF -- "-o resolves to /" "$t/log" || [[ -e $t/work-root ]]; then
+      cat "$t/log"; fail "$name (bind mount of /): refused before anything is written"
+    else
+      pass "$name (bind mount of /): refused before anything is written"
+    fi
+  done
+else
+  echo "ok - # skip: no user+mount namespace for bind-mount of / check"
+fi
+o=$t/new-nl$'\n'
+if run "$t/v1" "$t/erofs.img" -o "$o" && [[ -s $o/vendor-firmware.sha256 && ! -e $t/new-nl ]]; then
+  pass "-o new-nl\\n: accepted byte-for-byte"
+else
+  cat "$t/log"; fail "-o new-nl\\n: accepted byte-for-byte"
+fi
+if (cd "$t" && run "$t/v1" "$t/ext4.img" -o -x) && [[ -s $t/-x/vendor-firmware.sha256 ]]; then
+  pass "-o -x (dash-prefixed): accepted"
+else
+  cat "$t/log"; fail "-o -x (dash-prefixed): accepted"
+fi
+ln -s "$EVF" "$t/evf-link"
+rm -rf "$t/work-root"
+if "$t/evf-link" -w "$t/work-root" -o / "$t/junk.img" > "$t/log" 2>&1 ||
+   ! grep -qF -- "-o resolves to /" "$t/log" || [[ -e $t/work-root ]]; then
+  cat "$t/log"; fail "symlinked tool: -o / refused before anything is written"
+else
+  pass "symlinked tool: -o / refused before anything is written"
+fi
+if (EVF=$t/evf-link; run "$t/v1" "$t/ext4.img" -o "$t/sym-out") && [[ -s $t/sym-out/vendor-firmware.sha256 ]]; then
+  pass "symlinked tool: gets past the -o check"
+else
+  cat "$t/log"; fail "symlinked tool: gets past the -o check"
+fi
 
 # A move that fails while publishing (the registry's parent not writable)
 # puts back what was already replaced: OUT is left as it was

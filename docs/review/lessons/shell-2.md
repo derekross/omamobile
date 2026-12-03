@@ -1,8 +1,276 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Review lessons: Shell and scripts (part 2 of 3)
+# Review lessons: Shell and scripts (part 2 of 4)
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1017. A marker file that makes the lock path stand aside is checked for
+  every way its writer can die.** #932's "dark for the ear" marker is removed
+  in a Python `finally`, which SIGTERM skips, and `omamobile-keys
+  dark-unlocked` trusts the bare file. *Check:* for each `[[ -e <marker> ]] &&
+  exit 0` added before `omarchy-system-lock`, find the writer's signal
+  handlers and its start-up cleanup, and ask for a liveness check on the
+  reader's side. Extends L-161 and L-734. *From:* #932, round 63, 2026-11-20.
+- **L-1005. A "skip the expensive poll" fast path is walked against every duty
+  of the full poll, not only the one it is meant to save.** #915's quiet poll
+  saved the refusal checks and, with them, skipped the `suspend_stats` read
+  that is the daemon's documented fallback for an unannounced resume. *Check:*
+  list what the full iteration reads and does before the point the fast path
+  jumps past, mark each "still covered by" or "skipped", and for each skipped
+  one inject its event into the PR's own harness with the fast path active and
+  compare the reaction time on main and on the head. Extends L-715, L-573 and
+  L-468. *From:* #915, round 63, 2026-11-20.
+- **L-995. A delayed child start is injected with a `sitecustomize.py` on
+  `PYTHONPATH` that keys on `sys.argv[0]`.** #948's test starts Python tools
+  with its own environment, so a three-line `sitecustomize` outside the
+  worktree that sleeps only when `argv[0]` ends in the tool's name delayed
+  just the tool: main's test then failed with the reported return code and the
+  head passed, with neither file touched. *Check:* for a "the child wasn't
+  ready yet" fix, run base and head with the child's start delayed past the
+  old sleep, and compare the base's failure with the reported one by its
+  values. Extends L-706. *From:* #948, round 63, 2026-11-20.
+- **L-994. A script that restarts a unit is checked against that unit's own
+  start limits.** sddm ships `StartLimitBurst=2` in 30 s; the `systemctl
+  restart` of #947's default-on guard counts against it, so a restart right
+  after sddm's own two leaves the display manager stopped. *Check:* `systemctl
+  cat <target>` (or the package's unit file) for `StartLimit*`, `Restart=` and
+  `PartOf=` before accepting a script that restarts it. Extends L-174 and
+  L-670. *From:* #947, round 63, 2026-11-20.
+- **L-993. `n=$(grep -c PATTERN FILE)` in a `set -e` test ends the test
+  silently when the count is 0.** In #947 the assertion `(( n == 1 )) || fail
+  "..."` on the next line never ran: with the feature removed the suite exited
+  1 with no `not ok` line. *Check:* `grep -n '=\$(grep -c' <test>` in new test
+  code, and run the mutation that makes the count 0; ask for `|| true` inside
+  the substitution. Extends L-14 and L-41. *From:* #947, round 63, 2026-11-20.
+- **L-992. A watchdog that restarts a service "once per cooldown" is run
+  against a failure the restart doesn't cure, for an hour of its clock, and
+  the restarts are counted.** #947's guard bounds the rate (one per 600 s) and
+  its test asserts three restarts in 30 minutes as correct; the 300 s grace
+  applies only to the first, since the loop is seen again within seconds.
+  *Check:* feed the PR's own fake journal a loop of an hour, count the restart
+  calls and read each one's reason; ask for a per-boot cap and for what the
+  device is left with at the cap. Extends L-302 and L-377. *From:* #947, round
+  63, 2026-11-20.
+- **L-991. A guard written as a header is compiled alone and run against
+  made-up environments, and its "as written" branches get the inputs
+  canonicalisation would have changed.** #930's `home_guard.h` has no Qt in
+  it, so a five-line `main` and `env -i` cases showed that it refuses the real
+  home in every spelling, and where it disagrees with its own runner: a
+  `TMPDIR` through a symlink makes `test/all` refuse itself, and a
+  non-existent path with `..` in it passes. *Check:* for a path guard, list
+  which inputs are resolved and which are compared as text, then feed it a
+  symlinked parent and a `..` path for each text-compared one; a refusal test
+  in the committed suite uses a fixture outside a scratch `TMPDIR`, never the
+  real home. Extends L-454 and L-664. *From:* #930, round 63, 2026-11-20.
+- **L-990. A QML `Text` given a fixed height for N lines is sized `N *
+  Math.ceil(lineSpacing)`, and a probe counts `lineCount` at several font
+  sizes.** #894 reserved `Math.ceil(lineSpacing * 3)`; Qt lays each line out
+  at a whole pixel height, so at seven of ten sizes the third line no longer
+  fit and `maximumLineCount: 3` with `elide` silently showed two. The render
+  test checks button geometry only, and the request ("reserve three lines")
+  was ours. *Check:* copy the `Text` into a `qmltestrunner` case, set a string
+  long enough for N+1 lines, and read `lineCount` and `contentHeight` against
+  `height` at sizes 10 to 20 with the shell's font; ask the phone run for a
+  string that needs all N lines. Extends L-618 and L-229. *From:* #894, round
+  63, 2026-11-20.
+- **L-986. A test that identifies a process by a `/proc/<pid>/fd` link
+  compares paths the container spells differently.** #954's keeper check
+  wanted `fd/0` to read `/dev/ptmx`; in CI's container `/dev/ptmx` is a
+  symlink to `pts/ptmx`, the same pty reads `/dev/pts/ptmx`, and the test
+  failed every time there while passing on every desktop. *Check:* for a test
+  that reads `/proc/*/fd`, `/proc/*/exe` or `/dev` paths, run its scenario
+  once in the project container (no network, the scratch folder mounted
+  read-only) and print what it sees before blaming the code or the runner;
+  `bash -c 'exec 9<>/dev/ptmx; readlink /proc/$$/fd/9'` shows the two
+  spellings. Extends L-674 and L-454. *From:* #954, round 63, 2026-11-20.
+- **L-984. An indicator driven by an event stream with no "removed" event is
+  walked through the disconnect.** #949 reads devices on a new keyboard's
+  first event, and Hyprland's socket never says a keyboard left, so the label
+  outlives the keyboard. *Check:* for each state a PR sets from an event, name
+  the event that clears it; if none exists, ask for a bounded re-read while
+  the state shows. Extends L-235 and L-614. *From:* #949, round 63,
+  2026-11-20.
+- **L-983. A "hardware keyboard" test by device name is checked against the
+  names the phones' own keys have, and against a sibling PR that answers the
+  same question another way.** #949 filters Hyprland's keyboards with a name
+  list (`gpio-keys`, `power-button`, ...) taken from a desktop widget, while
+  #866 from the same author counts real keyboards by bus and key capabilities;
+  a phone key under another name would make the bar label permanent. *Check:*
+  ask for `hyprctl -j devices` keyboard names from each supported phone with
+  nothing attached, and `git grep -n 'ID_INPUT_KEYBOARD\|bustype\|untyped'`
+  over the author's open heads for a second definition. Extends L-469 and
+  L-720. *From:* #949 with #866, round 63, 2026-11-20.
+- **L-982. A test that waits for a background job with `kill -0` hangs in CI's
+  container.** A job reparented to the container's PID 1 is never reaped, and
+  `kill -0` succeeds on a zombie; #866's race test waited forever in CI and
+  passed on a desktop, where systemd reaps. *Check:* `grep -n 'kill -0'` in
+  new tests; ask for a done file or `wait` on a child of the test's own shell,
+  and a bound. Extends L-453 and L-674. *From:* #866 (found and fixed by its
+  author), round 63, 2026-11-20. (Extended 2026-11-23: the mirror case fails
+  instead of hanging. #998's `kill -0` asserting that a helper had ended after
+  its parent-death signal passed where systemd reaps and failed in GitHub's
+  job container, whose PID 1 (`tail`) left the helper as `Z` with parent 1.
+  Where the expectation is "gone", ask for a state check (`/proc/<pid>/stat`
+  field 3 not `Z`); reproduce with `docker run -d <image> sleep 600` and
+  `docker exec`, against `docker run --init`. *From:* #998, round 66.)
+  (Extended 2026-11-25: shipped code too. #1014's `alive()` watched a
+  re-parented `wf-recorder` with `kill -0` and waited forever in the job
+  container, where it was a zombie; the laptop and the phone reap, so every
+  local run passed. For a shipped script, `git grep -n 'kill -0' <head> --
+  'packages/*/bin' 'packages/*/libexec'` and ask whether the watched process
+  is the script's own child (`wait` works) or was started by another run with
+  `setsid ... &`; run the package's test both ways as above. *From:* #1014,
+  round 68.)
+- **L-975. A service that exits 0 with "nothing to do" behind a socket a
+  daemon reconnects to at once turns "not ready yet" into a start-limit
+  failure for the boot.** On the 9a, `omamobile-gnss-start` returns while
+  gnssd is still inside its start delay, GeoClue reconnects five times in a
+  second, and the NMEA socket stays failed until a toggle. *Check:* for each
+  early `exit 0` in a socket-activated unit's start script, ask what the
+  client does next and how fast, and whether the unready state ends by itself;
+  a bounded wait before the hang marker beats an instant exit. Extends L-449
+  and L-302. *From:* a second owner's run on #864, round 62, 2026-11-18.
+- **L-965. A fetch tool's "print the path" mode is checked for whether it
+  fetches.** #900's `--print` downloads 740 MB silently when the cache is
+  empty, inside the `$(...)` its own docs recommend. *Check:* run each
+  read-looking option of a download tool against an empty cache with a fake
+  `curl`, and count the calls. Extends L-539. *From:* #900, round 62,
+  2026-11-18.
+- **L-962. A fallback for "not installed" is asked about "installed and
+  exits".** #896's keyboard chooser returns to squeekboard when the chosen
+  keyboard is removed, but `exec`s one that may crash at start, and a session
+  without a keyboard can't type a lock password. *Check:* for every `exec
+  "$(chosen)"`-style launcher of something the session can't do without, run
+  the PR's fixture with the chosen program replaced by `exit 1` and see what
+  is left running. Extends L-161 and L-712. *From:* #896, round 62,
+  2026-11-18.
+- **L-961. When a review finds a host-reading test in one file of a PR, every
+  other test the same PR adds is grepped for the same `PATH`.** We asked #888
+  to take `/usr/bin` out of `test/osk.sh`; the re-push did, and its new block
+  in `test/setup-user.sh` ran the start line with
+  `PATH="<fakes>:/usr/bin:/bin"`, where an installed `omamobile-osk` answers
+  for "the script is gone" and can start the real keyboard inside `check()`.
+  *Check:* `git diff base...head -- 'packages/*/test' | grep -n
+  '^+.*PATH=.*/usr/bin'`; for each hit, name the command the case expects to
+  be missing and ask whether the package under test installs it. Extends L-454
+  and L-681. *From:* #896, round 62, 2026-11-18.
+- **L-960. A signal handler in a Python tool is read for every lock it can
+  take, `threading.Event.set()` first.** In #890, `Event.set()` takes the
+  event's non-reentrant lock, the same thread's `Event.wait()` holds it
+  between bytecodes, and a handler runs in the main thread, so a SIGTERM at
+  the wrong bytecode deadlocks the process, which then ignores SIGTERM too.
+  *Check:* `grep -n 'signal.signal' -A6 <tool>` and list each handler's calls
+  that lock (`Event.set`, `Queue.put`, `logging`, `print` to a full pipe); ask
+  for a plain assignment, and for a limit the kernel keeps (`signal.alarm`
+  with `SIG_DFL`) where a script promises "ends after N seconds whatever
+  happens". Reproduce under `timeout -s KILL`: a plain `timeout` can't end it.
+  Extends L-734 and L-468. *From:* #890, round 62, 2026-11-18.
+- **L-956. A sleep or wake lock that follows a sysfs value is probed with the
+  read failing while the file exists.** #899's blocker tests `"$(cat online)"
+  = 1`, and `online` is two I2C reads in the driver; with a directory in place
+  of the file the lock was dropped within a second, the unsafe side for a lock
+  that exists because a guard stops in sleep. *Check:* run the script against
+  a stand-in `systemd-inhibit` that logs take and release, swap the watched
+  file for a directory mid-hold, and ask that only an explicit off value
+  releases. Extends L-161 and L-716. *From:* #899, round 62, 2026-11-18.
+- **L-954. A follow-the-end list is probed with the PR's own handlers before
+  a phone run is asked for, and the probe names what it can't show.** For #894
+  a 50-line `qmltestrunner` case with the PR's `stick` handlers over a growing
+  Text answered "does it follow, stop on a scroll up, and follow again" in two
+  seconds at the phones' Qt version, which left the phone run the things only
+  a finger and a panel show (jumps when the line above changes height,
+  reopening mid-run). *Check:* copy the changed Flickable's handlers into a
+  scratch test outside the worktree, drive append, drag, hide and show, then
+  list for the phone run what the probe skipped. Extends L-618 and L-619.
+  *From:* #894, round 62, 2026-11-18.
+- **L-951. A "failed write is retried next login" fix in a once-only step is
+  checked on every write in the step, with the marker's state read after
+  each.** #895 took the marker back when the `cat` into `foot.ini` failed, but
+  a failing `sed -i` in the other branch, or a failing `mktemp`, ends the
+  script under `set -e` with the marker set and the later steps skipped.
+  *Check:* cut the step out, run it under `set -euo pipefail` with a scratch
+  `HOME` and the real `omarchy-done`, make each write fail in turn (read-only
+  file, read-only directory), and list the marker and whether the script went
+  on. Extends L-468 and L-613. *From:* #895, round 62, 2026-11-18.
+- **L-949. An allow-list that guards a credential path is run over the
+  system's real catalogue, both ways.** #892's 35 "Latin" layouts refused
+  `jp`, `al`, `vn`, `mt` and `kr` and accepted `us:rus` and `us:chr`; its
+  test's rules file had four layouts. *Check:* run the backend with the host's
+  `/usr/share/X11/xkb/rules/base.lst` (stand-ins for everything it would
+  write), feed five layouts from outside the list and the variants upstream
+  calls out, and compare with the upstream rule if one exists. Extends L-454
+  and L-633. *From:* #892, round 62, 2026-11-18.
+- **L-947. A change handler added to a QML service fires during the
+  component's first binding evaluation, so a "when X changes" fix is also an
+  "at every start" change.** #879's `onFirstIdleTimeoutSecondsChanged` re-arms
+  the idle monitor on a timeout change and, by the same handler, at every
+  shell start on every phone; the contributor's phone cases all began after a
+  start. *Check:* for each `on<Property>Changed` a patch adds, model it in a
+  ten-line QML file with a stand-in for the object it gates (`qml6`
+  offscreen), log the gated property from creation, read the output for
+  "Binding loop detected", and ask for the fresh-start case by name. Extends
+  L-618 and L-444. *From:* #879, round 62, 2026-11-18.
+- **L-933. A Qt test that builds the app's own runner or backend object runs
+  whatever that object runs on the host, and an assertion written for "nothing
+  installed here" fails on the phone the feature is for.** #860's page test
+  ran the real `charge get` from `/usr/lib/omamobile-settings/backends` and
+  asserted "not available"; on a phone with the package installed and the
+  charger live it fails, and `tools/phone-install-package` runs `check()`.
+  *Check:* in every new test, list the objects constructed (`ActionRunner`,
+  `Backend`) and the fixed paths they open (`grep -n '"/usr/' app/*.cpp`),
+  find the test's override for each, and read every "absent here" comment as a
+  claim about the build host. Extends L-454, L-410 and L-234. *From:* #860,
+  round 61, 2026-11-18.
+- **L-926. When a "hide if we showed it" rule becomes "hide whatever is
+  there", the trigger's false positives are re-read.** `homeOnScreen` (no
+  window on the focused workspace) was a safe trigger while it could only hide
+  a keyboard the plugin itself had raised; applied to every keyboard in #887,
+  a transient empty workspace costs the user their keyboard in an app.
+  *Check:* list the events that make the trigger true (a window closing as
+  another opens, a new empty workspace during a launch) and ask for each
+  during the phone run. Extends L-622 and L-738. *From:* #887, round 61,
+  2026-11-18.
+- **L-925. A gesture threshold a PR removes is traced to what it was
+  compensating for.** The pill's "past 120 px: recent apps" looked like a
+  design choice; it existed because the hold timer restarted on every pixel of
+  movement and never fired under a real finger. #887 is right only because it
+  fixes the hold in the same change. *Check:* `git log -S'<the threshold>'`
+  for where it came from, then read the sibling path to the same destination
+  (here the `hold` timer) and ask whether it works without the threshold on
+  real glass, not only at the test's exact coordinates. Extends L-160 and
+  L-620. *From:* #887, round 61, 2026-11-18.
+- **L-924. `sed -i` on a user's config replaces a symlink with a regular
+  file.** #727 appended with `>>`, which writes through a link; #886 inserts
+  with `sed -i`, which renames a new file over the name, so a dotfiles link is
+  silently broken, and the failure for an unwritable directory moves from the
+  file to the directory. *Check:* run the step once against a symlinked target
+  and once in a `chmod 555` directory, and read what `set -e` skips after it
+  by the step's position in the script. Extends L-227 and L-468. *From:* #886,
+  round 61, 2026-11-18.
+- **L-920. A registry read moved behind a Loader gains a "not ready" branch
+  that skips every participant.** `BackLink.back()` was unconditional on main;
+  behind `backLink.item` in #582 it is skipped when the item is null, and the
+  first thing skipped is the keyboard-first rule. *Check:* for any
+  `Loader`-mediated call a PR puts in front of an ordered handler list, read
+  what runs when `item` is null and compare with main's first step. Extends
+  L-161 and L-617. *From:* #582, round 61, 2026-11-18.
+- **L-913. A flag set before a fallible step and cleared after it is walked
+  through the paths where the step's subject disappears by itself.** #837's
+  `ipv6_release_owed` is cleared only by a later successful release; when the
+  modem drops the bearer on its own after a failed release, the flag survives
+  and a later, deliberately kept bearer gets one release it wasn't owed
+  (probed: 2 releases became 3). *Check:* for every "owed" or "pending" flag,
+  list each branch of the next pass (the thing listed, not listed, listed
+  without its record), say what clears the flag in each, and run the PR's
+  fixture through the branch that doesn't. Extends L-614 and L-502. *From:*
+  #837, round 61, 2026-11-18.
+- **L-897. `| head -1` under `pipefail` is the `grep -q` gotcha with another
+  reader, and it only shows with a `head` that writes twice.** uutils 0.10.0's
+  `head -c` splices again at end of file; GNU's doesn't, so CI and laptops
+  never saw it and the build machine did, about once in 3,000 runs. *Check:*
+  `git grep -n '| *head -n\?1\b'` in scripts under `set -o pipefail`, outside
+  failure messages; test such a line with a stand-in writer that writes once
+  more after a delay. Extends L-15, L-511 and L-765. *From:* #884 (after
+  #842), round 61, 2026-11-18.
 - **L-892. A program that becomes required in the installer is added
   everywhere an owner is told what the install needs, with its package per
   distribution.** #877 made `img2simg` a hard requirement of
@@ -147,182 +415,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   *Check:* `grep -n "'ssh'\|\bssh " <new tool>`, read the body for "wrapper"
   and "locally", and run the tool against a stand-in that fails with a
   message. Extends L-41, L-89 and L-276. *From:* #666, round 52, 2026-11-11.
-- **L-763. When we ask for "refuse first", every line above the first refusal
-  is read for a write, the log's truncation included.** #659 put its refusals
-  before the trap as asked, but below `: > $L`, and the log is one fixed file,
-  so a start refused because the modem is up wipes the previous series'
-  record (that day the 313-sleep one). *Check:* `sed -n '1,/<first
-  refusal>/p' <script> | grep -n '>\|rm \|mv \|echo .* >'`, and ask for the
-  truncation below the refusals or the old log kept aside. Extends L-468.
-  *From:* #659, round 52, 2026-11-11.
-- **L-762. A check moved ahead of a tool's "nothing written yet" point brings
-  its scratch files and cleanup trap with it.** #648 moved `install-phone`'s
-  ramdisk read before the phone, and with it the work directory's setup and
-  `trap cleanup EXIT`, so a files-only `--verify-only` and every early refusal
-  emptied a directory another install was using. *Check:* list the paths the
-  moved step writes and the traps set before it, plant files at each shared
-  path, run every exit that now passes the step and list the directory
-  afterwards; ask for a private `mktemp -d` directory. Extends L-468 and
-  L-539. *From:* #648, rounds 51 and 52, 2026-11-11.
-- **L-761. An optional key in an associative array is expanded with `:-` under
-  `set -u`, and a step runner that tolerates failures gets a test that reads
-  the step's result, not the run's exit.** #662's
-  `${C[FULL_NAME]//[[:space:]]/}` died with "unbound variable" in firstboot's
-  optional user-setup step whenever the installer wrote no name; the test's
-  no-name run passed because the step is optional. *Check:* `grep -n
-  '\${C\[[A-Z_]*\][^:}]' <script>` for keys the writer omits
-  (`tools/install-phone` writes `FULL_NAME`, `EMAIL` and `WIFI_*` only when
-  given), and have the test grep the output for `FAILED` and `with warnings`.
-  Extends L-14, L-454 and L-468. *From:* #662 (commit review), round 52,
-  2026-11-11.
-- **L-740. A string-replacement patch on a shared script is read as the resulting text, also when it implements our own optional suggestion.** #505's anchor covered half of a `cmd && say …` line, so the new block inherited the old line's tail (`fi 2>/dev/null && say "ssh: …"`) and the claimed fix didn't happen; it came from a "suggestion, not a condition" in our round-50 comment. *Check:* apply the patch step to today's shared file in scratch and read the lines around each anchor. Extends L-244 and L-183. *From:* #505, round 51, 2026-11-11.
-- **L-739. A change that narrows a container's mounts is checked against every path the container command and its script open.** #505 replaced the repository mount with four file mounts and kept `sh /src/tools/…/initramfs-inside.sh` as the command; `bash -n` and CI stayed green. *Check:* list the `-v` targets, then grep the command line and the inside script for `/src/` and `/input/` paths and match them one by one. Extends L-497 and L-454. *From:* #505, round 51, 2026-11-11.
-- **L-738. A feature that refuses on a cached, asynchronous flag is walked through the feature's own path that sets the flag.** #612 refuses to open Search while `sessionLocked` is true; the flag is re-read only on keyboard changes, the lock path ends with the keyboard down, and Search is what raises the keyboard, so after an unlock the dock tap is dead. *Check:* for every `if (<cached flag>) return` a PR adds, list what refreshes the flag, then walk from the state the feature leaves behind to its next use; a test that sets the flag by hand proves nothing about that. Extends L-622. *From:* #612, round 51, 2026-11-11.
-- **L-737. A test stub of a third-party QML type is checked for signals the real type declares but never emits.** #658's first restart waited for `ScreencopyView.stopped`; Quickshell 0.3.2 declares it in `view.hpp` and nothing emits it, while the stub did, so the test passed and the feature never ran on a phone. *Check:* for every signal or property of a stubbed type the code reacts to, grep the upstream source at the phone's version for `emit this-><name>` or the setter, and make the stub fail the way the real type does. Extends L-454 and L-618. *From:* #658, round 51, 2026-11-11.
-- **L-736. A window rule that floats a fixed-size dialog is tested with the window's `at` and `size` and a screenshot, on the narrowest phone.** #602's rule passed its Lua test ("floating, centred, not maximized"), but on the 405 px wide 9a the 634 and 729 px dialogs sat at x = -229 and -324 with controls off screen, and a floating window can't be dragged back. *Check:* for any rule that takes a window out of maximize, ask for `hyprctl -j clients` and a screenshot of the widest dialog; a negative `at.x`, or `at.x + size.w` past the screen, hides controls. *From:* #602, round 51, 2026-11-11.
-- **L-735. A secret taken from the environment is removed from the environment the tool hands to its children.** #652 passed its sudo password variable on to a terminal it keeps open for an hour. *Check:* for any `*_PW` or `*_TOKEN` variable, find every `env=` and `Popen`; for `sudo -S`, ask what reads the piped password when sudo already has a ticket and asks nothing. *From:* #652, round 51, 2026-11-11.
-- **L-734. A tool whose cleanup lives in `try/finally` is checked for the signals that skip it, SIGHUP first.** #652 handled Ctrl-C and SIGTERM, but a dropped SSH session, the likely failure on a phone whose only link is USB, sends SIGHUP, and Python then exits without `finally`: do-not-disturb would stay on with nothing to notice it. *Check:* `grep -n 'signal\.\|trap ' <tool>`, list each state the tool changes, and ask for a leftover check at start. Extends L-468 and L-613. *From:* #652, round 51, 2026-11-11.
-- **L-733. A script that changes a safety setting sets its restore trap first, and every early `exit` is read against what has already been changed.** #659 turned the runtime watchdog off and `panic_on_rcu_stall` on 20 lines above a refusal and 35 lines above `trap restore EXIT`, and its restore put back one of the five switches. *Check:* list each write to `/proc/sys`, `/sys/power`, tracefs or systemd's manager properties with its line, then the line of the trap and of every `exit` between them, and tick each write off in the restore function. Extends L-613 and L-468. *From:* #659, round 51, 2026-11-11.
-- **L-716. A check whose input can fail to be read is walked for what the
-  failed read decides.** #596's `cpio -it 2>/dev/null | grep -c … || true`
-  read a broken archive as "no keys" (key appended, then flashed) and a late
-  failure as "keys present"; `extract-vendor-firmware` compares
-  `ro.product.vendor.device` only `if` `build.prop` could be read, so a failed
-  read stages another phone's firmware. *Check:* take the producer's status
-  alone (`out=$(cmd) || die`), test the text from a here-string, try a
-  truncated input, and grep `if get_file` and `2>/dev/null` above each
-  compare. Extends L-161 and L-635. *From:* #623 (after #596) and #625, round
-  50.
-- **L-715. Folding independent once-only steps into one helper makes them all
-  wait for its precondition.** #581 moved `--no-first-run`, the user agent and
-  the input-method flags, which need no geometry, into a helper that returns
-  early when geometry is unknown. *Check:* list each step's own inputs and
-  confirm an early return for one input skips only the steps that need it.
-  Extends L-468. *From:* #581, round 50.
-- **L-714. A "learn the user's choice" feature is probed with the sensor at
-  its floor and its ceiling.** The 7 Pro's light sensor is under the panel, so
-  a covered reading is common; one slider move while covered taught #636's
-  curve 206 nits for the dark. *Check:* run the learning path at both ends and
-  print what the learned curve then gives a decade either side. Extends L-536.
-  *From:* #636, round 50.
-- **L-713. A daemon that shares a sysfs value with an input handler is probed
-  for a write landing between its read and its write.** #636 reads the
-  backlight before each ramp step so the slider wins, but `omamobile-keys`'
-  write of 0 in that gap is overwritten and the lock shows lit. *Check:* drive
-  the controller on a fake device whose `write` hook changes the value first,
-  and walk every other writer on main (`git grep -n
-  'brightnessctl\|omarchy-brightness' packages`). Extends L-537 and L-615.
-  *From:* #636, round 50.
-- **L-712. A line a setup step writes into a user's config that loads a
-  package file is checked for the package going away.** #635 puts a bare
-  `dofile()` into `monitors.lua`; after a downgrade or a branch switch the
-  rest of the file doesn't run and Hyprland's default scale (2) takes over.
-  *Check:* evaluate the generated file with the target missing, and ask for a
-  guarded load with the old values as fallback. Extends L-442. *From:* #635,
-  round 50.
-- **L-711. A shell PR that adds a surface is re-read against the Back rules
-  main gained since its base; a clean merge hides them.** After #643, #539's
-  Hotspot page still closed everything on Escape (the one page where Back
-  skips a level), and #612's two always-mapped layers weren't in
-  `HomeModel.BACK_FURNITURE`, which takes Back away from the home screen.
-  *Check:* `git log <merge-base>..origin/main --
-  packages/omamobile-shell/plugins/omamobile.back`; each close path of the new
-  surface against the rule; `git grep -n 'namespace:' <head>` against
-  `BACK_FURNITURE` and `COVERING_LAYERS`. Extends L-615. *From:* #539, #612
-  and #582 with #643, round 50.
-- **L-710. `EPOCHREALTIME` carries the locale's decimal separator.** #640's
-  `${EPOCHREALTIME/./}` deadline became a comma expression under a comma
-  locale: a nonsense end time, and an octal error that ended the loop at
-  random. *Check:* `grep -n EPOCHREALTIME` in the diff; run the arithmetic
-  under a scratch comma locale (`localedef -i de_DE -f UTF-8
-  DIR/de_DE.UTF-8`, then `LOCPATH=DIR LC_ALL=de_DE.UTF-8`); prefer `date
-  +%s%3N` or strip `[.,]`. *From:* #640, round 50.
-- **L-709. A second writer of a credential is compared with the first one's
-  bookkeeping.** `omamobile-set-pin` records pin-or-password and sets the
-  lock's keypad toggle; #630's page calls the same `passwd` and knows nothing
-  of the record, so a password phone can't use it. *Check:* `git grep -n
-  passwd origin/main -- 'packages/*/bin'` and list every file the existing
-  path writes besides the password. Extends L-450. *From:* #630, round 50.
-- **L-708. A page that starts a credential change is checked for where the
-  result goes when the page is destroyed.** #630's Change PIN page drops its
-  result when Back, a relaunch (`navigate("root")`) or a D-Bus `Open` destroys
-  it while `passwd` runs, so the PIN can change with nothing on screen.
-  *Check:* list every way the page can go away mid-change, and ask that the
-  result outlive the page (kept in the runner, or a notification). Extends
-  L-616. *From:* #630, round 50.
-- **L-707. A settings page is run once from the state most phones are in: its
-  dependency missing.** #629's test covered "no theme: `get` says so" but not
-  the buttons still tappable there; `set level off` changed the phone-wide
-  profile and no button could change it back. *Check:* run every `set` verb of
-  the backend in the "unavailable" state, and read the QML for what stays
-  enabled after a failed first read. Extends L-617. *From:* #629, round 50.
-- **L-706. A timing fix for a test is verified by forcing the order of events,
-  not by loading the machine.** #638's "every loaded run failed" couldn't be
-  reproduced: main passed 4 of 4 pinned to one core under 12 busy loops. A
-  scratch wrapper that delayed the fake's `push()` 30 ms and stalled the
-  client before each property read made main fail with exactly the two
-  reported failures, and the head pass. *Check:* read the diagnosis for its
-  order of events, inject it by patching the test helpers from a file outside
-  the worktree, and compare the base's failures with the reported ones by
-  name and message. Extends L-346 and L-418. *From:* #638, round 50.
-- **L-677. Consent read from standard input is positional, and a caller that
-  pipes answers gives it by accident.** #639's typed yes is the first line
-  `tools/install-phone` reads; the `installer-m1a-tools` branch pipes its
-  answers and silences the prompts, so the user name would answer the slot
-  check. *Check:* for a new confirmation in a tool another tool drives, `git
-  grep` the open branches for callers that pipe its stdin, and ask for an
-  explicit option for callers, with `yes` read only from a terminal. Extends
-  L-44. *From:* #639, round 49, 2026-11-10.
-- **L-676. `debugfs mkdir` on an existing directory corrupts the image: it
-  allocates the inode before it fails to link it.** `tools/install-phone` ran
-  it unconditionally with output discarded and `|| true`; only its own
-  `e2fsck` caught it, as a refusal on any root that already had the directory.
-  *Check:* for every `debugfs -w` script (`git grep -n 'debugfs -w'`), run it
-  on a fixture that already holds each path it creates, then `e2fsck -fn`.
-  Extends L-635. *From:* #609 with issue #608, round 49, 2026-11-10.
-- **L-675. A timeout change in a request/response transport is judged by what
-  happens to an answer that did arrive, and per timer by whose clock it
-  follows.** #595 discarded a matching reply once the deadline had passed, so
-  the SMS path reported a sent message as "delivery uncertain"; and a request
-  deadline on `CLOCK_BOOTTIME` fails every request in flight across a sleep,
-  though its reply arrives on resume. *Check:* `git grep -n TimeoutError` the
-  callers and write down what the user is told for each non-idempotent request
-  (send, dial, hang up); mark every `monotonic()` deadline "our wait" or "the
-  network's time". *From:* #595 with #556, round 49, 2026-11-10.
-- **L-674. A stand-in server in a test applies its rules to the request, not
-  to its own storage path.** #593's fake `curl` matched nginx's dot-name deny
-  against `$S/<url path>`, so the test failed for anyone whose `$TMPDIR` had a
-  dot component and never on CI. *Check:* run a test whose stand-in filters by
-  name once with `TMPDIR` under a dot directory and once under one with a
-  space. Extends L-454. *From:* #593 with #586, round 49, 2026-11-10.
-- **L-673. A new shell surface is checked for how it draws icons and for new
-  theme keys, not only for colours and spacing.** #612 used Commons tokens
-  throughout but drew its marks as inline SVG data URIs, where the launcher's
-  pill a tap away uses the icon font. *Check:* `grep -n 'data:image\|\.svg'
-  <new qml>` against the neighbouring component's glyphs, and grep for
-  `styleAlpha(`, `styleNum(` or `styleString(` with a key no Omarchy theme
-  defines. *From:* #612, round 49, 2026-11-10.
-- **L-672. Moving a row's removal behind a reply is probed with two rows in
-  flight.** In #533 each acknowledgment replaced the JS-array model, the
-  Repeater rebuilt every delegate, and a second swiped row still waiting came
-  back at full height until its own reply; the PR's tests covered one row.
-  *Check:* in the PR's Qt fixture swipe two rows, answer `ok` for the first,
-  and read the second's `fold` and whether it is the same delegate; ask where
-  a new delegate gets per-delegate state from. Extends L-616. *From:* #533,
-  round 49, 2026-11-10.
-- **L-671. A fix that makes a long-failing restore succeed applies whatever
-  was saved before it started failing.** systemd-backlight saves in
-  `ExecStop`, which never runs for a unit that failed at boot, so #600's first
-  boot restores the level from the last shutdown at which the unit was active.
-  *Check:* find when the state was last saved and what saves it from now on
-  (here also a zero backlight behind the lock), and ask for one boot that
-  shows it. Extends L-623. *From:* #600, round 49, 2026-11-10.
-- **L-670. A blocking `systemctl start` inside a hang-marker phase inherits
-  the started unit's timeout.** #600 starts `systemd-backlight@` (90 s) from
-  the `display` phase of a start with `TimeoutStartSec=120`; a hung restore
-  would leave the marker and turn the next boot's graphics and Wi-Fi off.
-  *Check:* for every `systemctl start|restart` a boot script adds, read the
-  target's `TimeoutStartSec` against the caller's and the marker phase it runs
-  in; ask for `timeout N` or `--no-block`, and for cosmetic steps after the
-  last guarded one. Extends L-170, L-174 and L-613. *From:* #600, round 49,
-  2026-11-10.
