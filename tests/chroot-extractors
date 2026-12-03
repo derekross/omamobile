@@ -143,6 +143,34 @@ VERDICT=""
 refused_root "through a symlink: -o /" /
 XVC=$orig_xvc XFP=$orig_xfp
 
+# -p modem-svc is the Pixel 10a's: refused for any other device, before SOURCE
+# is read or -w created.
+for dev in cheetah raven tegu; do
+  rm -rf "$t/work"
+  if PATH=$t/fake:$PATH "$XVC" -p modem-svc -d "$dev" -o "$t/out" -w "$t/work" "$t/missing.zip" > "$t/log" 2>&1; then
+    fail "extract-vendor-chroot: -p modem-svc -d $dev: refused"
+  elif [[ $(cat "$t/log") != "error: $dev: the modem-svc profile is the Pixel 10a's only so far (-d stallion)" ]]; then
+    cat "$t/log"; fail "extract-vendor-chroot: -p modem-svc -d $dev: says why"
+  elif [[ -e $t/work ]]; then
+    fail "extract-vendor-chroot: -p modem-svc -d $dev: created the work dir before refusing"
+  else
+    pass "extract-vendor-chroot: -p modem-svc -d $dev: refused, the 10a's only"
+  fi
+done
+rm -rf "$t/work"
+if PATH=$t/fake:$PATH "$XVC" -p modem-svc -o "$t/out" -w "$t/work" "$t/missing.zip" > "$t/log" 2>&1 ||
+   [[ $(cat "$t/log") != "error: cheetah: the modem-svc profile is the Pixel 10a's only so far (-d stallion)" ]]; then
+  cat "$t/log"; fail "extract-vendor-chroot: -p modem-svc without -d (cheetah): refused"
+else
+  pass "extract-vendor-chroot: -p modem-svc without -d (cheetah): refused"
+fi
+PATH=$t/fake:$PATH "$XVC" -p modem-svc -d stallion -o "$t/out" -w "$t/work" "$zip" > "$t/log" 2>&1 || true
+if grep -c "modem-svc profile is the Pixel 10a's" "$t/log" >/dev/null; then
+  cat "$t/log"; fail "extract-vendor-chroot: -p modem-svc -d stallion: gets past the device check"
+else
+  pass "extract-vendor-chroot: -p modem-svc -d stallion: gets past the device check"
+fi
+
 # --- Real ext4 images (made-up files), when the host can make them ------------
 mkdir -p "$t/v" "$t/s/system"
 printf 'ro.product.vendor.device=cheetah\n' > "$t/v/build.prop"

@@ -197,7 +197,7 @@ Item {
       settle()
     }
 
-    // The fingerprint bridge's sensor (patch 0038), "" for no file.
+    // The fingerprint bridge's sensor (patch 0039), "" for no file.
     function setSensor(text) {
       var files = Quickshell.files
       files["/run/omamobile-fp-ui/state.json"] = text
@@ -328,6 +328,19 @@ Item {
       compare(glance().showing, false)
       idle.since = Date.now() - 20000
       tryCompare(glance(), "showing", true, 2500)
+    }
+
+    // Patch 0038: Quickshell's clock sleeps through a sleep, so it is off
+    // while the display is dark and on again at a wake, which reads the time.
+    function test_clock_is_off_while_dark_and_on_at_a_wake() {
+      var clock = findChild(glance(), "lockGlanceClock")
+      if (!clock) skip("this family has no patch 0038")
+      compare(clock.enabled, true, "lit: the clock runs")
+      blank()
+      compare(clock.enabled, false, "dark: the clock is off")
+      harness.view.wakeSerial += 1
+      harness.view.displayDark = false
+      compare(clock.enabled, true, "woken: the clock is on again")
     }
 
     function test_blank_on_pin_view_returns_to_glance() {
@@ -1019,7 +1032,7 @@ Item {
       compare(one("lockPinMedia").visible, false)
     }
 
-    // Patch 0038: a phone that asks for it (OMAMOBILE_LOCK_AROUND_SENSOR=1)
+    // Patch 0039: a phone that asks for it (OMAMOBILE_LOCK_AROUND_SENSOR=1)
     // has the PIN view laid out around the bridge's sensor, here on the
     // Pixel 7 Pro's 480 x 1040 and the Pixel 10a's 360 x 808.
     function aroundSensor() {
