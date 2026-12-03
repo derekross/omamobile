@@ -66,6 +66,11 @@ if [[ -f ../omamobile-device-husky/vendor/systemd/network/20-usb-gadget.network 
   [[ $(grep -v '^#' "$max") == "$(grep -v '^#' "../omamobile-device-husky/$max")" ]] \
     || fail "the MAX77759 blacklist's settings drifted from the husky package"
   pass "the USB rescue, its unit and the MAX77759 blacklist's settings match the husky package"
+  # The Wi-Fi power save: the comment names the 8a, the settings are the 8 Pro's
+  ps=vendor/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf
+  [[ $(grep -v '^#' "$ps") == "$(grep -v '^#' "../omamobile-device-husky/$ps")" ]] \
+    || fail "the Wi-Fi power save's settings drifted from the husky package"
+  pass "the Wi-Fi power save's settings match the husky package"
 fi
 grep -q 'omamobile-keyring' PKGBUILD || fail "pacman needs omamobile-keyring"
 grep -q '^install=omamobile-device-akita.install$' PKGBUILD \
@@ -89,6 +94,7 @@ for f in usr/bin/reboot-to \
          usr/lib/systemd/network/20-usb-gadget.network \
          usr/lib/systemd/logind.conf.d/10-omamobile-power-key.conf \
          usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf \
+         etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf \
          usr/lib/systemd/sleep.conf.d/10-omamobile.conf \
          usr/lib/modprobe.d/omamobile-max77759.conf \
          usr/lib/modprobe.d/omamobile-akita-clk-acpm.conf \
@@ -102,8 +108,8 @@ for f in usr/bin/reboot-to \
          etc/pacman.d/omamobile-mirrorlist; do
   [[ -f $tmp/root/$f ]] || fail "install stages $f"
 done
-[[ $(find "$tmp/root" -type f -o -type l | wc -l) -eq 18 ]] \
-  || fail "install stages exactly these eighteen files (the rescue's wants link is one of them): $(cd "$tmp/root" && find . -type f -o -type l | sort | tr '\n' ' ')"
+[[ $(find "$tmp/root" -type f -o -type l | wc -l) -eq 19 ]] \
+  || fail "install stages exactly these nineteen files (the rescue's wants link is one of them): $(cd "$tmp/root" && find . -type f -o -type l | sort | tr '\n' ' ')"
 grep -qx 'MemorySleepMode=s2idle' "$tmp/root/usr/lib/systemd/sleep.conf.d/10-omamobile.conf" \
   || fail "suspend must use s2idle: the kernel's default is deep, which zuma can't wake from yet"
 grep -qx 'AllowHibernation=no' "$tmp/root/usr/lib/systemd/sleep.conf.d/10-omamobile.conf" \
@@ -121,6 +127,10 @@ grep -q '^HandlePowerKey=ignore$' "$power" \
   || fail "a short press must not power the phone off"
 grep -q '^HandlePowerKeyLongPress=ignore$' "$power" \
   || fail "the long press stays the PMIC reset"
+ps="$tmp/root/etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf"
+grep -qx '\[connection\]' "$ps" || fail "the Wi-Fi power save file needs a [connection] header"
+grep -qx 'wifi.powersave=3' "$ps" || fail "Wi-Fi power save is on by default (3 = enable)"
+pass "Wi-Fi power save is on by default"
 grep -q '^PACKAGE=omamobile-device-akita$' "$tmp/root/usr/share/omamobile/device.conf" \
   || fail "the installed descriptor is akita"
 for absent in usr/bin/omamobile-boot-success usr/bin/omamobile-bootctl \
