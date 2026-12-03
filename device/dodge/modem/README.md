@@ -82,3 +82,13 @@ modules under `/usr/lib/modules/$(uname -r).held/` and
 neither path — the scripts fail safely (no load) until the package installs
 those modules next to the running release. Until then, treat modem/BT bring-up
 on a pure `modules-push` tree as manual.
+
+## Snapshots
+
+`omamobile-modem snapshot` and the boot-time `efs-prepare`/`online` snapshots
+are `auto-s<seq>-<date>-<label>` under `/var/lib/omamobile/efs-snapshots/`.
+Rotation keeps the newest 12 *by sequence*, never by mtime or the date in the
+name: the phone's clock is 1970 until `dodge-timesync` sets it, so a snapshot
+taken at boot (`prev-end`) is dated 1970 (`nosync` in the name) and used to
+look oldest and be pruned at once. Older `auto-2*` snapshots from before this
+change are not rotated; remove them by hand.
