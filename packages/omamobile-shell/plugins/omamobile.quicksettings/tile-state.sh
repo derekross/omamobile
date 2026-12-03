@@ -28,10 +28,12 @@
 #                 Mobile network page) has the modem off for this boot: the
 #                 tile stays dimmed but keeps its chevron, so the page that
 #                 turns it back on can be reached; absent otherwise
-#   dictation     voxtype: on while recording, busy while transcribing, off
-#                 when idle; down when its user service isn't running, none
-#                 without voxtype (in the root image; Remove > Dictation
-#                 takes it out)
+#   dictation     active Omarchy dictation backend (voxtype, or superwhisper
+#                 when chosen in omarchy-default-dictation and installed): on
+#                 while recording, busy while transcribing, off when idle; down
+#                 when its user service isn't running, none when neither is
+#                 installed (note: the tile's chevron still opens the Voxtype
+#                 voice settings page)
 
 t() { timeout 3 "$@" 2>/dev/null; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -91,15 +93,13 @@ else
   echo "record=none"
 fi
 
-# dictation: the backend is Omarchy's omarchy-default-dictation (voxtype or
-# superwhisper); without it, voxtype wins when present, else superwhisper.
+# dictation: follow Omarchy's omarchy-default-dictation when its binary is
+# installed; a stale default falls back to voxtype, then superwhisper.
 dict_backend=
-[ -n "$dict_backend" ] || { have omarchy-default-dictation && dict_backend=$(t omarchy-default-dictation 2>/dev/null); }
-if [ "$dict_backend" = superwhisper ] || { [ -z "$dict_backend" ] && ! have voxtype && have superwhisper; }; then
+have omarchy-default-dictation && dict_backend=$(t omarchy-default-dictation 2>/dev/null)
+if have superwhisper && { [ "$dict_backend" = superwhisper ] || { [ -z "$dict_backend" ] && ! have voxtype; }; }; then
   # superwhisper: the daemon's status JSON carries the phase.
-  if ! have superwhisper; then
-    echo "dictation=none"
-  elif t systemctl --user is-active --quiet superwhisper.service; then
+  if t systemctl --user is-active --quiet superwhisper.service; then
     sstate=$(t superwhisper status 2>/dev/null)
     case "$sstate" in
       *'"phase":"recording"'*|*'"phase": "recording"'*) echo "dictation=on" ;;
