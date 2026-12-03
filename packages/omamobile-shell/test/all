@@ -1319,6 +1319,7 @@ fi
 bash test/osk-guard.sh || fail "omamobile-osk-guard"
 bash -n bin/omamobile-osk || fail "omamobile-osk parses"
 bash test/osk.sh || fail "omamobile-osk"
+bash test/resume-watch.sh || fail "ResumeWatch: the clocks read the time again after a wake"
 grep -cx 'ExecStart=/usr/bin/omamobile-osk' systemd/user/mobi.phosh.OSK-omamobile.conf >/dev/null &&
   grep -c 'systemd/user/mobi.phosh.OSK-omamobile.conf "$destination/usr/lib/systemd/user/mobi.phosh.OSK.service.d/omamobile.conf"' install >/dev/null ||
   fail "squeekboard's user unit runs the chosen keyboard"

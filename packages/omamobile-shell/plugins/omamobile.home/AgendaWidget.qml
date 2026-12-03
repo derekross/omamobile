@@ -23,9 +23,12 @@ Item {
   readonly property color fg: home ? home.foreground : "white"
   readonly property color dim: home ? home.dimForeground : "white"
 
+  // A wake from suspend switches the clock off and on, so it reads the hour again
+  // and the agenda refreshes (omamobile#1205; see ResumeWatch.qml).
+  ResumeWatch { id: resumeWatch }
   SystemClock {
     id: clock
-    enabled: widget.shown
+    enabled: widget.shown && !resumeWatch.refreshing
     precision: SystemClock.Hours
   }
 

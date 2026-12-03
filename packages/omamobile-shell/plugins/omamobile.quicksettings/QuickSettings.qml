@@ -651,8 +651,11 @@ Item {
   }
 
 
+  // After a wake the clock reads the time again (omamobile#1205; see ResumeWatch.qml)
+  ResumeWatch { id: resumeWatch }
   SystemClock {
     id: clock
+    enabled: !resumeWatch.refreshing
     precision: SystemClock.Minutes
   }
 

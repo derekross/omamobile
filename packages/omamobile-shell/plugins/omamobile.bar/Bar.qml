@@ -98,8 +98,12 @@ Item {
 
   // ---------------------------------------------------------------- state
 
+  // SystemClock's wait for the next minute doesn't run in suspend; switched off and on
+  // after a wake it reads the time again (omamobile#1205).
+  ResumeWatch { id: resumeWatch }
   SystemClock {
     id: clock
+    enabled: !resumeWatch.refreshing
     precision: SystemClock.Minutes
   }
 
