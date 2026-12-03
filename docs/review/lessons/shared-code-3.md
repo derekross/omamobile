@@ -3,6 +3,73 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-160. Hiding a shell surface removes every gesture on it, and a new
+  edge surface is checked against the keyboard and fullscreen windows.** #43
+  hid the dock over apps, its swipe-up the switcher's only entry point; its
+  new full-width pill sat on the Overlay layer with no input mask. *Check:*
+  `git grep` the surface's handlers; for a new layer surface, its layer,
+  input region, the keyboard's layer and fullscreen apps. *From:* #43,
+  round 14.
+- **L-161. A lock-path check that fails open is a finding.** `jq -e
+  'all(.dpmsStatus)'` read a failed `hyprctl` query as "screen off", so Power
+  would stop locking. Test for the positive state, failing towards locking.
+  *From:* #43, round 14.
+- **L-162. A per-board audio file is only as safe as the shared fallback,
+  and node-name filters apply to every board with that name.** If tegu's card
+  name changed, alsa-ucm-conf would fall back to cheetah's profile, whose mic
+  list takes tegu's AoC down; cheetah's loudness filter matches any sink named
+  `sound-aoc`. "Stage ceilings" are cheetah's CS35L41 bound: a new amplifier
+  needs its own. *From:* #44, round 14.
+- **L-172. An NFC core change is a cheetah change: the Pixel 7 Pro polls
+  through neard at boot.** `omamobile-nfc-open` is enabled by
+  `omamobile-setup-system` and starts a poll loop, so every `net/nfc`
+  behaviour tied to polling (rfkill block, poll ownership, proprietary
+  notifications) runs on the reference phone at every boot; the NFC tile's
+  "Off" had been a no-op there too. *Check:* `git grep -n nfc-open
+  packages/omamobile-device-cheetah` before saying "cheetah unaffected" for
+  an NFC change. Extends L-51. *From:* kernel #71 with #78, round 20.
+- **L-173. A shared `initramfs/init` change is cheetah-neutral by its
+  gates, not by a byte comparison.** The init text changes for every device,
+  so the packed image differs by construction. *Check:* list each new path's
+  marker file, show that `bin/omamobile initramfs-config` packs none of them
+  for cheetah and felix (byte-identical `etc`), read each path's early
+  return, and let the next routine cheetah push be the boot. Extends L-8 and
+  L-134. *From:* #41, round 20.
+- **L-206. Shared drivers leave the Pixel 7 Pro unchanged by construction
+  (CONTRIBUTING §6.2).** New behaviour sits behind the contributor's own match
+  data; a deliberate cheetah change needs a reason that holds on cheetah and a
+  run on the maintainer's phone before merge. Where a flag is tested inside a
+  shared function (#57's `UNGATE_POST_CHANGE` in `exynos_ufs_setup_clocks()`),
+  the object can't be byte-identical: accept a per-function object diff plus a
+  flag table showing cheetah's path unchanged (L-111). Per-SoC data also
+  reaches every board that binds it through a fallback compatible (#83's
+  `zumapro_ufs_drvs` is zuma's too). *Check:* cheetah's objects before and
+  after, function by function where they differ; `git grep '"<compatible>"'
+  arch/` for every board listing the data's compatible, fallbacks included,
+  and those boards' plans for statements the change falsifies. Extends L-151.
+  *From:* kernel #57, #82, #83, #88, round 22.
+- **L-207. A gs101/gs201 device package carries the s2idle drop-in.** Cheetah
+  and raven ship `sleep.conf.d/10-omamobile.conf`; felix and lynx don't, so
+  Omarchy's Suspend enters `deep`, which never wakes on gs201. *Check:* `git
+  ls-tree -r origin/main packages/ | grep sleep.conf` for every such device
+  package, and `mem_sleep_default` in the board's bootargs. *From:* #88,
+  round 22.
+- **L-348. A shared driver's change is judged against every user of it on
+  `omamobile-int`, not only on `omamobile`.** Kernel #150 (spi-s3c64xx) has
+  one SPI user on the published base (touch) but three on the integration
+  line the 7 Pro runs (touch, both CS35L41 amplifiers, the BCM4775 GNSS).
+  *Check:* list the bus's consumers in the int tree's DT before writing the
+  7 Pro test, and exercise each one. *From:* kernel #150, 2026-10-31.
+- **L-349. A board pin group is checked against every stock user of those
+  pins.** Kernel #151 gave SPI21 the gpp22 pins, which Google's tegu tree uses
+  as SPI15 for the eSE. *Check:* grep the pin bank and number across Google's
+  device repository for the board (not only the SoC's), and confirm the
+  controller's USI block and the pin bank's block agree. *From:* kernel #151,
+  2026-10-31.
+- **L-413. "Booted" or "known good" is a fact about the partitions since this boot, not a tool's record, and a guard that reads a tool's own state is walked through every other writer.** #320 first read `current/RELEASE`, which `bin/omamobile flash` (the documented recovery) and `push` never update, so after the recovery preflight refused every update. Its `save_previous` also treated slot B as booted with no record, a stale record or a record naming the running release; each can hold a set written in this boot (the hook's own same-release write, a half push), so the only recovery copy became a never-booted set marked `BOOTED=yes`. *Check:* list every way the thing can change after boot (the tool itself at the same version, fastboot, push, rollback's no-op branch, partial writes), run each in the package's fake root and then call preflight; prefer the kernel's evidence (`/sys/block/*/<part>/stat` write counters) over a record. Extends L-284 and L-363. *From:* #320, rounds 38 and 38b, 2026-11-02.
+- **L-414. A counter that proves "nothing happened" needs the mechanism that counts to be on.** #320's partition write counters stay 0 when `queue/iostats` is off, which turned the fail-safe back into the original bug. *Check:* for any "zero means unchanged" signal, find the switch that disables it and ask that "off" counts as "changed"; ask for one read on the phone that the counter rises after a known write and is zero after a fresh boot (C-1). *From:* #320, round 38c, 2026-11-02.
+- **L-415. Whether a check refuses or proceeds depends on where it runs relative to the irreversible step.** A refusal in a post-transaction hook (pacman has already removed the old modules) leaves a half-applied update; the same condition in the pre-transaction preflight costs only a restart. *Check:* when asking a hook to refuse, ask whether what it protects still exists at that point, and move the refusal to the earliest read-only gate when it doesn't. *From:* #320, round 38c, 2026-11-02.
+- **L-416. A packing change is a boot change.** #320's reproducible cpio dropped the `.` entry, so the initramfs root stayed at tmpfs's 1777 instead of 0755; the commit proved byte reproducibility and nothing about what the kernel unpacks. *Check:* diff both archives' listings with modes (`cpio -itv`), root entry included, and ask for one boot with `tools/phone-smoke`. *From:* #320, round 38b, 2026-11-02.
 - **L-446. An upgrade message in a shared package is scoped to the phones
   whose default changed.** #416's first draft told every phone to "set card
   = auto"; on the 9a that opts into an experimental speakerphone route, on

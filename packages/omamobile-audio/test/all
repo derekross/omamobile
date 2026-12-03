@@ -55,6 +55,15 @@ if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
   [[ $(ucmt get PlaybackPCM/Speaker/HiFi) == *"hw:0,5" ]] || fail "UCM tegu: Speaker PCM"
   [[ $(ucmt get CapturePCM/Mic/HiFi) == *"hw:0,8" ]] || fail "UCM tegu: Mic PCM"
   pass "UCM profile parses: tegu HiFi with Speaker and Mic"
+  # stallion: its own long-name file, on the 9a's verb
+  cp "ucm2/conf.d/aoc-snd-card/google,stallion-aoc-snd-card.conf" "$u/conf.virt.d/stalliontest.conf"
+  ucms() { ALSA_CONFIG_UCM2=$u alsaucm -c stalliontest "$@" 2>&1; }
+  [[ $(ucms list _verbs) == *"0: HiFi"* ]] || fail "UCM stallion: the HiFi verb"
+  out=$(ucms list _devices/HiFi)
+  [[ $out == *"0: Speaker"* && $out == *"1: Mic"* ]] || fail "UCM stallion: Speaker and Mic devices"
+  [[ $(ucms get PlaybackPCM/Speaker/HiFi) == *"hw:0,5" ]] || fail "UCM stallion: Speaker PCM"
+  [[ $(ucms get CapturePCM/Mic/HiFi) == *"hw:0,8" ]] || fail "UCM stallion: Mic PCM"
+  pass "UCM profile parses: stallion HiFi (the 9a's verb) with Speaker and Mic"
   # raven: its own long-name file too
   cp -r ucm2/Google/raven "$u/Google/"
   cp "ucm2/conf.d/aoc-snd-card/google,raven-aoc-snd-card.conf" "$u/conf.virt.d/raventest.conf"
@@ -77,7 +86,8 @@ if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
   out=$(ucmh list _devices/HiFi)
   [[ $out == *"0: Speaker"* && $out == *"1: Earpiece"* && $out == *"2: Mic"* ]] || fail "UCM husky: Speaker, Earpiece and Mic devices"
   [[ $(ucmh get CapturePCM/Mic/HiFi) == *"hw:0,8" ]] || fail "UCM husky: Mic PCM is EP1 capture (device 8)"
-  grep -q "BUILDIN MIC ID CAPTURE LIST' 0,-1,-1,-1" ucm2/Google/husky/HiFi.conf || fail "husky records mic id 0 only until the others are mapped"
+  grep -q "BUILDIN MIC ID CAPTURE LIST' 0,2,1,-1" ucm2/Google/husky/HiFi.conf || fail "husky lists its mics bottom (0), top (2), rear (1), as mapped by tapping 2026-11-26"
+  sed -n '/^SectionDevice."Mic"/,/^}/p' ucm2/Google/husky/HiFi.conf | grep -cE '^\s+CaptureChannels 2$' >/dev/null || fail "UCM husky: the Mic records two channels, bottom and top, as the 7 Pro does"
   [[ $(ucmh get PlaybackPCM/Speaker/HiFi) == *"hw:0,5" ]] || fail "UCM husky: Speaker PCM is EP6 (device 5)"
   pass "UCM profile parses: husky HiFi with Speaker and Earpiece on EP6"
 fi
@@ -92,6 +102,13 @@ tegu_card=$(sed -n 's/.*api.alsa.card.name = "\([^"]*\)".*/\1/p' wireplumber/52-
 [[ -f "ucm2/conf.d/aoc-snd-card/$tegu_card.conf" ]] || fail "tegu long-name UCM file is named exactly $tegu_card.conf"
 grep -c "channelmix.max-volume = 0.562" wireplumber/52-omamobile-tegu-aoc.conf >/dev/null || fail "the 9a's speaker sink is capped (channelmix.max-volume)"
 grep -c "CAPTURE LIST' 0,1,-1,-1" ucm2/Google/tegu/HiFi.conf >/dev/null || fail "tegu HiFi must set its own mic list (cheetah's 0,3,2 kills the AoC)"
+# The 10a's card has its own name and the 9a's verb; its speaker sink is
+# capped like the 9a's (no protection path on the TAS2572s).
+stallion_card=$(sed -n 's/.*api.alsa.card.name = "\([^"]*\)".*/\1/p' wireplumber/56-omamobile-stallion-aoc.conf | sed -n 1p)
+[[ $stallion_card == google,stallion-aoc-snd-card ]] || fail "56-omamobile-stallion-aoc.conf matches the 10a's card name"
+[[ -f "ucm2/conf.d/aoc-snd-card/$stallion_card.conf" ]] || fail "stallion long-name UCM file is named exactly $stallion_card.conf"
+grep -c 'File "/Google/tegu/HiFi.conf"' "ucm2/conf.d/aoc-snd-card/$stallion_card.conf" >/dev/null || fail "the 10a uses the 9a's verb (never cheetah's mic list)"
+grep -c "channelmix.max-volume = 0.562" wireplumber/56-omamobile-stallion-aoc.conf >/dev/null || fail "the 10a's speaker sink is capped (channelmix.max-volume)"
 husky_card=$(sed -n 's/.*api.alsa.card.name = "\([^"]*\)".*/\1/p' wireplumber/55-omamobile-husky-aoc.conf | sed -n 1p)
 [[ $husky_card == google,husky-aoc-snd-card ]] || fail "55-omamobile-husky-aoc.conf matches husky's card name"
 [[ -f "ucm2/conf.d/aoc-snd-card/$husky_card.conf" ]] || fail "husky long-name UCM file is named exactly $husky_card.conf"
