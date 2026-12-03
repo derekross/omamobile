@@ -360,7 +360,12 @@ if [[ $DEVICE == dipper ]]; then
   [[ -s $SRC/vendor/build.prop ]] || die "vendor/build.prop is missing from the Dipper backup"
   dev=$(sed -n 's/^ro.product.vendor.device=//p' "$SRC/vendor/build.prop" | sed -n 1p)
   [[ $dev == dipper ]] || die "vendor/build.prop identifies '${dev:-unknown}', not dipper"
-  for name in adsp cdsp modem venus a630_zap ipa_fws; do
+  split_images=(adsp cdsp modem venus a630_zap ipa_fws)
+  if [[ -f $SRC/modem/image/slpi.mdt ]]; then
+    MAP+=("modem/image/slpi.mdt|qcom/sdm845/dipper/slpi.mdt")
+    split_images+=(slpi)
+  fi
+  for name in "${split_images[@]}"; do
     srcdir=modem/image
     [[ $name != a630_zap && $name != ipa_fws ]] || srcdir=vendor/firmware
     segments=0
@@ -369,6 +374,7 @@ if [[ $DEVICE == dipper ]]; then
       segments=$((segments + 1))
       case $name in
         cdsp) segment_dir= ;;
+        slpi) segment_dir=qcom/sdm845/dipper/ ;;
         venus) segment_dir=qcom/venus-5.2/ ;;
         *) segment_dir=qcom/sdm845/Xiaomi/dipper/ ;;
       esac
