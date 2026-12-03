@@ -489,3 +489,11 @@ Same boot as the night's entry above (`7.3.0-rc6-omamobile-push1-g5b6673e9ccd9`)
 - **Not the amplifiers' settings** [V]: page 0 registers 0x0c to 0x0f on both TAS2572s held stock's values at rest, in the quiet part and in the loud part (top 0x91, 0x40, 0x48, 0x4a; bottom 0x91, 0x44, 0x4c, 0x4e). The speaker tuning service had run this boot with all four commands taken. The AoC's log at the stream's start showed one "DeepBuffer, ZeroEP 480 frames" (the ring start linux-omamobile#324 queues again) and nothing after it.
 - **Open:** which stage makes the step. The AoC's speaker protection is the likeliest [I]: the 11-28 entries show it holding the output down while its coil readings are off. Its resistance and temperature (keys 21-24) weren't read during these tones. That's the next reading.
 - **The GPU at 890 MHz** [V]: devfreq `1f000000.gpu` offers 150 to 890 MHz in 13 levels. `trans_stat` has 1236 ms at 890 MHz this boot over 55 transitions, from ordinary use. The `gpu` and `g3d` clocks report devfreq's rate. No GPU fault, timeout or reset line in the kernel log. Not yet under a sustained load.
+
+### 2026-12-03, evening: a reflash, and the boot straight to the lock
+
+The image set of the night's entry (`7.3.0-rc6-omamobile-push1-g5b6673e9ccd9`), flashed again with `bin/omamobile flash` from fastboot (the owner held Volume Down for `reboot-to bootloader`): slot B read 2 tries before and got three back. `omamobile-omarchy` 0.1.59 (derekross/omamobile#1179 as merged, with the lock's 2 s retry for a sensor file that comes late) built from main and installed first. The modem had been stopped cleanly the same afternoon.
+
+- **The boot** [V]: `running`, no failed unit; `omamobile-fp` active 2 s after SSH came up.
+- **The lock** [V; the owner]: the Omarchy shell started at 16:50:39 and the fingerprint bridge wrote `/run/omamobile-fp-ui/state.json` at 16:50:44.86, so the lock was up before the sensor's position existed. The lock came up by itself with the keypad above the fingerprint mark and "Emergency call" below it, and the enrolled finger unlocked it.
+- **Slot B's tries:** three after the flash, one spent by this boot: two left.
