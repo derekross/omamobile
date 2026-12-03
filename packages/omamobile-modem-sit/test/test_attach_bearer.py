@@ -19,6 +19,19 @@ import ims
 import paths
 
 
+# These fake modems don't answer GET_SLOT_STATUS; the slot choice has its
+# own tests (test_bringup.SlotTests).
+SLOT_PATCH = patch.object(bringup, 'choose_slot')
+
+
+def setUpModule():
+    SLOT_PATCH.start()
+
+
+def tearDownModule():
+    SLOT_PATCH.stop()
+
+
 def item(cid, pdp=2, active=2, pcscf=3, dns=2, status=0, size=292):
     """A data-call item as the modem lists it: the stock attach bearer had
     type IPv6, three IPv6 P-CSCF addresses and two IPv6 DNS servers."""
