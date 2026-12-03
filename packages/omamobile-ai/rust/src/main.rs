@@ -23,7 +23,8 @@ use std::{
 use axum::{
     body::Body,
     extract::State,
-    http::{header, StatusCode},
+    http::{header, Method, Request, StatusCode},
+    middleware::{from_fn_with_state, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -60,6 +61,7 @@ struct Config {
     boost_idle_timeout_secs: i64,
     boost_profile: String,
     boost_max_temp_mc: i64,
+    api_token: String,
 }
 
 impl Default for Config {
@@ -67,9 +69,9 @@ impl Default for Config {
         Self {
             model_path: "/usr/share/omamobile-ai/models/LFM3-1.7B-Q4_K_M.gguf".into(),
             model_id: "LFM3-1.7B".into(),
-            threads: 3,
-            cpu_affinity: Some(vec![4, 5, 6]),
-            context_size: 32768,
+            threads: 2,
+            cpu_affinity: None,
+            context_size: 8192,
             gpu_layers: 0,
             idle_timeout_secs: 180,
             listen_host: "127.0.0.1".into(),
@@ -77,13 +79,14 @@ impl Default for Config {
             llama_port: 18080,
             llama_bin: "llama-server".into(),
             load_mode: None,
-            parallel: None,
+            parallel: Some(1),
             kv_unified: false,
             usb_boost: false,
             usb_idle_timeout_secs: 0,
             boost_idle_timeout_secs: 60,
             boost_profile: "performance".into(),
             boost_max_temp_mc: 85000,
+            api_token: String::new(),
         }
     }
 }
@@ -167,6 +170,7 @@ fn _apply_setting(key: &str, value: &str, config: &mut Config, path: &Path) {
         }
         "BOOST_PROFILE" => config.boost_profile = value.into(),
         "BOOST_MAX_TEMP_MC" => _set_number(value, path, key, |n| config.boost_max_temp_mc = n),
+        "API_TOKEN" => config.api_token = value.into(),
         other => warn!("{}: unknown setting {:?}", path.display(), other),
     }
 }
@@ -332,7 +336,74 @@ fn _build_router(state: Arc<AppState>) -> Router {
         .route("/models/load", post(_handle_router_load))
         .route("/models/unload", post(_handle_router_unload))
         .fallback(_handle_not_found)
+        .layer(from_fn_with_state(state.clone(), _guard_request))
         .with_state(state)
+}
+
+// ─── Request guard ──────────────────────────────────────────────────
+
+/// Constant-time byte comparison of two strings.
+fn _ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Host header must match localhost or the configured listen host.
+fn _host_allowed(host_header: Option<&str>, listen_host: &str, port: u16) -> bool {
+    let Some(h) = host_header else { return false };
+    let h = h.trim().to_ascii_lowercase();
+    let lh = listen_host.trim().to_ascii_lowercase();
+    let configured = if lh.contains(':') && !lh.starts_with('[') {
+        format!("[{lh}]:{port}")
+    } else {
+        format!("{lh}:{port}")
+    };
+    let expected = [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+        configured,
+    ];
+    expected.iter().any(|e| h == *e)
+}
+
+/// Middleware: Host check, POST Content-Type check, optional bearer token.
+/// GET /health is exempt from the token check so healthchecks work.
+async fn _guard_request(
+    State(state): State<Arc<AppState>>,
+    req: Request<Body>,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let port = state.config.listen_port;
+    let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok());
+    if !_host_allowed(host, &state.config.listen_host, port) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if req.method() == Method::POST {
+        let ct = req.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
+        let media = ct.map(|v| v.split(';').next().unwrap_or("").trim().to_ascii_lowercase());
+        if media.as_deref() != Some("application/json") {
+            return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
+    }
+    let token = &state.config.api_token;
+    let is_health = req.method() == Method::GET && req.uri().path() == "/health";
+    if !token.is_empty() && !is_health {
+        let auth = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
+        let ok = auth
+            .and_then(|a| a.strip_prefix("Bearer "))
+            .is_some_and(|t| _ct_eq(t.as_bytes(), token.as_bytes()));
+        if !ok {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+    }
+    Ok(next.run(req).await)
 }
 
 // ─── Handlers ────────────────────────────────────────────────────────
@@ -487,7 +558,7 @@ fn _spawn_llama(config: &Config) -> Result<tokio::process::Child, String> {
     let mut cmd = tokio::process::Command::new(&config.llama_bin);
     cmd.args(_llama_args(config))
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .kill_on_drop(true);
 
     if let Some(cores) = config.cpu_affinity.clone() {
@@ -970,5 +1041,82 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["--load-mode", "none"]));
         assert!(args.windows(2).any(|w| w == ["-np", "2"]));
         assert!(args.iter().any(|a| a == "--kv-unified"));
+    }
+
+    #[test]
+    fn _test_host_validation() {
+        assert!(_host_allowed(Some("127.0.0.1:8080"), "127.0.0.1", 8080));
+        assert!(_host_allowed(Some("localhost:8080"), "127.0.0.1", 8080));
+        assert!(_host_allowed(Some("[::1]:8080"), "127.0.0.1", 8080));
+        assert!(_host_allowed(Some("172.16.42.1:8080"), "172.16.42.1", 8080));
+        assert!(_host_allowed(Some("LOCALHOST:8080"), "127.0.0.1", 8080));
+        assert!(!_host_allowed(Some("evil.com:8080"), "127.0.0.1", 8080));
+        assert!(!_host_allowed(None, "127.0.0.1", 8080));
+    }
+
+    #[test]
+    fn _test_content_type_and_token_via_router() {
+        let mut cfg = Config::default();
+        cfg.listen_host = "127.0.0.1".into();
+        cfg.listen_port = 8080;
+        cfg.api_token = "s3cr3t".into();
+        let state = Arc::new(AppState::new(cfg));
+        let router = _build_router(state);
+        // Build requests manually and invoke the middleware-wrapped router.
+        // Use tower::ServiceExt oneshot.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            use tower::ServiceExt;
+            // Missing host -> 403
+            let req = Request::builder().uri("/health").body(Body::empty()).unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            // Wrong host -> 403
+            let req = Request::builder().uri("/health").header(header::HOST, "evil.com:8080").body(Body::empty()).unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            // POST without content-type -> 415
+            let req = Request::builder().method(Method::POST).uri("/v1/unload").header(header::HOST, "127.0.0.1:8080").body(Body::empty()).unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            // POST text/plain -> 415
+            let req = Request::builder().method(Method::POST).uri("/v1/unload").header(header::HOST, "127.0.0.1:8080").header(header::CONTENT_TYPE, "text/plain").body(Body::empty()).unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            // POST application/json without token -> 401 (health exempt only)
+            let req = Request::builder().method(Method::POST).uri("/v1/unload").header(header::HOST, "127.0.0.1:8080").header(header::CONTENT_TYPE, "application/json").body(Body::empty()).unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            // POST application/json with wrong token -> 401
+            let req = Request::builder().method(Method::POST).uri("/v1/unload").header(header::HOST, "127.0.0.1:8080").header(header::CONTENT_TYPE, "application/json").header(header::AUTHORIZATION, "Bearer wrong").body(Body::empty()).unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            // POST application/json; charset=utf-8 with matching token passes guard
+            let req = Request::builder().method(Method::POST).uri("/v1/unload").header(header::HOST, "127.0.0.1:8080").header(header::CONTENT_TYPE, "application/json; charset=utf-8").header(header::AUTHORIZATION, "Bearer s3cr3t").body(Body::empty()).unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_ne!(resp.status(), StatusCode::UNAUTHORIZED);
+            assert_ne!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            assert_ne!(resp.status(), StatusCode::FORBIDDEN);
+            // GET /health exempt from token
+            let req = Request::builder().method(Method::GET).uri("/health").header(header::HOST, "127.0.0.1:8080").body(Body::empty()).unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        });
+    }
+
+    #[test]
+    fn _test_token_unset_allows_all() {
+        let mut cfg = Config::default();
+        cfg.api_token = String::new();
+        cfg.listen_host = "127.0.0.1".into();
+        let state = Arc::new(AppState::new(cfg));
+        let router = _build_router(state);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            use tower::ServiceExt;
+            let req = Request::builder().method(Method::GET).uri("/v1/models").header(header::HOST, "127.0.0.1:8080").body(Body::empty()).unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        });
     }
 }

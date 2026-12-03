@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Maintainer: Omarchy Mobile contributors
+# Maintainer: Omamobile contributors
 #
 # omamobile-ai: on-device AI supervisor.
 # Rust binary that exposes OpenAI-compatible endpoints and manages
@@ -10,13 +10,13 @@
 pkgname=omamobile-ai
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
-pkgdesc="Omarchy Mobile: on-device AI supervisor with lazy llama-server management"
+pkgdesc="Omamobile: on-device AI supervisor with lazy llama-server management"
 arch=(aarch64)
-url="https://github.com/derekross/omarchy-mobile"
+url="https://github.com/derekross/omamobile"
 license=(MIT)
 depends=(bash systemd)
 optdepends=(
-  'llama-server: the inference backend (usually from omamobile-llama)'
+  'omamobile-llama: the inference backend (llama-server)'
 )
 makedepends=(cargo pkgconf)
 install=omamobile-ai.install

@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: MIT
 [Unit]
-Description=Omarchy Mobile AI supervisor
+Description=Omamobile AI supervisor
 After=network.target
-# Nothing to serve until the model is on the device. Without this the unit
-# crash-loops with Restart=on-failure; with it the unit stays inactive and
-# starts by itself once the GGUF is in place.
-ConditionPathExists=/usr/share/omamobile-ai/models/LFM3-1.7B-Q4_K_M.gguf
 
 [Service]
 Type=simple
@@ -13,6 +9,14 @@ ExecStart=/usr/bin/omamobile-ai
 Restart=on-failure
 RestartSec=10
 Environment=OMAMOBILE_AI_CONFIG=/etc/omamobile-ai.conf
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
 
 [Install]
 WantedBy=multi-user.target

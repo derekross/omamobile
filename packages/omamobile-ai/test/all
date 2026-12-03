@@ -99,12 +99,13 @@ grep -q 'idle_timeout_secs' "$main_rs" || fail "the idle timeout must be enforce
 grep -q 'USB_BOOST' "$main_rs" || fail "USB_BOOST setting must be supported"
 grep -q 'powerprofilesctl' "$main_rs" || fail "powerprofilesctl boost support missing"
 if command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ]; then
-  if PATH="$HOME/.cargo/bin:$PATH" cargo test --manifest-path rust/Cargo.toml --frozen --quiet 2>/dev/null; then
-    :
-  else
-    # Static test suite runs before cargo fetch outside makepkg build environments.
-    PATH="$HOME/.cargo/bin:$PATH" cargo verify-project --manifest-path rust/Cargo.toml >/dev/null
+  if ! PATH="$HOME/.cargo/bin:$PATH" cargo metadata --offline --manifest-path rust/Cargo.toml >/dev/null 2>&1; then
+    echo "skip: cargo present but crates not cached offline; not running cargo test"
+  elif ! PATH="$HOME/.cargo/bin:$PATH" cargo test --manifest-path rust/Cargo.toml --frozen --quiet; then
+    fail "cargo test failed"
   fi
+else
+  echo "skip: cargo not found; not running cargo test"
 fi
 
 # --- No identifiers in source ---
@@ -113,19 +114,26 @@ if grep -qE '([0-9a-f]{2}:){5}[0-9a-f]{2}' "$main_rs" "$cargo_toml" 2>/dev/null;
 fi
 
 # ------------------------------------------------------------------- packaging
-# Nothing enabled by default (no wants links in staged output).
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-./omamobile-ai.install "$stage"
+# Nothing enabled by default: PKGBUILD and .install must not enable the unit.
+if grep -qE '\.wants|systemctl[[:space:]].*enable' PKGBUILD omamobile-ai.install; then
+  fail "something enabled by default in PKGBUILD or .install"
+fi
 
-# The service must NOT be enabled by default (no .wants links).
-wants=$(find "$stage" -path '*.wants/*' 2>/dev/null || true)
-[[ -z "$wants" ]] || fail "something enabled by default: $wants"
-
-# The service file must have WantedBy, and must not start without a model.
+# The service file must have WantedBy and must not hard-code ConditionPathExists.
 unit=usr/lib/systemd/system/omamobile-ai.service
 grep -q 'WantedBy=multi-user.target' "$unit" || fail "service must have WantedBy=multi-user.target"
-grep -q '^ConditionPathExists=/usr/share/omamobile-ai/models/' "$unit" || \
-  fail "service must wait for the model to exist"
+if grep -q '^ConditionPathExists=' "$unit"; then
+  fail "service must not hard-code ConditionPathExists (blocks MODEL_PATH drop-ins)"
+fi
+
+# The unit must run unprivileged and loopback-only by default.
+for line in DynamicUser=yes NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes \
+            PrivateTmp=yes "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" \
+            IPAddressDeny=any IPAddressAllow=localhost; do
+  grep -qF "$line" "$unit" || fail "service missing sandbox line: $line"
+done
+
+# LICENSE must be non-empty.
+[[ -s LICENSE ]] || fail "LICENSE is empty"
 
 echo "ok - all checks passed"
