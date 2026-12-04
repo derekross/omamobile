@@ -25,8 +25,9 @@ Qualcomm loader. `linux-firmware-qcom` supplies
 generic Qualcomm firmware such as `a630_sqe.fw`; it does not supply these
 Dipper-specific files. The
 `[omamobile]` repository mirrorlist is installed for future package updates.
-QRTR, `pd-mapper` and `tqftpserv` are dependencies, but their services are
-not enabled here. `rmtfs` is not installed until its modem storage role has
+The kernel's SDM845 protection-domain mapper replaces the `pd-mapper` service.
+QRTR and `tqftpserv` are dependencies, but their services are not enabled
+here. `rmtfs` is not installed until its modem storage role has
 a gated device plan.
 
 The package installs the same device descriptor used by the build tools.

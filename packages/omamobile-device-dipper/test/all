@@ -11,7 +11,7 @@ bash -n build install omamobile-device-dipper.install || fail "package scripts p
 (cd "$tmp" && "$package_dir/install" "$tmp/root" "$tmp/build")
 [[ -x "$tmp/root/usr/bin/reboot-to" ]] || fail "reboot-to is staged"
 [[ -f "$tmp/root/usr/share/omamobile/device-dipper/version" ]] || fail "device version is staged"
-grep -q 'depends=(bash systemd omamobile-keyring linux-firmware-qcom mesa qrtr pd-mapper tqftpserv)' PKGBUILD || fail "runtime dependencies are declared"
+grep -q 'depends=(bash systemd omamobile-keyring linux-firmware-qcom mesa qrtr tqftpserv)' PKGBUILD || fail "runtime dependencies are declared"
 grep -q '^install=omamobile-device-dipper.install$' PKGBUILD || fail "repository hook is declared"
 grep -q '^backup=(etc/pacman.d/omamobile-mirrorlist)$' PKGBUILD || fail "mirrorlist is preserved across upgrades"
 for path in \
