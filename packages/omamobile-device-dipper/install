@@ -8,6 +8,11 @@ build=${2:-build}
 [[ $destination == /* && $destination != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
 
 install -Dm755 "$build/reboot-to" "$destination/usr/bin/reboot-to"
+install -Dm755 bin/omamobile-dipper-bt-addr "$destination/usr/bin/omamobile-dipper-bt-addr"
+install -Dm644 vendor/systemd/system/omamobile-dipper-bt-addr@.service \
+  "$destination/usr/lib/systemd/system/omamobile-dipper-bt-addr@.service"
+install -Dm644 vendor/udev/rules.d/80-omamobile-dipper-bt-addr.rules \
+  "$destination/usr/lib/udev/rules.d/80-omamobile-dipper-bt-addr.rules"
 install -Dm644 vendor/udev/rules.d/10-omamobile-storage.rules \
   "$destination/usr/lib/udev/rules.d/10-omamobile-storage.rules"
 install -Dm644 vendor/systemd/network/20-usb-gadget.network \
