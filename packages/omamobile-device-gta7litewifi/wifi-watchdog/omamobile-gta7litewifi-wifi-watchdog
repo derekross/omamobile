@@ -1,0 +1,23 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# gta7litewifi: the gen4m driver sometimes stays "connected" but passes no
+# traffic (after a reconnect/roam, or 4-way handshake timeouts). If the
+# gateway stops answering 3 checks in a row, power-cycle the WMT Wi-Fi
+# function and reconnect. Runs from a 30 s timer.
+state=/run/omamobile-wifi-watchdog
+[ -e /run/omamobile-wifi-resuming ] && exit 0   # a resume hook is reconnecting
+[ -e /dev/wmtWifi ] || exit 0
+[ "$(nmcli -t -f WIFI radio)" = enabled ] || exit 0
+con=$(nmcli -t -f NAME,DEVICE con show --active | awk -F: '$2=="wlan0"{print $1}')
+gw=$(ip -4 route show default dev wlan0 2>/dev/null | awk '{print $3; exit}')
+if [ -n "$gw" ] && ping -c2 -W2 -I wlan0 "$gw" >/dev/null 2>&1 && [ "$(nmcli networking connectivity check 2>/dev/null)" = full ]; then rm -f "$state"; exit 0; fi
+# Not connected at all and NetworkManager isn't trying: also counts.
+n=$(( $(cat "$state" 2>/dev/null || echo 0) + 1 )); echo $n > "$state"
+[ $n -lt 3 ] && exit 0
+logger -t wifi-watchdog "no traffic to gateway ${gw:-none} for $n checks; power-cycling Wi-Fi"
+rm -f "$state"
+nmcli radio wifi off; sleep 2
+echo 0 > /dev/wmtWifi; sleep 2; echo 1 > /dev/wmtWifi; sleep 4
+nmcli radio wifi on; sleep 3
+[ -n "$con" ] && timeout 50 nmcli con up "$con" >/dev/null 2>&1
+exit 0
