@@ -1,11 +1,16 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Xiaomi Mi 8 (`dipper`) single-slot install plan
 
-Status (2026-11-21): **design only; no persistent installer or updater is
-approved.** The device descriptor remains `BOOT_METHOD=ram-only`. The
-maintainer asked that no further writes be made to the handset while the
-existing boot-partition questions are open. This plan does not authorize a
-phone operation.
+Status (2026-12-04): **a guarded development install has booted from
+`userdata`; the production path is still under review.** After the USB
+connection recovered, the installer finished writing the single `boot`
+partition. RAM rescue verified the complete padded 64 MiB boot readback hash
+and checked the ext4 `userdata` filesystem read-only. Normal boots reached
+the installed root, Hyprland, touch, display and Freedreno; later local
+tests associated Wi-Fi and played audio through the HiFi sink. The installed
+kernel and package contain local experiments not yet merged upstream. The
+published descriptor remains `BOOT_METHOD=ram-only`; this plan does not
+authorize a phone operation.
 
 ## 1. Goal and constraints
 
@@ -35,26 +40,27 @@ unsuffixed write through a generic command-line partition argument.
   under the Omarchy Mobile kernel.
 - The bootloader reports product `dipper`, unlocked, a 64 MiB `boot`, and no
   `has-slot:boot` or `current-slot` variable. The current device descriptor is
-  RAM-only and has an empty UFS writable allowlist.
+  RAM-only and has an empty UFS writable allowlist. Read-only `fastboot getvar`
+  calls reconfirmed all five facts on 2026-12-01, including the parser used by
+  the draft installer; no boot or write was issued.
 - The 2026-11-09 backup contains all 84 GPT partitions except `userdata`
   (there is no `super`). A guarded read-only comparison on 2026-11-19 matched
   83 of 84; only `logfs` differed. The mismatch's cause is unknown, so that
-  set alone is not the required pre-install backup. Capture and verify a new
-  full set before any first install. Keep hashes and images off-repository.
+  set alone was not the required pre-install backup. A new complete backup
+  was verified before the first install. Keep hashes and images off-repository.
 - The 11-09 `boot` backup came from the phone's pre-existing installation,
   which fell back to an older writable ext4 `userdata` system. Its kernel
   string is unknown. Once `userdata` is replaced, restoring only that image
   is not expected to start a usable system.
-- A guarded rescue is currently in `boot`. The original manual flash command
-  and serial pinning were not retained. Its current whole-partition hash and
-  the limits of that evidence are recorded in the [Dipper device PR](https://github.com/derekross/omarchy-mobile/pull/714),
-  but the hash was not measured immediately after the write. The maintainer has
-  not approved restoring or replacing it.
-- The latest current-main smoke used an already-running NFS/overlay root. It
-  reached Hyprland with touch and an MSM render node, but `/` was not
-  `userdata`, and the physical panel was not observed. The first smoke report
-  had six kernel error lines; the second had none, without retained boot IDs
-  or uptimes to explain the difference. Neither is a clean installed-system boot.
+- The earlier guarded rescue in `boot` was hand-flashed without a retained
+  command or immediate readback hash. The maintainer accepted that historical
+  write; subsequent writes used project tools. The verified rescue image
+  remains on the laptop for RAM boot recovery.
+- The earlier NFS/overlay smoke did not prove a persistent install. The
+  2026-12-02 installed-system smoke reached ext4 `userdata`, Hyprland, touch,
+  display and Freedreno after the matching panel regulator module was added
+  to the test root. A clean reboot repeated those results. The production
+  root image still needs the module archive fix and a fresh install test.
 
 ## 3. Proposed implementation
 
@@ -66,22 +72,20 @@ builder emits Android boot header v1 with its DTB appended to the kernel;
 image method for that format and an independent `INSTALL_SLOT=single` target
 for installation. Neither value exists in the descriptor yet. `INSTALL_SLOT`
 already has `active` for manifest format 2; do not overload that contract for
-Dipper. If the maintainer chooses a new release format, the proposed
+Dipper. The maintainer chose a development install through `bin/omamobile`
+and `tools/install-phone` first, without a new release format. A later
 single-target bundle is format 3, with `install.slot` set
 to `single`, direct install writes for `boot` and `userdata`, no
 accepted/current-slot list, no `set-active`, and a runtime storage-guard
 allowlist containing only `userdata`. The external `omamobile-installer`
 consumer must implement this format before any format-3 bundle is published,
-and must refuse it until then. The maintainer will decide whether that format
-is needed now or a development install through `bin/omamobile` and
-`tools/install-phone` comes first. Do not publish a format-3 bundle before
-that decision and its consumer are complete.
+and must refuse it until then.
 Keep the published Dipper descriptor `BOOT_METHOD=ram-only` until the shared
 path is implemented and reviewed.
-Two policy prerequisites are the maintainer's wording changes to `AGENTS.md`
-and `CONTRIBUTING.md`: a device-scoped exception for an unsuffixed `boot`
-flash and the single-slot rule that replaces `push`. The maintainer also has
-to decide whether laptop-only kernel writes apply to other single-slot phones.
+Two policy prerequisites are the maintainer's promised wording changes to
+`AGENTS.md` and `CONTRIBUTING.md`: a device-scoped exception for an unsuffixed
+`boot` flash and the single-slot rule that replaces `push`. The maintainer
+decided that the laptop writes every kernel on single-slot phones.
 
 For a persistent Dipper descriptor, allow exactly `BOOT_IMAGES="boot"` and
 `UFS_RW="userdata"`; reject every other unsuffixed partition. The installed
@@ -96,15 +100,13 @@ image. Its install write set is `boot` plus `userdata`, while its runtime
 storage-guard allowlist is only `userdata`. There is no slot query, slot
 switch, or `set-active` operation.
 
-The change has to reach every reader and writer of the descriptor: `bin/omamobile`
-and its image/fastboot/flash/push paths; `tools/install-phone`,
-`tools/install-guided`, `tools/bundle-manifest` and `tools/make-bundle`;
-`packages/omamobile-boot-update` and the initramfs storage/root selection;
-release documentation and the external `omamobile-installer` bundle consumer.
-Their descriptor parsers, generated manifests and dry-run output must agree
-on the install write set and the separate runtime allowlist. Add fixtures for
-every changed reader; do not add Dipper to only one parser and call the device
-installable.
+The development path must reach `bin/omamobile` image, flash and push checks;
+`tools/install-phone`; `packages/omamobile-boot-update` refusal; and the
+initramfs storage and root selection. `tools/install-guided`,
+`tools/bundle-manifest`, `tools/make-bundle`, release documentation and the
+external `omamobile-installer` need changes before a release bundle is
+offered. Add fixtures for every changed reader; do not add Dipper to only one
+parser and call the device installable.
 
 The initramfs allowlist for an installed system may open only `userdata`.
 `boot`, every other UFS partition and all whole disks remain read-only;
@@ -122,10 +124,11 @@ writer for first install. It must check exactly one attached serial,
 and every image checksum before its dry run. It must then show the exact
 `boot` and `userdata` writes, the userdata erase consequence, and the
 guarded-rescue recovery command before requiring the typed codename. Write
-`userdata` first, using the `omamobile-root` label from `tools/build-rootfs`,
+`userdata` first, using the `omamobile-dipper` label from `tools/build-rootfs`,
 then write `boot`. The dry run must show the old label recorded at L2.
-Stop before writing if that record is missing, inconclusive, or shows
-`omamobile-root`.
+Stop before writing if that record is missing or inconclusive. The observed
+existing `omamobile-root` is acceptable only when the new image and initramfs
+both require `omamobile-dipper`.
 A cut-off between the writes leaves new `userdata` with the previous rescue
 in `boot`. The new initramfs must independently refuse any root without
 the expected label. An interruption during either write leaves no assumed bootable
@@ -155,7 +158,7 @@ limitation until its recovery policy and failure tests are reviewed.
 Build a production initramfs that mounts the installed ext4 root from
 `userdata`, verifies its expected label, and has the exact Dipper boot image's
 modules. For development, L1 checks that the image packs
-`/etc/omamobile-root-label` as `omamobile-root` and
+`/etc/omamobile-root-label` as `omamobile-dipper` and
 `/etc/omamobile-root-mode` as `persistent-development`.
 The no-USB-host behavior must not reboot into the same unverified
 single-slot image. On a missing USB host, failed root mount, or failed
@@ -166,8 +169,7 @@ NFS. Review the watchdog and timeout behavior against the phone's measured
 
 ## 4. Gated runbook
 
-No step below is approved to run on the phone yet. The maintainer's current
-no-write request remains in force. Commands, images, serial and checksums
+No step below approves a phone write. Commands, images, serial and checksums
 must be reviewed for the exact image before a future attended run.
 
 ### L1. Offline validation (no phone; risk none)
@@ -196,19 +198,39 @@ or `ro=0`. Store the complete backup and checksum manifest off-repository.
 While still in guarded rescue, identify `userdata` by its GPT name, verify
 it is read-only, and run `dumpe2fs -h` against it. Record the filesystem
 label (including a confirmed absence of a label) with the backup on the
-laptop. If the read fails or the label is `omamobile-root`, stop. The
-installer uses this record because Dipper fastboot cannot read `userdata`.
+laptop. If the read fails, stop. The installer uses this record because
+Dipper fastboot cannot read `userdata`. The old label may be `omamobile-root`
+only when the new image and initramfs both require `omamobile-dipper`.
 
 ### L3. Attended install (persistent write; high risk; maintainer approval
 required)
 
 Confirm the backup gate, one pinned fastboot serial, product, unlocked state,
 and recovery-button procedure. Review the dry run and exact recovery command.
-Only then may the approved installer write `userdata` followed by `boot`; no
-other partition is in scope. RAM-boot the guarded rescue and hash the whole
-read-only `boot` partition over SSH before a normal boot. If any step fails,
-stop and use the buttons to reach fastboot, then RAM-boot rescue again. A
-fastboot OKAY alone is not a readback check.
+With a reviewed persistent descriptor and exact L1 artifacts, run the project
+installer with `--device dipper --images <images> --rootfs <rootfs.img.zst>
+--backup <fresh-backup> --rescue <verified-rescue/boot.img> --serial <serial>
+--ssh-key <private-key> --known-hosts <pinned-rescue-host-keys>
+--firstboot-conf <mode-600-file> --dry-run`. The firstboot file follows
+`omamobile-firstboot --check`; its `SSH_KEY` must match the private key.
+Expect a listing of exactly `flash userdata`, `flash boot`, and RAM boot of
+the rescue image, with no phone write in this dry run. Stop if any file,
+descriptor, fastboot variable, old root label or recovery key differs. The
+dry run saves a receipt binding the inputs and serial; the write run refuses
+without the matching receipt. The rollback at this stage is simply to leave
+fastboot without writing.
+
+For the attended write, use the same command without `--dry-run`, type
+`dipper`, and do not interrupt it. It pads `boot.img` to the measured 64 MiB
+partition, flashes userdata first, then boot, RAM-boots the verified rescue
+and hashes the entire read-only boot partition. It also checks the
+read-only userdata ext4 label and filesystem. Expect the full boot hash and
+the `omamobile-dipper` root label to match before leaving rescue. A mismatch,
+lost SSH or failed flash stops
+before normal boot. Use Volume Down + Power to return to fastboot and RAM-boot
+the rescue image; do not assume the incomplete installation can start.
+No other partition is in scope. A fastboot OKAY alone is not a readback
+check.
 
 ### L4. First persistent boot (high risk; separate approval required)
 
@@ -230,8 +252,9 @@ run passes; a rescue/NFS overlay is not a substitute.
   physical fastboot buttons and a laptop restore; there is no A/B fallback.
 - Writing `userdata` replaces Android's data and the prior Linux root. The
   owner must decide what user data needs preserving before installation.
-- The historical non-userdata backup has one unexplained mismatch and must
-  not be treated as a verified restore set for a first install.
+- The historical non-userdata backup had one unexplained `logfs` mismatch.
+  A fresh full read-only backup exists (L2 result below); the historical set
+  alone must not be used as the current restore set.
 - The 11-09 `boot` image belongs to the old installation; restoring it alone
   after replacing `userdata` does not restore a working system.
 - The boot update remains manual from fastboot until a safe single-slot
@@ -242,23 +265,82 @@ does not write a partition. Restoring a working system requires a separately
 reviewed complete restore or a verified reinstall. Neither has run, and this
 plan authorizes no phone operation.
 
-### 2026-12-03 — persistent development install and recovery
+## 6. Results
 
-The local fd6 image passed the rootfs checks, installer offline check and
-attended fastboot dry run. Fastboot confirmed all 12 sparse userdata chunks.
-The following product query timed out, so the installer stopped before
-writing boot. After attended re-entry into fastboot, the product, unlock
-state and boot capacity were checked again, and the matching boot image
-was written separately. The phone then booted the ext4 userdata root.
+### 2026-12-04 — guarded development install and recovery
 
-The current test boot image uses GPIO I2C for the TAS2557 amplifier.
-The full boot partition hash matched the padded image. A normal reboot
-registered the sound card. With the local HiFi profile, PipeWire played a
-WAV and captured microphone frames. Wi-Fi reconnected after reboot, passed
-60 of 60 gateway pings and completed an HTTPS request bound to wlan0.
-See the [hardware report](https://github.com/derekross/omamobile/pull/714#issuecomment-7391275657).
+The local fd6 image passed rootfs and installer offline checks and an
+attended fastboot dry run. Fastboot reported all 12 sparse `userdata` chunks
+written, then the post-write product query timed out and the installer
+stopped before `boot`. After attended re-entry into fastboot, the product,
+unlock state and boot capacity were checked again. The matching image was
+written after the guarded recheck. RAM rescue checked the ext4 root
+read-only and matched the full padded 64 MiB `boot` hash. Normal reboots
+reached the installed root, including the display, touch and Freedreno.
 
-This validates persistent boot and an attended recovery on the development
-phone. The interrupted write still needs an end-to-end rerun through the
-installer recovery path before shipping. The tested images carry privately
-provisioned firmware and are local test artifacts.
+A later local GPIO I2C audio image also matched full `boot` readback and
+registered TAS2557 after a normal reboot. With the local HiFi profile,
+PipeWire played a WAV and captured microphone frames. Wi-Fi reconnected
+after reboot, passed 60 of 60 gateway pings and completed an HTTPS request
+bound to `wlan0`. See the
+[hardware report](https://github.com/derekross/omamobile/pull/714#issuecomment-7391275657).
+The interrupted write recovery still needs an end-to-end rerun before a
+release. These development images use privately supplied firmware and local
+kernel changes.
+
+### 2026-12-01 — L2 stopped at the root-label gate
+
+The verified `06a8cc36…` rescue image RAM-booted on
+`7.3.0-rc6-omamobile-push1`. Six disks and 85 partitions read `ro=1`, and
+`/proc/iomem` reserved `0x85fc0000–0x8a8fffff`. All 84 non-`userdata`
+partitions were captured into a new private off-repository backup; byte
+counts and raw SHA-256 values matched a second read on the phone, gzip
+integrity checks passed, and the compressed manifest was verified. The
+current whole `boot` hash still matches the 2026-11-21 audit. See
+[NOTES.md](NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop).
+
+Read-only `dumpe2fs -h` found the existing `userdata` label is already
+`omamobile-root`, recorded in the private backup's mode-600
+`userdata-label.txt`. L2 therefore stopped before any install write. The proposed
+initramfs label cannot distinguish this old root from a new root after a
+cut-off between writing `userdata` and `boot`. The offline implementation on
+`codex/dipper-root-identity` introduces `omamobile-dipper` and checks builder,
+installer and initramfs agreement, including rejection of the old root before
+fsck or mount. Commit `7c546dda` also adds the Dipper Android v1 image path
+behind an exact single-slot descriptor check; its offline fixture verifies
+the header and confirms that generic `flash`, `push` and `fastboot` refuse it.
+The published descriptor remains RAM-only. Commit `6ae7e5c2` adds a draft
+Dipper-only writer in
+`tools/dipper/install-phone` is reached through `tools/install-phone` only
+after a persistent descriptor is selected. Its offline fastboot fixture covers
+one pinned phone, write order, RAM rescue, full-partition readback, and
+refusal on several failures. It has not been run against the phone. A full
+production image build and an attended dry run remain required before L3.
+No flash or `userdata` write was attempted; the phone
+returned to fastboot through the rescue helper.
+
+The local signed development repository contains the Dipper runtime package
+and four Qualcomm packages built from upstream PR #502. A rootfs build with
+the RAM-only package 0.1.6 completed: ext4 label `omamobile-dipper`, matching
+kernel modules, image hash, and all rootfs smoke checks passed. It is a build
+check, not the install image. A second build with the persistent development
+package 0.1.7 was also built and passed rootfs smoke checks. Its real
+`tools/install-phone --verify-only` run checked the backup, rescue image,
+firstboot answers, rootfs, boot image and sparse conversion without contacting
+the phone. It still carries Mesa 1.4 without Freedreno. Upstream [PR #1140](https://github.com/derekross/omamobile/pull/1140)
+adds Freedreno and Turnip, so a separate Dipper 0.1.8 package requests
+`vulkan-freedreno`, and a rootfs with Mesa 1.5 must be built and verified
+before an attended L3 write. An installed-system boot check follows that
+write.
+An offline persistent initramfs with `qcom-wdt` and a 22.3 MB Android v1 boot
+image were built. A separate RAM test variant enabled USB rescue and booted
+on the phone without flashing: SSH reported the expected kernel release,
+the watchdog feeder ran, `boot` stayed read-only, only `userdata` was writable,
+and the old root label was rejected. The phone returned to fastboot. This
+does not validate the final `INITRAMFS_USB_RECOVERY=no` image or a freshly
+flashed root.
+The new RAM test image's `reboot-to bootloader` restarted into the existing
+guarded rescue rather than fastboot. That rescue image's own helper reached
+fastboot. The rescue image was separately booted from its verified local
+SHA-256, its USB SSH host key was pinned for installer readback, and its
+`boot` and `userdata` partitions were read-only.
