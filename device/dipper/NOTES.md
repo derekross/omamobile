@@ -5,6 +5,24 @@ Facts only, each read off the phone. Captures remain outside the repository
 because they contain device identifiers and Wi-Fi keys; this file records only
 the facts needed for review.
 
+## 2026-12-04 — WCN3990 Bluetooth address and scan
+
+On the installed `7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty` kernel,
+QCA firmware loading completed and `/sys/class/bluetooth/hci0` existed, but
+`btmgmt info` listed zero controllers and BlueZ had no default controller.
+The verified private stock `persist` backup contains a six-byte Bluetooth
+address in `wlan_bt/bt.mac`. Setting that address with `btmgmt public-addr`
+made the controller appear and powered in BlueZ. The address itself is not
+recorded here.
+
+Device package 0.1.16 adds a udev-started helper that configures the address
+after the UART index is ready. The phone's own address was provisioned in a
+mode-600 file under `/var/lib/omamobile/`, outside the package. Following a
+normal reboot, the helper's systemd result was `success`, `btmgmt` listed one
+controller, BlueZ showed `Powered: yes`, and a seven-second scan started and
+reported 12 device events. Pairing, Bluetooth audio and repeat-boot endurance
+remain untested.
+
 
 
 

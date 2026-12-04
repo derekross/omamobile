@@ -32,6 +32,13 @@ a gated device plan.
 
 The package installs the same device descriptor used by the build tools.
 
+WCN3990 Bluetooth needs a public address before BlueZ can see it. A udev
+trigger starts `omamobile-dipper-bt-addr` after the UART controller appears;
+the helper retries until the management index is ready. It reads a private
+`/var/lib/omamobile/bt-public-addr` (mode 600) when provisioned from the
+owner's own backup. If absent, it creates one stable, locally administered
+address on the phone. The address is never included in this package.
+
 Dipper support remains RAM-boot only. The single `boot` partition and UFS
 storage are not written by this package.
 

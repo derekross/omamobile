@@ -6,16 +6,19 @@ fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 package_dir=$PWD
 
-bash -n build install omamobile-device-dipper.install || fail "package scripts parse"
+bash -n build install omamobile-device-dipper.install bin/omamobile-dipper-bt-addr || fail "package scripts parse"
 ./build "$tmp/build"
 (cd "$tmp" && "$package_dir/install" "$tmp/root" "$tmp/build")
 [[ -x "$tmp/root/usr/bin/reboot-to" ]] || fail "reboot-to is staged"
+[[ -x "$tmp/root/usr/bin/omamobile-dipper-bt-addr" ]] || fail "Bluetooth address helper is staged"
 [[ -f "$tmp/root/usr/share/omamobile/device-dipper/version" ]] || fail "device version is staged"
-grep -q 'depends=(bash systemd omamobile-keyring linux-firmware-qcom mesa qrtr tqftpserv)' PKGBUILD || fail "runtime dependencies are declared"
+grep -q 'depends=(bash systemd bluez-utils omamobile-keyring linux-firmware-qcom mesa qrtr tqftpserv)' PKGBUILD || fail "runtime dependencies are declared"
 grep -q '^install=omamobile-device-dipper.install$' PKGBUILD || fail "repository hook is declared"
 grep -q '^backup=(etc/pacman.d/omamobile-mirrorlist)$' PKGBUILD || fail "mirrorlist is preserved across upgrades"
 for path in \
   usr/lib/udev/rules.d/10-omamobile-storage.rules \
+  usr/lib/udev/rules.d/80-omamobile-dipper-bt-addr.rules \
+  usr/lib/systemd/system/omamobile-dipper-bt-addr@.service \
   usr/lib/systemd/network/20-usb-gadget.network \
   usr/lib/systemd/system.conf.d/10-omamobile-watchdog.conf \
   usr/lib/systemd/system/omamobile-dipper-cpuidle.service \
@@ -27,6 +30,8 @@ for path in \
   usr/share/licenses/omamobile-device-dipper/LICENSE; do
   [[ -f "$tmp/root/$path" ]] || fail "install stages $path"
 done
+grep -q 'DRIVERS=="hci_uart_qca"' "$tmp/root/usr/lib/udev/rules.d/80-omamobile-dipper-bt-addr.rules" || fail "Bluetooth helper follows the QCA controller"
+[[ ! -e "$tmp/root/var/lib/omamobile/bt-public-addr" ]] || fail "Bluetooth identity stays per phone"
 if [[ -f ../../device/dipper/device.conf ]]; then
   cmp -s device.conf ../../device/dipper/device.conf || fail "packaged descriptor matches the device descriptor"
 fi
