@@ -12,7 +12,7 @@ bash -n build install omamobile-device-dipper.install bin/omamobile-dipper-bt-ad
 [[ -x "$tmp/root/usr/bin/reboot-to" ]] || fail "reboot-to is staged"
 [[ -x "$tmp/root/usr/bin/omamobile-dipper-bt-addr" ]] || fail "Bluetooth address helper is staged"
 [[ -f "$tmp/root/usr/share/omamobile/device-dipper/version" ]] || fail "device version is staged"
-grep -q 'depends=(bash systemd bluez-utils omamobile-keyring linux-firmware-qcom mesa qrtr tqftpserv)' PKGBUILD || fail "runtime dependencies are declared"
+grep -q 'depends=(bash systemd bluez-utils omamobile-keyring linux-firmware-qcom mesa qrtr rmtfs tqftpserv)' PKGBUILD || fail "runtime dependencies are declared"
 grep -q '^install=omamobile-device-dipper.install$' PKGBUILD || fail "repository hook is declared"
 grep -q '^backup=(etc/pacman.d/omamobile-mirrorlist)$' PKGBUILD || fail "mirrorlist is preserved across upgrades"
 for path in \
@@ -45,6 +45,9 @@ grep -q '^RebootWatchdogSec=30s$' "$tmp/root/usr/lib/systemd/system.conf.d/10-om
 grep -q '^ConditionPathExists=/sys/devices/system/cpu/cpu0/cpuidle/state1/disable$' "$tmp/root/usr/lib/systemd/system/omamobile-dipper-cpuidle.service" || fail "CPU0 idle service targets the measured state"
 grep -q 'printf 1 > /sys/devices/system/cpu/cpu0/cpuidle/state1/disable' "$tmp/root/usr/lib/systemd/system/omamobile-dipper-cpuidle.service" || fail "CPU0 idle service disables rail collapse"
 [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-dipper-cpuidle.service") == ../omamobile-dipper-cpuidle.service ]] || fail "CPU0 idle workaround is enabled by vendor link"
+for service in rmtfs tqftpserv; do
+  [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/$service.service") == "/usr/lib/systemd/system/$service.service" ]] || fail "$service starts with the device package"
+done
 [[ ! -e "$tmp/root/usr/lib/systemd/system/omamobile-dipper-identity.service" ]] || fail "identity service stays disabled"
 [[ ! -e "$tmp/root/usr/lib/systemd/system/omamobile-tailscale-join.service" ]] || fail "tailnet service is not included"
 printf 'ok - Dipper package files and dependencies\n'

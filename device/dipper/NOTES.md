@@ -7,6 +7,13 @@ the facts needed for review.
 
 ## 2026-12-04 — WCN3990 Bluetooth address and scan
 
+After installing package 0.1.16, a reboot left `rmtfs` and `tqftpserv`
+inactive because that package lacked the earlier local service links. Wi-Fi
+was absent 11 minutes after boot. Starting both services made `wlan0` appear
+and NetworkManager report it connected. Package 0.1.17 restores the read-only
+`rmtfs` service and `tqftpserv` to the boot target; a fresh reboot with that
+package has not yet been tested.
+
 On the installed `7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty` kernel,
 QCA firmware loading completed and `/sys/class/bluetooth/hci0` existed, but
 `btmgmt info` listed zero controllers and BlueZ had no default controller.
