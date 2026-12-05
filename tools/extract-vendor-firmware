@@ -56,6 +56,7 @@
 #   modem/image/{adsp,modem}.mdt                -> qcom/sdm845/Xiaomi/dipper/*.mbn
 #   modem/image/{adsp,modem}.bNN                -> beside the matching .mbn
 #   modem/image/cdsp.{mdt,bNN}                  -> firmware root
+#   modem/image/slpi.{mdt,bNN} (optional)       -> qcom/sdm845/dipper/
 #   modem/image/venus.{mdt,bNN}                 -> qcom/venus-5.2/
 #   modem/image/mba.mbn                         -> qcom/sdm845/Xiaomi/dipper/mba.mbn
 #   bluetooth/image/crnv21.bin                  -> qca/Xiaomi/dipper/crnv21.bin

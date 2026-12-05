@@ -273,6 +273,22 @@ else
   cat "$t/log"; fail "dipper: partition-root extraction succeeds"
 fi
 
+mv "$t/dipper-source/modem/image/slpi.mdt" "$t/slpi.mdt"
+mv "$t/dipper-source/modem/image/slpi.b00" "$t/slpi.b00"
+n=$failed
+if run "$t/dipper-source" "$t/dipper-source" -d dipper -o "$o"; then
+  without_slpi=$(printf '%s\n' "$DIPPER_FILES" | grep -v '^qcom/sdm845/dipper/slpi[.]')
+  [[ $(listed "$o") == "$without_slpi" ]] || fail "dipper: backup without SLPI has only the required files"
+  [[ ! -e $o/$FW/qcom/sdm845/dipper/slpi.mdt && ! -e $o/$FW/qcom/sdm845/dipper/slpi.b00 ]] ||
+    fail "dipper: reused output drops earlier SLPI files"
+  (cd "$o/$FW" && sha256sum --quiet -c "$o/vendor-firmware.sha256") || fail "dipper: checksums without SLPI match"
+  pass_since "$n" "dipper: backup without optional SLPI succeeds and clears old output"
+else
+  cat "$t/log"; fail "dipper: backup without optional SLPI succeeds"
+fi
+mv "$t/slpi.mdt" "$t/dipper-source/modem/image/slpi.mdt"
+mv "$t/slpi.b00" "$t/dipper-source/modem/image/slpi.b00"
+
 cp "$t/dipper-source/vendor/firmware/a630_zap.b00" "$t/a630_zap.b00"
 rm "$t/dipper-source/vendor/firmware/a630_zap.b00"
 if run "$t/dipper-source" "$t/dipper-source" -d dipper -o "$t/dipper-missing-segment"; then
