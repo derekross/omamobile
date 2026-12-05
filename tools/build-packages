@@ -74,8 +74,9 @@ source tools/lib/alarm.sh
 SLOW=(mesa hyprland libcamera)
 # Packed from a staged kernel build: built only when named (see above).
 # omamobile-device-achilles6 is an experimental device whose kernel is
-# outside linux-omamobile: built only when named (#1073)
-NAMED_ONLY=(linux-omamobile omamobile-device-achilles6)
+# outside linux-omamobile: built only when named (#1073); so is
+# omamobile-device-gta7litewifi (Samsung Galaxy Tab A7 Lite Wi-Fi), same reason
+NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 omamobile-device-gta7litewifi)
 repo=out/repo/aarch64
 # Exit 3 means exactly "built and signed everything but the skipped device
 # packages", which <repo>/../.skipped then lists: any other exit with 3 (a
