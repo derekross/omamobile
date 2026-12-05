@@ -561,8 +561,8 @@ done
 
 # The AoC's sensor registry (which sensors this board has, their buses and
 # settings), read by omamobile-sensor-proxy; without it only virtual sensors.
-# husky and akita have no AoC driver yet, so they skip the registry.
-if [[ $DEVICE != husky && $DEVICE != akita && $DEVICE != dipper ]]; then
+# akita has no AoC driver yet and dipper no AoC sensors, so both skip it.
+if [[ $DEVICE != akita && $DEVICE != dipper ]]; then
   reg="$new/usr/share/omamobile/sensors"
   get_dir etc/sensors/registry "$reg" ||
     die "/vendor/etc/sensors/registry is missing from this image or could not be copied"
