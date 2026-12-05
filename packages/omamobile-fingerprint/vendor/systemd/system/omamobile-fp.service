@@ -6,6 +6,10 @@
 # pushed Google's files (the conditions below). Before storageproxyd the
 # runner makes read-only copies of mfg_data and persist:/ss and refuses to
 # start without the TDP copy or once it, or persist:/ss/0, changed.
+# Nothing starts without root's RPMB consent (storageproxyd's writes are
+# permanent and shared with the stock OS): the unit is skipped until
+# omamobile-fp-ctl consent --i-understand-rpmb-is-permanent has written
+# /var/lib/omamobile-fp/rpmb-consent, and the runner checks it again.
 #
 # One start per boot. Trusty keeps its storage state until a reboot, and a
 # storage proxy stopped and started again in the same boot crashed Trusty's
@@ -19,6 +23,7 @@ Documentation=file:///usr/share/doc/omamobile/FINGERPRINT-PLAN.md
 After=omamobile-aoc.service systemd-modules-load.service
 ConditionPathExists=/usr/lib/omamobile-fp/root
 ConditionPathExists=/dev/trusty-ipc-dev0
+ConditionPathExists=/var/lib/omamobile-fp/rpmb-consent
 
 [Service]
 # The sensor's rail is on pmic-2 (S2MPG13, bound through sec_acpm) and its

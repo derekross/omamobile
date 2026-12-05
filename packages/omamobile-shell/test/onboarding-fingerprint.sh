@@ -22,13 +22,13 @@ fake omamobile-set-pin 'case $1 in --type) echo PIN ;; --inner) touch "$T/pin" ;
 fake omamobile-fp-enroll '[[ -e $T/listing ]] && cat "$T/listing"; true'
 fake omarchy-shell 'echo "shell $*" >>"$T/log"'
 fake omarchy-notification-send 'echo "notify $*" >>"$T/log"'
-fake systemctl '[[ $* == "is-failed --quiet omamobile-fp.service" && -e $T/failed ]]'
+fake systemctl 'case "$*" in "is-failed --quiet omamobile-fp.service") [[ -e $T/failed ]] ;; "show -p ConditionResult --value omamobile-fp.service") [[ -e $T/skipped ]] && echo no || echo yes ;; *) exit 1 ;; esac'
 fake timeout 'shift; "$@"'
 ob() {
-  env -u XDG_STATE_HOME T="$t" HOME="$t/home" USER=alice OMARCHY_PATH="$t/none" OMAMOBILE_FP_RUNNER="$t/runner" OMAMOBILE_FP_IMAGE="$t/image" OMAMOBILE_FP_UIDIR="$t/ui" \
+  env -u XDG_STATE_HOME T="$t" HOME="$t/home" USER=alice OMARCHY_PATH="$t/none" OMAMOBILE_FP_RUNNER="$t/runner" OMAMOBILE_FP_IMAGE="$t/image" OMAMOBILE_FP_UIDIR="$t/ui" OMAMOBILE_FP_TRUSTY="$t/trusty" \
     PATH="$F:/usr/bin:/bin" bash bin/omamobile-onboarding "$@" >"$t/out" 2>&1
 }
-reset() { rm -rf "$t/pin" "$t/yes" "$t/listing" "$t/failed" "$t/image" "$t/ui" "$t/log"; rm -rf "$t/home/.local"; : >"$t/log"; }
+reset() { rm -rf "$t/pin" "$t/yes" "$t/listing" "$t/failed" "$t/skipped" "$t/trusty" "$t/image" "$t/ui" "$t/log"; rm -rf "$t/home/.local"; : >"$t/log"; }
 ready() { printf '{"event": "fingers", "fingers": [%s], "stages": 12, "device": "Omamobile UDFPS"}\n' "${1:-}" >"$t/listing"; }
 
 # Setup: the PIN is set, then the fingerprint is offered and taken
@@ -55,6 +55,14 @@ grep -c 'ready once your phone' "$t/out" >/dev/null && fail "a failed unit isn't
 reset; mkdir "$t/image" "$t/ui"; touch "$t/failed"; echo data-check > "$t/ui/off-reason"
 ob --inner; grep -c "check of stock Android's data failed" "$t/out" >/dev/null || fail "a data-check refusal says so (it recurs every boot)"
 grep -c 'unavailable on this boot' "$t/out" >/dev/null && fail "a data-check refusal isn't shown as a one-boot failure"
+# no RPMB consent: the runner's off-reason, or the unit skipped with its files and Trusty there
+reset; mkdir "$t/image" "$t/ui"; touch "$t/failed"; echo no-consent > "$t/ui/off-reason"
+ob --inner; grep -c 'needs a one-time consent' "$t/out" >/dev/null || fail "no consent (off-reason): setup says a one-time consent is needed"
+grep -c 'unavailable on this boot' "$t/out" >/dev/null && fail "no consent isn't shown as a one-boot failure"
+reset; mkdir "$t/image"; touch "$t/trusty" "$t/skipped"
+ob --inner; grep -c 'needs a one-time consent' "$t/out" >/dev/null || fail "no consent (unit skipped): setup says a one-time consent is needed"
+reset; mkdir "$t/image"; touch "$t/skipped"
+ob --inner; grep -c 'needs a one-time consent' "$t/out" >/dev/null && fail "skipped for want of Trusty: not blamed on consent"
 reset; mkdir "$t/image"
 ob --inner; grep -c 'still starting' "$t/out" >/dev/null || fail "provisioned but not up yet: offered at the next login"
 reset

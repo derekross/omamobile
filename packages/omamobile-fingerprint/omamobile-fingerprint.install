@@ -3,6 +3,8 @@ post_install() {
   echo "omamobile-fingerprint: omamobile-fp starts at boot once Google's files are in"
   echo "  /usr/lib/omamobile-fp/root (tools/phone-provision). Its first start copies"
   echo "  mfg_data and persist:/ss read-only and writes Trusty's secure storage."
+  echo "  It starts nothing until root allows the RPMB writes (permanent, shared with"
+  echo "  the stock OS): /usr/lib/omamobile-fp/omamobile-fp-ctl consent --i-understand-rpmb-is-permanent"
 }
 post_upgrade() {
   systemctl daemon-reload 2>/dev/null || true
@@ -11,6 +13,25 @@ post_upgrade() {
   if pgrep -x storageproxyd >/dev/null 2>&1 && [[ ! -e /run/omamobile-fp/storageproxyd-started ]]; then
     mkdir -p /run/omamobile-fp
     (umask 077; echo "$(date -Is) started before the upgrade (no token)" > /run/omamobile-fp/storageproxyd-started)
+  fi
+  # The RPMB consent (0.1.22): only an upgrade from an older version (which
+  # started the stack without asking) carries it over, so a consent removed
+  # later is never given back by another upgrade. The only evidence that
+  # storageproxyd ran: a non-empty Trusty store file it wrote under
+  # data/vendor/ss (file stores: the 7 Pro, the 7). provenance and the mapped
+  # stores' ss-td link are no evidence: the runner makes both before the
+  # proxy. So the 9a and the 10a (mapped stores) are never carried over:
+  # their owners get the consent command below. Without evidence nothing is
+  # written and root gives consent by hand.
+  local st=/var/lib/omamobile-fp
+  if [[ -n ${2:-} ]] && (( $(vercmp "$2" 0.1.22) < 0 )) && [[ ! -e $st/rpmb-consent && ! -L $st/rpmb-consent ]] &&
+     [[ -n $(find "$st/data/vendor/ss" -maxdepth 1 -type f -size +0 -print -quit 2>/dev/null) ]]; then
+    (umask 077; echo "$(date -Is) consent carried over by the upgrade from $2: storageproxyd had already run here" > "$st/rpmb-consent.tmp" &&
+      mv -f "$st/rpmb-consent.tmp" "$st/rpmb-consent")
+    echo "omamobile-fingerprint: fingerprint already ran on this phone: RPMB consent carried over ($st/rpmb-consent)"
+  elif [[ ! -e $st/rpmb-consent ]]; then
+    echo "omamobile-fingerprint: omamobile-fp now waits for RPMB consent; to allow the (permanent) writes:"
+    echo "  /usr/lib/omamobile-fp/omamobile-fp-ctl consent --i-understand-rpmb-is-permanent"
   fi
   echo "omamobile-fingerprint: reboot soon: fingerprint starts again at the next boot (one storage proxy per boot)"
 }

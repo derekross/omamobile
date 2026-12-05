@@ -25,6 +25,7 @@ fp_runner=${OMAMOBILE_FP_RUNNER:-/usr/lib/omamobile-fp/omamobile-fp-chroot}
 fp_image=${OMAMOBILE_FP_IMAGE:-/usr/lib/omamobile-fp/root}
 # the runner says here why it refused (off-reason: data-check recurs every boot)
 fp_uidir=${OMAMOBILE_FP_UIDIR:-/run/omamobile-fp-ui}
+fp_trusty=${OMAMOBILE_FP_TRUSTY:-/dev/trusty-ipc-dev0}
 fp_offered=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/fingerprint-offered
 
 has_identity() {
@@ -101,7 +102,15 @@ offer_fingerprint() {
   n=$(fp_count)
   if [[ -z $n ]]; then
     echo
-    if [[ $(cat "$fp_uidir/off-reason" 2>/dev/null) == data-check ]]; then
+    local why
+    why=$(cat "$fp_uidir/off-reason" 2>/dev/null)
+    # No RPMB consent: the runner says so, or the unit was skipped although
+    # its other two conditions (the files, Trusty) hold; the consent file
+    # itself is in a root-only directory.
+    if [[ $why == no-consent ]] || { [[ -d $fp_image && -e $fp_trusty ]] &&
+        [[ $(systemctl show -p ConditionResult --value omamobile-fp.service 2>/dev/null) == no ]]; }; then
+      echo "Fingerprint unlock needs a one-time consent first: it writes the phone's secure storage (RPMB) for good, shared with the stock OS. To allow it, run as root: /usr/lib/omamobile-fp/omamobile-fp-ctl consent --i-understand-rpmb-is-permanent, then restart. Your PIN or password unlocks the phone."
+    elif [[ $why == data-check ]]; then
       echo "Fingerprint unlock is off: its check of stock Android's data failed, and it stays off until that is looked at (journalctl -u omamobile-fp; FINGERPRINT-PLAN F19). Your PIN or password unlocks the phone."
     elif systemctl is-failed --quiet omamobile-fp.service 2>/dev/null; then
       echo "Fingerprint unlock is unavailable on this boot (see journalctl -u omamobile-fp). Your PIN or password unlocks the phone."

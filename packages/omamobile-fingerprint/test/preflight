@@ -5,6 +5,10 @@
 # contents as plain files, debugfs replaced by a stub that "dumps" from a
 # directory standing in for persist's file system. Nothing real is read.
 #
+#   no RPMB consent         -> refused before anything is copied or marked;
+#                              omamobile-fp-ctl consent writes it only with
+#                              its flag; post_upgrade carries it over only
+#                              where the stack already ran
 #   a first start           -> mfg_data and persist:/ss/{0,nsp} copied, hashed
 #   an existing mfg_data.img -> adopted only if it matches the partition
 #   a second start          -> refused until a reboot (the /run marker)
@@ -47,6 +51,8 @@ phone() {
   echo "nsp from stock" > "$p/persistfs/ss/nsp"
   echo boot-1 > "$p/boot_id"
   : > "$p/mounts"
+  # root's RPMB consent (the consent cases take it away)
+  mkdir -p "$p/state"; echo "test consent" > "$p/state/rpmb-consent"
   # debugfs -R "dump -p SRC DST" DEV: copy from persistfs, and log the call
   cat > "$p/bin/debugfs" <<EOF
 #!/bin/bash
@@ -255,6 +261,62 @@ for tok in "" wrong none 0123456789abcdef0123456789abcdef; do
   grep -c "only after this boot's preflight" "$t/out" >/dev/null || { cat "$t/out"; fail "says why (token '$tok')"; }
 done
 pass "OMAMOBILE_FP_IN_NS=1 can't skip preflight: the inner start needs its token"
+
+# No RPMB consent: refused first, nothing copied, no marker, no pending
+phone
+rm -f "$S/rpmb-consent"
+pf && fail "no consent: refused"
+grep -c 'no RPMB consent' "$t/out" >/dev/null || { cat "$t/out"; fail "says why (no consent)"; }
+grep -c 'omamobile-fp-ctl consent --i-understand-rpmb-is-permanent' "$t/out" >/dev/null || fail "says how to consent"
+[[ ! -e $marker && ! -e $S/start-pending && ! -e $S/provenance && ! -e $S/persist-ss/0 && ! -e $t/p/debugfs.log ]] ||
+  fail "no consent: nothing copied, read or marked"
+[[ $(cat "$t/p/ui/off-reason" 2>/dev/null) == no-consent ]] || fail "no consent: off-reason no-consent for the desktop"
+ln -s /etc/hostname "$S/rpmb-consent"
+pf && fail "a symlinked consent file: refused"
+grep -c 'no RPMB consent' "$t/out" >/dev/null || { cat "$t/out"; fail "a symlinked consent file: says why"; }
+ctl() { OMAMOBILE_FP_TEST=1 OMAMOBILE_FP_STATE=$S python3 lib/omamobile-fp-ctl "$@" > "$t/ctl" 2>&1; }
+ctl consent && fail "consent without its flag: refused"
+grep -c 'permanent' "$t/ctl" >/dev/null || fail "consent without its flag explains why"
+OMAMOBILE_FP_EUID=1000 ctl consent --i-understand-rpmb-is-permanent && fail "consent as a user: refused"
+grep -c 'run as root' "$t/ctl" >/dev/null || fail "consent as a user says root"
+ctl consent --yes && fail "consent with another flag: refused"
+[[ -L $S/rpmb-consent || ! -e $S/rpmb-consent ]] || fail "no consent file without the flag"
+[[ -L $S/rpmb-consent ]] || fail "refusals leave the (symlinked) file alone"
+ctl consent --i-understand-rpmb-is-permanent || { cat "$t/ctl"; fail "consent with its flag"; }
+[[ -f $S/rpmb-consent && ! -L $S/rpmb-consent ]] || fail "consent replaces a symlink with a file"
+[[ $(cat /etc/hostname 2>/dev/null) != *consent* ]] || fail "consent never writes through a symlink"
+grep -c '^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T' "$S/rpmb-consent" >/dev/null || fail "the consent file carries a timestamp"
+[[ $(stat -c %a "$S/rpmb-consent") == 600 ]] || fail "the consent file is private"
+pf || { cat "$t/out"; fail "with consent, preflight passes"; }
+[[ -e $marker ]] || fail "with consent, the marker is set"
+# the upgrade: carried over only from before 0.1.22 and only with evidence
+# that storageproxyd ran
+up() { sed -e "s|/run/omamobile-fp|$t/p/run/omamobile-fp|g" -e "s|/var/lib/omamobile-fp|$S|g" omamobile-fingerprint.install > "$t/scriptlet"
+  mkdir -p "$t/p/stub"; printf '#!/bin/bash\nexit 1\n' > "$t/p/stub/pgrep"; printf '#!/bin/bash\nexit 0\n' > "$t/p/stub/systemctl"
+  chmod +x "$t/p/stub/pgrep" "$t/p/stub/systemctl"
+  ( PATH=$t/p/stub:$PATH; source "$t/scriptlet"; post_upgrade 0.1.22-1 "${1:-0.1.21-1}" ) > /dev/null; }
+phone; rm -f "$S/rpmb-consent"; up
+[[ ! -e $S/rpmb-consent ]] || fail "post_upgrade: no consent without evidence"
+echo "abc persist-ss/0" > "$S/provenance"; up
+[[ ! -e $S/rpmb-consent ]] || fail "post_upgrade: a provenance alone is no evidence (written before the proxy)"
+mkdir -p "$S/data/vendor/ss"; : > "$S/data/vendor/ss/0"; up
+[[ ! -e $S/rpmb-consent ]] || fail "post_upgrade: an empty store file is no evidence"
+echo x > "$S/data/vendor/ss/0"; up 0.1.22-1
+[[ ! -e $S/rpmb-consent ]] || fail "post_upgrade from 0.1.22: never re-grants a removed consent"
+up 0.1.23-1
+[[ ! -e $S/rpmb-consent ]] || fail "post_upgrade from a newer version: never re-grants"
+ln -s /nonexistent "$S/rpmb-consent"; up
+[[ -L $S/rpmb-consent ]] || fail "post_upgrade leaves a symlinked consent path alone"
+rm -f "$S/rpmb-consent"; up
+[[ -f $S/rpmb-consent && ! -e $S/rpmb-consent.tmp ]] || fail "post_upgrade from 0.1.21: a written Trusty store carries consent over"
+grep -c 'from 0.1.21-1' "$S/rpmb-consent" >/dev/null || fail "the carried consent names the old version"
+echo "the owner's own" > "$S/rpmb-consent"; up
+[[ $(cat "$S/rpmb-consent") == "the owner's own" ]] || fail "post_upgrade leaves an existing consent untouched"
+phone; rm -f "$S/rpmb-consent"; mkdir -p "$S/data/vendor/ss"; ln -s /dev/block/ss-td "$S/data/vendor/ss/0"; up
+[[ ! -e $S/rpmb-consent ]] || fail "post_upgrade: a mapped store's link (made before the proxy) is no evidence"
+phone; rm -f "$S/rpmb-consent"; mkdir -p "$S/data/vendor/ss"; ln -s /elsewhere "$S/data/vendor/ss/0"; up
+[[ ! -e $S/rpmb-consent ]] || fail "post_upgrade: a link elsewhere is no evidence"
+pass "RPMB consent: refused without it, written only with the flag, carried over only where the stack ran"
 
 # The 9a (mapped stores): no tdp.img, no TDP
 phone

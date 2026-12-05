@@ -37,6 +37,13 @@
 # Safety before storageproxyd (preflight; FINGERPRINT-PLAN F19 and
 # section 4). Every start runs storageproxyd, and Trusty's storage writes
 # the RPMB, so:
+#   - consent: the RPMB writes are permanent and shared with the stock OS,
+#     so nothing starts until root has said yes once with
+#     `/usr/lib/omamobile-fp/omamobile-fp-ctl consent --i-understand-rpmb-is-permanent`, which
+#     writes $STATE/rpmb-consent (an upgrade from before 0.1.22 where
+#     storageproxyd already ran writes it too: omamobile-fingerprint.install).
+#     The unit is skipped without it (ConditionPathExists); this check stays
+#     for every other way in (off-reason no-consent);
 #   - the read-only copies (the 7 Pro): at the first start it copies
 #     mfg_data (dd) and persist:/ss/0 and /ss/nsp (debugfs, which reads the
 #     partition without mounting it) into $STATE and records their sha256 in
@@ -148,6 +155,8 @@ if [[ ${OMAMOBILE_FP_TEST:-} == 1 ]]; then
   BOOT_ID_FILE=${OMAMOBILE_FP_BOOT_ID:-$BOOT_ID_FILE}
 fi
 PROVENANCE=$STATE/provenance
+# Root's yes to the RPMB writes (see the header); nothing else creates it.
+CONSENT=$STATE/rpmb-consent
 # Set before storageproxyd, cleared once the stack runs (see the header).
 PENDING=$STATE/start-pending
 # Set once storageproxyd may have started this boot; /run goes with the
@@ -177,8 +186,11 @@ die() { say "error: $*"; exit 1; }
 # A refusal of the data checks: unlike a failed start it recurs at every
 # boot until someone acts, so the desktop is told why (world-readable, like
 # the bridge's state file; onboarding reads it).
+# $1 may name the reason (no-consent); data-check by default.
 refuse() {
-  install -d -m 0755 "$UIDIR" 2>/dev/null && echo data-check > "$UIDIR/off-reason" 2>/dev/null || true
+  local why=data-check
+  [[ $1 == no-consent ]] && { why=$1; shift; }
+  install -d -m 0755 "$UIDIR" 2>/dev/null && echo "$why" > "$UIDIR/off-reason" 2>/dev/null || true
   die "$*"
 }
 
@@ -449,6 +461,9 @@ tdp_guard() {
 # Everything before storageproxyd. On success the marker is set: from here
 # on this boot's storage proxy counts as started, even if a later step fails.
 preflight() {
+  # First, before any copy, marker or proxy
+  [[ -f $CONSENT && ! -L $CONSENT ]] ||
+    refuse no-consent "no RPMB consent ($CONSENT): fingerprint's secure storage writes the phone's RPMB, permanently, and shares it with the stock OS. To allow it, run as root: /usr/lib/omamobile-fp/omamobile-fp-ctl consent --i-understand-rpmb-is-permanent"
   if [[ -e $MARKER ]]; then
     die "secure storage already ran this boot ($(sed "s/ token .*//" "$MARKER" 2>/dev/null || true)): Trusty keeps its storage state until a reboot, and a second storage proxy in the same boot can crash it. Reboot to start fingerprint again"
   fi
