@@ -17,7 +17,9 @@ counted and discarded without saving it.
 
 This verifies a live capture path on the local
 `7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty` kernel and package 0.1.17;
-it does not establish microphone quality or a released-kernel result.
+it does not establish microphone quality or a released-kernel result. The
+kernel also logged three WCD934x TX6 underflows and four TX6 port-closed
+events during these capture checks; the capture path is not yet error-free.
 
 ## 2026-12-04 — WCN3990 Bluetooth address and scan
 
