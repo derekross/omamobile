@@ -159,7 +159,7 @@ for f in a630_zap ipa_fws; do
   echo "$f metadata" > "$t/dipper-source/vendor/firmware/$f.mdt"
   echo "$f segment" > "$t/dipper-source/vendor/firmware/$f.b00"
 done
-for f in adsp cdsp modem venus; do
+for f in adsp cdsp modem slpi venus; do
   echo "$f metadata" > "$t/dipper-source/modem/image/$f.mdt"
   echo "$f segment" > "$t/dipper-source/modem/image/$f.b00"
 done
@@ -197,6 +197,8 @@ qcom/sdm845/Xiaomi/dipper/ipa_fws.mbn
 qcom/sdm845/Xiaomi/dipper/mba.mbn
 qcom/sdm845/Xiaomi/dipper/modem.b00
 qcom/sdm845/Xiaomi/dipper/modem.mbn
+qcom/sdm845/dipper/slpi.b00
+qcom/sdm845/dipper/slpi.mdt
 qcom/venus-5.2/venus.b00
 qcom/venus-5.2/venus.mbn"
 
