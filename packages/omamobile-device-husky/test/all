@@ -75,6 +75,7 @@ for f in usr/bin/reboot-to \
          usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf \
          etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf \
          usr/lib/systemd/sleep.conf.d/10-omamobile.conf \
+         usr/lib/systemd/system-sleep/omamobile-husky-nfc \
          usr/lib/modprobe.d/omamobile-husky-clk-acpm.conf \
          usr/lib/modprobe.d/omamobile-husky-display.conf \
          usr/lib/systemd/system/omamobile-husky-display.service \
@@ -94,6 +95,9 @@ for f in usr/bin/reboot-to \
          etc/pacman.d/omamobile-mirrorlist; do
   [[ -f $tmp/root/$f ]] || fail "install stages $f"
 done
+[[ -x $tmp/root/usr/lib/systemd/system-sleep/omamobile-husky-nfc ]] || fail "the NFC sleep hook is not executable"
+bash -n vendor/systemd/system-sleep/omamobile-husky-nfc || fail "the NFC sleep hook parses"
+test/nfc-sleep || fail "test/nfc-sleep"
 grep -qx 'MemorySleepMode=s2idle' "$tmp/root/usr/lib/systemd/sleep.conf.d/10-omamobile.conf" \
   || fail "suspend must use s2idle: the kernel's default is deep, which zuma can't wake from yet"
 grep -qx 'AllowHibernation=no' "$tmp/root/usr/lib/systemd/sleep.conf.d/10-omamobile.conf" \
