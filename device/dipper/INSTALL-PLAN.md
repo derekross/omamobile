@@ -59,8 +59,9 @@ unsuffixed write through a generic command-line partition argument.
 - The earlier NFS/overlay smoke did not prove a persistent install. The
   2026-12-02 installed-system smoke reached ext4 `userdata`, Hyprland, touch,
   display and Freedreno after the matching panel regulator module was added
-  to the test root. A clean reboot repeated those results. The production
-  root image still needs the module archive fix and a fresh install test.
+  to the test root. A clean reboot repeated those results. A later offline
+  root image includes that module and passes smoke checks, but has not been
+  booted on the phone; a clean install test remains open.
 
 ## 3. Proposed implementation
 
@@ -271,6 +272,18 @@ reviewed complete restore or a verified reinstall. Neither has run, and this
 plan authorizes no phone operation.
 
 ## 6. Results
+
+### 2026-12-05 — matched-module root image built offline
+
+`tools/build-rootfs --local dipper --version 2026.12.05-bt` completed from
+the dirty local development tree with package 0.1.17, Mesa with Freedreno,
+private Dipper firmware and a kernel module archive containing
+`qcom-labibb-regulator.ko`. The resulting ext4 image has the
+`omamobile-dipper` label. The builder's `tests/rootfs-smoke` and the
+compressed image's SHA-256 check passed. The image was not flashed or booted,
+and the package still publishes a RAM-only descriptor, so this is not a
+release or a clean-install result. The exact build evidence is in
+[PR #714](https://github.com/derekross/omamobile/pull/714#issuecomment-7437439019).
 
 ### 2026-12-05 — package upgrade exposed the SSH guard dependency
 
