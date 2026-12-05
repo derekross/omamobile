@@ -1,0 +1,273 @@
+# Polkit prompt on a touch-only device (the lock-keypad toggle): large OK
+# and Cancel buttons under the card, as the lock's number pad draws its keys.
+# OK sends the field as Return does (only while polkit waits for an answer
+# and the field is not empty); Cancel dismisses the request as Escape does,
+# also while the fingerprint reader is waiting, but not while the prompt is
+# already closing. On a computer neither shows and the card is unchanged.
+#
+# The line above the card says what Omamobile's own units do in plain words
+# ("Turn NFC off", "Set the charge limit to 85 %"), for the unit names in
+# Omamobile's polkit rules (50-omamobile-*.rules): privacy (NFC), firewall,
+# hotspot, charge limit, earpiece, screen mirroring, app removal, location,
+# Wi-Fi power saving and the mobile data fallback. Most of the Settings
+# pages that start these units with a PIN are still in open pull requests,
+# so today few of them prompt. Only systemd's English message is read; a
+# translated one keeps the usual line. QML gets no polkit details, so
+# the unit comes from systemd's manage-units message, only for that action;
+# the message stays under it in small text. Any other prompt keeps its line.
+#
+# Omarchy 4.5 (on 0010 and 0011). Not in the 4.0.6 series.
+
+diff --git i/shell/plugins/polkit/PolkitActions.qml w/shell/plugins/polkit/PolkitActions.qml
+new file mode 100644
+index 0000000..b9de3cb
+--- /dev/null
++++ w/shell/plugins/polkit/PolkitActions.qml
+@@ -0,0 +1,82 @@
++import QtQuick
++import qs.Commons
++import qs.Commons as Commons
++import qs.Ui
++
++// OK and Cancel under the polkit prompt for touch-only devices (the
++// lock-keypad toggle), where Return and Escape are not at hand: OK sends the
++// field as Return does, Cancel dismisses the request as Escape does. Keys
++// drawn as the lock's number pad draws them, large enough for a thumb.
++Item {
++  id: root
++
++  signal accepted()
++  signal cancelled()
++
++  // OK only while polkit waits for a non-empty answer and none is being
++  // checked.
++  property bool okEnabled: true
++  // Cancel off while the prompt closes, so a second tap can't cancel the
++  // next request.
++  property bool cancelEnabled: true
++  property bool okShown: true
++  readonly property int buttonHeight: Style.space(56)
++  readonly property int gap: Style.space(12)
++  readonly property var keySpec: Border.surfaceSpec("polkit", "border", Commons.Color.polkit.border, Math.max(1, Style.space(2)), "border-alpha")
++
++  implicitHeight: buttonHeight
++
++  component ActionButton: BorderSurface {
++    id: button
++    property string label: ""
++    property bool primary: false
++    property bool active: true
++    signal tapped()
++
++    height: root.buttonHeight
++    radius: Style.cornerRadius
++    color: tap.pressed && active ? Util.alpha(Commons.Color.polkit.accent, 0.3) : Commons.Color.polkit.background
++    borderSpec: root.keySpec
++    opacity: active ? 1 : 0.5
++
++    Text {
++      anchors.centerIn: parent
++      textFormat: Text.PlainText
++      text: button.label
++      color: button.primary ? Commons.Color.polkit.accent : Commons.Color.polkit.text
++      font.family: Style.font.family
++      font.pixelSize: Style.font.title
++      font.bold: button.primary
++    }
++
++    MouseArea {
++      id: tap
++      anchors.fill: parent
++      enabled: button.active
++      onClicked: button.tapped()
++    }
++  }
++
++  Row {
++    anchors.fill: parent
++    spacing: root.gap
++
++    ActionButton {
++      objectName: "polkitCancelButton"
++      label: "Cancel"
++      active: root.cancelEnabled
++      width: root.okShown ? Math.floor((root.width - root.gap) / 2) : root.width
++      onTapped: root.cancelled()
++    }
++
++    ActionButton {
++      objectName: "polkitOkButton"
++      label: "OK"
++      primary: true
++      visible: root.okShown
++      active: root.okEnabled
++      width: Math.floor((root.width - root.gap) / 2)
++      onTapped: root.accepted()
++    }
++  }
++}
+diff --git i/shell/plugins/polkit/PolkitAgent.qml w/shell/plugins/polkit/PolkitAgent.qml
+index dfd094f..edffea3 100644
+--- i/shell/plugins/polkit/PolkitAgent.qml
++++ w/shell/plugins/polkit/PolkitAgent.qml
+@@ -27,6 +27,10 @@ Item {
+   property bool closing: false
+   property bool submitted: false
+   property string currentMessage: ""
++  // The polkit action asked for, which with the message says what a phone's
++  // own units do in plain words (PolkitModel.omamobileActionLabel).
++  property string currentActionId: ""
++  readonly property string plainAction: PolkitModel.omamobileActionLabel(currentActionId, currentMessage)
+   property string currentPrompt: ""
+   property string currentSupplementary: ""
+   property bool responseRequired: false
+@@ -75,6 +79,7 @@ Item {
+ 
+   function resetSnapshot() {
+     currentMessage = ""
++    currentActionId = ""
+     currentPrompt = ""
+     currentSupplementary = ""
+     responseRequired = false
+@@ -90,6 +95,7 @@ Item {
+     if (!flow) return
+ 
+     currentMessage = String(flow.message || "")
++    currentActionId = String(flow.actionId || "")
+     currentPrompt = String(flow.inputPrompt || "")
+     currentSupplementary = String(flow.supplementaryMessage || "")
+     responseRequired = !!flow.isResponseRequired
+@@ -449,28 +455,70 @@ Item {
+       }
+     }
+ 
++    // OK and Cancel for touch-only devices: no Return or Escape there.
++    PolkitActions {
++      id: touchActions
++      visible: root.touchKeypad
++      width: Math.max(card.width, Math.min(Style.space(312), panel.width - Style.gapsOut * 2))
++      height: implicitHeight
++      anchors.horizontalCenter: card.horizontalCenter
++      anchors.top: card.bottom
++      anchors.topMargin: Style.space(12)
++      okShown: !root.fingerprintMode
++      okEnabled: root.responseRequired && !root.submitted && !root.errorFlash && passwordInput.text.length > 0
++      cancelEnabled: !root.closing
++      onAccepted: root.submitResponse()
++      onCancelled: root.cancelRequest()
++    }
++
+     Rectangle {
+-      width: Math.min(justificationText.implicitWidth + Style.space(24), panel.width - Style.gapsOut * 2)
+-      height: Style.space(28)
++      width: Math.min(Math.max(justificationText.implicitWidth, rawMessageText.visible ? rawMessageText.implicitWidth : 0) + Style.space(24), panel.width - Style.gapsOut * 2)
++      height: rawMessageText.visible ? justificationText.implicitHeight + rawMessageText.implicitHeight + Style.space(14) : Style.space(28)
+       anchors.horizontalCenter: card.horizontalCenter
+       anchors.bottom: card.top
+       anchors.bottomMargin: Style.space(10)
+       radius: root.cornerRadius
+       color: root.background
+ 
+-      Text {
+-        id: justificationText
+-        textFormat: Text.PlainText
+-        anchors.fill: parent
++      Column {
++        anchors.left: parent.left
++        anchors.right: parent.right
++        anchors.verticalCenter: parent.verticalCenter
+         anchors.leftMargin: Style.space(12)
+         anchors.rightMargin: Style.space(12)
+-        text: root.authorizationLabel(root.currentMessage)
+-        color: root.foreground
+-        font.family: root.fontFamily
+-        font.pixelSize: Style.font.bodySmall
+-        horizontalAlignment: Text.AlignHCenter
+-        verticalAlignment: Text.AlignVCenter
+-        elide: Text.ElideMiddle
++        spacing: Style.space(2)
++
++        // What a phone's own unit does in plain words, or polkit's line
++        Text {
++          id: justificationText
++          objectName: "polkitActionLine"
++          textFormat: Text.PlainText
++          width: parent.width
++          text: root.plainAction !== "" ? root.plainAction : root.authorizationLabel(root.currentMessage)
++          color: root.foreground
++          font.family: root.fontFamily
++          font.pixelSize: root.plainAction !== "" ? Style.font.body : Style.font.bodySmall
++          font.bold: root.plainAction !== ""
++          horizontalAlignment: Text.AlignHCenter
++          verticalAlignment: Text.AlignVCenter
++          elide: Text.ElideMiddle
++        }
++
++        // polkit's own message, small, under the plain words
++        Text {
++          id: rawMessageText
++          objectName: "polkitRawMessage"
++          textFormat: Text.PlainText
++          width: parent.width
++          visible: root.plainAction !== ""
++          text: root.currentMessage
++          color: root.foreground
++          opacity: 0.6
++          font.family: root.fontFamily
++          font.pixelSize: Style.font.caption
++          horizontalAlignment: Text.AlignHCenter
++          elide: Text.ElideMiddle
++        }
+       }
+     }
+   }
+diff --git i/shell/plugins/polkit/PolkitModel.js w/shell/plugins/polkit/PolkitModel.js
+index b72720a..9c68498 100644
+--- i/shell/plugins/polkit/PolkitModel.js
++++ w/shell/plugins/polkit/PolkitModel.js
+@@ -24,10 +24,44 @@ function authorizationLabel(message, tr) {
+   return match ? t("polkit.authorizeRunning", "Authorize running '%1'").replace("%1", match[1]) : text
+ }
+ 
++// Omamobile's own systemd units, which its polkit rules (50-omamobile-*.rules)
++// let a phone start or stop with the owner's PIN: what each one does, in
++// plain words, for the line above the field. systemd's manage-units message
++// names only the verb and the unit; QML gets no details, so the unit is read
++// from that message, and only for the manage-units action. Anything else
++// returns "" and the prompt keeps its usual line.
++function systemdUnescape(text) {
++  return String(text).replace(/\\x([0-9a-fA-F]{2})/g, function(m, hex) { return String.fromCharCode(parseInt(hex, 16)) })
++}
++
++function omamobileActionLabel(actionId, message) {
++  if (String(actionId || "") !== "org.freedesktop.systemd1.manage-units") return ""
++  var m = String(message || "").match(/^Authentication is required to (start|stop) '([^'\s]+)\.service'\.$/)
++  if (!m) return ""
++  var verb = m[1]
++  var unit = m[2]
++  var onOff = function(state) { return state === "on" ? "on" : "off" }
++  var u
++  if (verb === "start") {
++    if ((u = unit.match(/^omamobile-privacy@nfc-(on|off)$/))) return "Turn NFC " + onOff(u[1])
++    if ((u = unit.match(/^omamobile-firewall@(on|off)$/))) return "Turn the firewall " + onOff(u[1])
++    if ((u = unit.match(/^omamobile-earpiece@(on|off)$/))) return "Turn the earpiece " + onOff(u[1])
++    if ((u = unit.match(/^omamobile-gnss-location@(on|off)$/))) return "Turn location " + onOff(u[1])
++    if ((u = unit.match(/^omamobile-wifi-powersave@(on|off)$/))) return "Turn Wi-Fi power saving " + onOff(u[1])
++    if ((u = unit.match(/^omamobile-charge-limit@(80|85|90|95|100)$/))) return "Set the charge limit to " + u[1] + " %"
++    if ((u = unit.match(/^omamobile-app-remove@((?:[a-z0-9_.]|\\x(?:2d|2b|2e|40))+):[0-9a-f]{16}$/))) return "Remove the app " + systemdUnescape(u[1])
++  }
++  if (unit === "omamobile-hotspot") return verb === "start" ? "Turn the Wi-Fi hotspot on" : "Turn the Wi-Fi hotspot off"
++  if (unit === "omamobile-mirror-firewall") return verb === "start" ? "Open the screen mirroring port on the USB link" : "Close the screen mirroring port on the USB link"
++  if (unit === "omamobile-sit-data") return verb === "start" ? "Turn the mobile data fallback on" : "Turn the mobile data fallback off"
++  return ""
++}
++
+ if (typeof module !== "undefined") {
+   module.exports = {
+     promptLooksFingerprint: promptLooksFingerprint,
+     fingerprintConfiguredFromPamConfig: fingerprintConfiguredFromPamConfig,
+-    authorizationLabel: authorizationLabel
++    authorizationLabel: authorizationLabel,
++    omamobileActionLabel: omamobileActionLabel
+   }
+ }
