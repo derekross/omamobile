@@ -88,7 +88,7 @@ done
 grep -qx 'provides=(omamobile-device omamobile-modem-policy omamobile-sitd-policy)' PKGBUILD || fail "the package provides omamobile-device, the modem policy and the sitd policy"
 grep -q '^optdepends=' PKGBUILD && fail "no optional telephony companion for the 10a"
 grep -qx "conflicts=(omamobile-device 'omamobile-modem-sit<0.3.51')" PKGBUILD \
-  || fail "a sitd older than 0.3.51 ignores sim = auto: the package conflicts with it"
+  || fail "a sitd without the slot mapping ignores sim_slot = auto: the package conflicts with it"
 [[ -f etc/omamobile-mirrorlist && -f omamobile-device-stallion.install ]] \
   || fail "the pacman mirrorlist or install script is missing"
 pass "pacman gets the keyring, the mirrorlist, the install script and the tools' dependencies"
@@ -258,7 +258,7 @@ d=$tmp/root/usr/lib/systemd/system/omamobile-sitd.service.d/10-device-modem.conf
 grep -qx 'Requisite=omamobile-stallion-modem.service' "$d" && ! grep -q '^Requires=' "$d" \
   || fail "sitd checks the 10a's modem unit and never pulls a modem start"
 grep -qx 'ExecStartPre=/usr/lib/omamobile-vendor/omamobile-modem-cp state' "$d" || fail "sitd starts only on a CP that reads ONLINE"
-grep -qx 'sim = auto' "$tmp/root/usr/lib/omamobile/modem-sit.conf.d/50-stallion.conf" \
+grep -qx 'sim_slot = auto' "$tmp/root/usr/lib/omamobile/modem-sit.conf.d/50-stallion.conf" \
   && grep -qx 'card = none' "$tmp/root/usr/lib/omamobile/modem-sit.conf.d/50-stallion.conf" \
   || fail "the RIL takes the SIM that is present (the eSIM too) and routes no call audio"
 [[ -z $(find "$tmp/root" -path '*omamobile-modem/suspend-verified*') ]] \
