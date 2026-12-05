@@ -22,6 +22,14 @@ NetworkManager reported connected at about 99 seconds, and BlueZ listed one
 controller. This recovery is a development-root compatibility issue; the
 published package descriptor still says RAM-only.
 
+At 35,689 seconds uptime on the same installed development root, `rmtfs` and
+`tqftpserv` remained active, NetworkManager still reported Wi-Fi connected,
+10 of 10 gateway pings over `wlan0` succeeded, BlueZ reported its controller
+powered, and systemd had no failed units. This is a long-running check of the
+local install, not a boot of a released image. The local repository's signing
+key is not trusted by the phone, as expected for contributor builds in
+`docs/RELEASES.md` §10; no key was imported during this check.
+
 On the installed `7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty` kernel,
 QCA firmware loading completed and `/sys/class/bluetooth/hci0` existed, but
 `btmgmt info` listed zero controllers and BlueZ had no default controller.
