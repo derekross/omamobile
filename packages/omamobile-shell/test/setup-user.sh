@@ -80,16 +80,63 @@ run() {
     OMAMOBILE_SQUEEKBOARD_SHARE="$pkg/squeekboard/keyboards" \
     GSETTINGS_NO_CLICK_POLICY="${GSETTINGS_NO_CLICK_POLICY:-}" \
     OMAMOBILE_VOICE_MODELS="${RUN_VOICE_MODELS:-$t/no-voice-models}" OMAMOBILE_VOXTYPE="${RUN_VOXTYPE:-voxtype}" \
-    OMARCHY_PATH="${RUN_OMARCHY_PATH:-$t/omarchy}" \
+    OMARCHY_PATH="${RUN_OMARCHY_PATH:-$t/omarchy}" OMAMOBILE_SDDM_CONF_D="$t/sddm" \
     OMAMOBILE_USER_UNITS="${RUN_USER_UNITS:-$t/no-user-units}" \
     OMAMOBILE_AUTO_SLEEP_DEFAULT="${RUN_AUTO_SLEEP:-$t/no-auto-sleep-default}" \
     bash bin/omamobile-setup-user "$@" >"$t/out" 2>&1 || { cat "$t/out"; fail "omamobile-setup-user runs"; }
 }
 run
-# A user who wants Logout back gives the row their own entry
+# Logout: Omarchy's row, carried whole, shown only where SDDM logs in again
 ext=$H/.config/omarchy/extensions/omarchy-menu.jsonc
-sed -i 's|^  "system.logout": {"when": "false"},$|  "system.logout": {"when": "true"},|' "$ext"
+when='grep -qsx Relogin=true '"$t"'/sddm/*.conf'
+row=$(python3 -I - "$ext" <<'PY3'
+import json, re, sys
+text = open(sys.argv[1]).read()
+text = re.sub(r'^\s*//.*$', '', text, flags=re.M)
+text = re.sub(r',(\s*[}\]])', r'\1', text)
+r = json.loads(text)["system.logout"]
+print(r["icon"] == "\U000f0343", r["label"], r["action"], r["when"], sep="|")
+PY3
+) || fail "the menu extension file with the Logout row stays valid JSONC"
+[[ $row == "True|Logout|omarchy-system logout|$when" ]] || fail "the Logout row is Omarchy's, shown on a condition ($row)"
+[[ $(grep -c '"system.logout"' "$ext") == 1 ]] || fail "the Logout row is named once"
+mkdir -p "$t/sddm"
+bash -c "$when" && fail "Logout is hidden without an SDDM drop-in"
+printf '[Autologin]\nUser=u\nSession=omarchy.desktop\n' >"$t/sddm/autologin.conf"
+bash -c "$when" && fail "Logout is hidden when autologin has no Relogin"
+printf '[Autologin]\nUser=u\nSession=omarchy.desktop\nRelogin=true\n' >"$t/sddm/autologin.conf"
+bash -c "$when" || fail "Logout shows when SDDM logs in again (Relogin=true)"
+# A user who set the row themselves keeps it at the next login
+sed -i 's|^  "system.logout": {.*},$|  "system.logout": {"when": "true"},|' "$ext"
 run
+# An older setup's hidden Logout row (and its comment) is replaced once
+LH=$t/home-logout; lext=$LH/.config/omarchy/extensions/omarchy-menu.jsonc
+mkdir -p "$LH/.config/omarchy/extensions" "$LH/.config/hypr"
+cp "$H"/.config/hypr/*.lua "$LH/.config/hypr/"
+printf '{\n  // Omamobile: no logout on a phone\n  "system.logout": {"when": "false"},\n  "x.mine": {"when": "false"},\n}\n' >"$lext"
+RUN_HOME=$LH run
+! grep -q 'no logout on a phone\|"system.logout": {"when": "false"}' "$lext" || fail "an older setup's hidden Logout row is replaced"
+[[ $(grep -c '"system.logout"' "$lext") == 1 ]] && grep -qF "\"when\": \"$when\"" "$lext" ||
+  fail "an older setup gets the conditional Logout row, once"
+grep -qF '"x.mine": {"when": "false"},' "$lext" || fail "the user's other rows stay when the Logout row is replaced"
+python3 -I -c 'import json,re,sys; t=open(sys.argv[1]).read(); t=re.sub(r"^\s*//.*$","",t,flags=re.M); json.loads(re.sub(r",(\s*[}\]])",r"\1",t))' "$lext" ||
+  fail "the migrated extension file stays valid JSONC"
+cp "$lext" "$t/lext.1"; RUN_HOME=$LH run
+cmp -s "$lext" "$t/lext.1" || fail "a second login changes nothing in the migrated file"
+# A hide line the user puts back after the migration stays
+sed -i 's|^  "system.logout": {.*},$|  "system.logout": {"when": "false"},|' "$lext"
+RUN_HOME=$LH run
+grep -qx '  "system.logout": {"when": "false"},' "$lext" && [[ $(grep -c '"system.logout"' "$lext") == 1 ]] ||
+  fail "a hide line the user put back after the migration stays"
+# One not yet migrated, where the user had set the row themselves: kept
+LO=$t/home-own; oext=$LO/.config/omarchy/extensions/omarchy-menu.jsonc
+mkdir -p "$LO/.config/omarchy/extensions" "$LO/.config/hypr"
+cp "$H"/.config/hypr/*.lua "$LO/.config/hypr/"
+printf '{\n  "system.logout": {"when": "true"},\n}\n' >"$oext"
+RUN_HOME=$LO run
+grep -qx '  "system.logout": {"when": "true"},' "$oext" && [[ $(grep -c '"system.logout"' "$oext") == 1 ]] ||
+  fail "a Logout row the user set before the migration is kept"
+pass "Logout: Omarchy's row, only where SDDM logs in again; older hide lines replaced once"
 
 # The extension file as the menu reads it: JSONC with trailing commas
 menu=$(python3 -I - "$ext" <<'PY'
