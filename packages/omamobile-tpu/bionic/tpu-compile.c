@@ -244,6 +244,16 @@ struct dl_info {
 // mov w0, #14). One row per validated factory build (tools/tpu-provision),
 // found by where CompileTfliteFlatbuffer2 lies in the library; the original
 // instructions are checked before anything is written.
+//
+// How the offsets were found, per build: the library's dynamic symbol table
+// gives CompileTfliteFlatbuffer2's offset (entry). Disassembling the owner's
+// own copy of the library (llvm-objdump -d, from that offset) and following the
+// calls from there to the two DirectoryRegistry lookups (the ones whose error
+// path names a missing config version) gives the two instructions that load
+// the version they are asked for: the key's load and the config's. Their file
+// offsets and original words are the rest of the row. Only these numbers come
+// from the library; none of its code is copied here, and the two replacement
+// instructions are our own.
 static const struct compiler_build {
   const char *build;
   unsigned long entry;

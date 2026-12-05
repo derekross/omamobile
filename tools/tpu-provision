@@ -118,7 +118,7 @@ fetch_selftest() {
 }
 selftest=1
 fetch_selftest ||
-  { echo "note: the self-test's files could not be fetched; the phone fetches them at its first self-test" >&2; selftest=0; }
+  { echo "note: the self-test's files could not be fetched; omamobile-tpu-selftest can't run until they are on the phone (run this again with a network)" >&2; selftest=0; }
 
 mkdir -p "$OUT/firmware"
 mv "$T/vendor/firmware/google/edgetpu-janeiro.fw" "$OUT/firmware/edgetpu-janeiro.fw"
@@ -149,6 +149,10 @@ run "mkdir -p ${FW%/*} && cat > $FW.new && if cmp -s $FW.new $FW; then rm $FW.ne
 # next boot or restart. Nothing is mounted on the host, so the takeover is a
 # rename.
 run "touch $P/chroot.new/.omamobile-tpu-pending"
+# The package enables nothing: setting the TPU up is the owner's choice, and
+# this is where the stack is enabled, so it starts at every boot from now on
+# (systemctl disable omamobile-tpu-stack turns that off again).
+run "systemctl enable omamobile-tpu-stack"
 if phone "systemctl is-active -q omamobile-tpu-stack"; then
   say "Provisioned. The TPU stack is running: the new tree takes over at the next boot (or: systemctl restart omamobile-tpu-stack)"
 else

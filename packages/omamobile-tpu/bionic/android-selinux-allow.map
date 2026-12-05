@@ -11,8 +11,19 @@
  * interposes. servicemanager's `Check failed: selinux_status_open(true) >= 0`
  * and `Did not get context from PID N` are both this problem.
  *
+ * ioctl takes libc's version (LIBC) and the two libbinder methods
+ * libbinder's (LIBBINDER) for the same reason: servicemanager's and
+ * libbinder's references to them carry those versions (`readelf --dyn-syms`),
+ * and only a definition with the same version stands in for the real one.
+ *
  * Built by bionic/Makefile (libselinuxshim.so).
  */
+LIBC {
+	global: ioctl;
+};
+LIBBINDER {
+	global: _ZNK7android14IPCThreadState13getCallingSidEv; _ZN7android7BBinder16setRequestingSidEb;
+};
 LIBSELINUX_R {
 	global: *;
 };

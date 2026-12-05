@@ -26,11 +26,9 @@ for f in vendor/bin/tpu-server vendor/bin/tpu-compile vendor/bin/tpu-svcwait; do
   install -Dm755 "$p/$f" "$l/bionic/$f"
 done
 install -Dm644 vendor/systemd/system/omamobile-tpu-stack.service "$d/usr/lib/systemd/system/omamobile-tpu-stack.service"
-# Enabled by a vendor wants link: the stack starts at every boot, and is
-# inert until tools/tpu-provision has put Google's files in place;
-# `systemctl mask omamobile-tpu-stack` keeps it off.
-install -d "$d/usr/lib/systemd/system/multi-user.target.wants"
-ln -sfn ../omamobile-tpu-stack.service "$d/usr/lib/systemd/system/multi-user.target.wants/omamobile-tpu-stack.service"
+# Not enabled here: the TPU is the owner's choice, and tools/tpu-provision
+# enables the stack once it has put Google's files in place.
+install -Dm644 vendor/sysusers.d/omamobile-tpu.conf "$d/usr/lib/sysusers.d/omamobile-tpu.conf"
 install -Dm644 vendor/udev/rules.d/70-omamobile-tpu.rules "$d/usr/lib/udev/rules.d/70-omamobile-tpu.rules"
 install -Dm644 README.md "$d/usr/share/doc/omamobile-tpu/README.md"
 install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-tpu/LICENSE"

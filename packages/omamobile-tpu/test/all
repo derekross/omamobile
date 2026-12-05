@@ -18,7 +18,7 @@ PYTHONPYCACHEPREFIX="$tmp/pycache" python3 -m py_compile \
   bin/omamobile-tpu-classify bin/omamobile-tpu-compile bin/omamobile-tpu-run \
   bin/omamobile-tpu-selftest lib/omamobile_tpu/*.py lib/omamobile-tpu-exec || fail "syntax: python"
 for f in bin/* lib/omamobile-tpu-* lib/omamobile_tpu/*.py install test/all test/*.py \
-         vendor/systemd/system/* vendor/udev/rules.d/* bionic/*.c bionic/*.map bionic/Makefile; do
+         vendor/systemd/system/* vendor/udev/rules.d/* vendor/sysusers.d/* bionic/*.c bionic/*.map bionic/Makefile; do
   grep -c 'SPDX-License-Identifier: MIT' "$f" >/dev/null || fail "no SPDX line: $f"
 done
 
@@ -87,10 +87,22 @@ out=$(OMAMOBILE_TPU_ROOT="$tmp/none" OMAMOBILE_TPU_RUN="$tmp/none" python3 -I li
 # The chroot runner mounts nothing in the host's namespace: every mount is
 # made after it re-executes itself in a namespace of its own.
 c=lib/omamobile-tpu-chroot
-[[ $(grep -n 'exec unshare --mount --propagation private' $c | cut -d: -f1) -gt 0 &&
+[[ $(grep -n 'unshare --mount --propagation private' $c | cut -d: -f1) -gt 0 &&
    $(grep -nE '^ +mount' $c | sed -n 1p | cut -d: -f1) -gt $(grep -n '^inner() {' $c | cut -d: -f1) ]] ||
   fail "the chroot's mounts are made in its own namespace"
 grep -c '/dev/binderfs' $c >/dev/null && fail "the chroot never touches the host's /dev/binderfs"
+# Its own PID namespace too, so its processes can't see the host's (and reach
+# another process's root through /proc), and never a person's uid
+grep -cE 'unshare --mount --propagation private --pid --fork --kill-child' $c >/dev/null ||
+  fail "the chroot has a PID namespace of its own"
+grep -nwE '1000' $c lib/omamobile-tpu-exec | grep -v 'WAIT_MS / 1000' >/dev/null &&
+  fail "the vendor programs never run as uid 1000 (a person's on our images)"
+grep -cF 'TPU_USER=omamobile-tpu' $c >/dev/null && grep -cF 'TPU_USER = "omamobile-tpu"' lib/omamobile-tpu-exec >/dev/null ||
+  fail "the chroot and the launcher run the vendor programs as omamobile-tpu"
+# root's folders in the chroot come before the vendor user's, a link there removed
+for d in 'root_dir data/omamobile-tpu/cache R' 'root_dir data/omamobile-tpu/selftest R' 'user_dir data/omamobile-tpu/work'; do
+  grep -cxF "  $d" $c >/dev/null || fail "the chroot sets up $d"
+done
 grep -cE 'chmod [0-7]* /dev/|chown [^ ]* /dev/' $c >/dev/null && fail "the chroot never changes a host device node"
 
 # The self-test's pins and the computer's fetch of the same files agree
@@ -155,10 +167,11 @@ for f in usr/lib/omamobile-tpu/omamobile_tpu/tpu.py usr/lib/systemd/system/omamo
          usr/share/doc/omamobile-tpu/README.md usr/share/omamobile/tpu/version; do
   [ -f "$tmp/pkg/$f" ] || fail "staging: $f"
 done
-wants=$(cd "$tmp/pkg" && find . -path '*.wants/*' | LC_ALL=C sort)
-[ "$wants" = ./usr/lib/systemd/system/multi-user.target.wants/omamobile-tpu-stack.service ] &&
-  [ "$(readlink "$tmp/pkg/$wants")" = ../omamobile-tpu-stack.service ] ||
-  fail "the package enables the stack and nothing else: $wants"
+wants=$(cd "$tmp/pkg" && find . -path '*.wants*' | LC_ALL=C sort)
+[ -z "$wants" ] || fail "the package enables nothing (tools/tpu-provision enables the stack): $wants"
+[ -f "$tmp/pkg/usr/lib/sysusers.d/omamobile-tpu.conf" ] &&
+  grep -cE '^u omamobile-tpu - ' "$tmp/pkg/usr/lib/sysusers.d/omamobile-tpu.conf" >/dev/null ||
+  fail "the package makes its system user (sysusers.d)"
 # The installed commands find their modules (they import numpy)
 if "$py" -c 'import numpy' >/dev/null 2>&1; then
   "$py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import omamobile_tpu.run' "$tmp/pkg/usr/lib/omamobile-tpu" ||

@@ -2,9 +2,10 @@
 """omamobile-tpu-selftest: a public check of the Edge TPU anyone can repeat.
 
 Coral's MobileNet v2 classifier for iNaturalist birds and its test picture of
-a scarlet macaw (github.com/google-coral/test_data, Apache-2.0), taken from
-/var/lib/omamobile-tpu/selftest (tools/tpu-provision) or fetched once
-from a pinned commit and checked against their SHA-256. The model is compiled
+a scarlet macaw (github.com/google-coral/test_data, Apache-2.0), at a pinned
+commit, which tools/tpu-provision fetches on the computer and puts in
+/var/lib/omamobile-tpu/selftest; they are checked against their SHA-256. The
+phone never fetches them itself. The model is compiled
 on the phone by Google's compiler in the TPU's chroot (CPU only), like any
 model, and the picture is run through the TPU. Pass: the top-1 class is the
 macaw with a score of at least 0.7 on every run, and every run gives the same
@@ -16,7 +17,6 @@ import hashlib
 import os
 from pathlib import Path
 import sys
-import urllib.request
 
 from . import classify, tpu
 
@@ -36,8 +36,7 @@ SIZE = 224
 
 ROOT = tpu.ROOT
 CHROOT_DIR = "/data/omamobile-tpu/selftest"
-# Where tools/tpu-provision leaves the files (fetched on the computer, for a
-# phone without internet); fetched from GitHub only when they are not there.
+# Where tools/tpu-provision leaves the files (fetched on the computer)
 STAGED = os.environ.get("OMAMOBILE_TPU_SELFTEST_FILES", "/var/lib/omamobile-tpu/selftest")
 
 
@@ -53,37 +52,31 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def write_synced(path, data):
-    """Write a file so a crash cannot leave it empty (ext4 delayed allocation)."""
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+def missing(name):
+    return SelftestError(
+        f"{name} is not in {STAGED} (or does not match its pinned SHA-256). The phone "
+        "does not fetch it: run tools/tpu-provision on the computer, which puts the "
+        "self-test's files there, or copy them in yourself from " + BASE)
 
 
-def fetch(directory, name, log):
-    path = directory / name
-    if path.exists() and sha256(path) == FILES[name]:
-        return path
-    staged = Path(STAGED) / name
-    if staged.exists() and sha256(staged) == FILES[name]:
-        write_synced(path, staged.read_bytes())
-        return path
-    log(f"fetching {name} from google-coral/test_data@{COMMIT[:12]}")
+def fetch(dir_fd, name, log):
+    """Put the staged copy of NAME into root's self-test folder in the chroot."""
     try:
-        with urllib.request.urlopen(BASE + name, timeout=60) as reply:
-            data = reply.read()
-    except OSError as error:
-        raise SelftestError(f"cannot fetch {name} (the first run needs the network): {error}")
+        if sha256(f"/proc/self/fd/{dir_fd}/{name}") == FILES[name]:
+            return
+    except OSError:
+        pass
+    staged = Path(STAGED) / name
+    try:
+        data = staged.read_bytes()
+    except OSError:
+        raise missing(name) from None
     if hashlib.sha256(data).hexdigest() != FILES[name]:
-        raise SelftestError(f"{name} does not match its pinned SHA-256")
-    write_synced(path, data)
-    return path
+        raise missing(name)
+    tpu.write_file(dir_fd, name, data)
 
 
-def prepare_input(directory, picture):
+def prepare_input(dir_fd, directory):
     """224x224 RGB, uint8, resized as Coral's examples do (Lanczos)."""
     path = directory / "parrot-224.rgb"
     stamp = directory / "parrot-224.rgb.source"
@@ -93,10 +86,10 @@ def prepare_input(directory, picture):
         from PIL import Image
     except ImportError:
         raise SelftestError("python-pillow is needed to read the test picture")
-    with Image.open(picture) as image:
+    with Image.open(directory / PICTURE) as image:
         data = image.convert("RGB").resize((SIZE, SIZE), Image.LANCZOS).tobytes()
-    write_synced(path, data)
-    stamp.write_text(FILES[PICTURE])
+    tpu.write_file(dir_fd, path.name, data)
+    tpu.write_file(dir_fd, stamp.name, FILES[PICTURE].encode())
     return path
 
 
@@ -123,13 +116,17 @@ def main(argv=None):
         log(str(error))
         return 2
     directory = Path(f"{ROOT}{CHROOT_DIR}")
-    directory.mkdir(parents=True, exist_ok=True)
     try:
-        for name in FILES:
-            fetch(directory, name, log)
-        frame = prepare_input(directory, directory / PICTURE)
+        # root's folder in the chroot, written only through its descriptor
+        dir_fd = tpu.own_dir(ROOT, CHROOT_DIR)
+        try:
+            for name in FILES:
+                fetch(dir_fd, name, log)
+            frame = prepare_input(dir_fd, directory)
+        finally:
+            os.close(dir_fd)
         graph = compile_graph(directory, log)
-    except SelftestError as error:
+    except (SelftestError, tpu.TpuError, OSError) as error:
         log(str(error))
         return 2
     command = [graph, str(frame), "--labels", str(directory / LABELS),

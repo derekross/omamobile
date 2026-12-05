@@ -12,8 +12,7 @@
       "page": "https://developers.google.com/android/images#cheetah",
       "sha256": "b255f8dd30041fad74cb4985f26770b37643914f9fa5eea5a18b1f92e0b45e91",
       "size": 3945810576,
-      "tested": true,
-      "tested_with": "2026.12.03"
+      "tested": false
     },
     {
       "build": "CP3A.261005.002.A1",

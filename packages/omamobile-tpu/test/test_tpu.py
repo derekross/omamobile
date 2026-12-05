@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from omamobile_tpu import run, tpu
+from omamobile_tpu import run, selftest, tpu
 
 
 class InChrootTest(unittest.TestCase):
@@ -18,16 +18,62 @@ class InChrootTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.root = Path(self.dir.name) / "chroot"
         self.root.mkdir()
+        # The stack makes the compiler's work folder (the TPU user's)
+        (self.root / tpu.WORK.lstrip("/")).mkdir(parents=True)
         self.outputs = []
 
     def tearDown(self):
         self.dir.cleanup()
 
-    def test_inside_is_not_copied(self):
-        f = self.root / "data" / "g.dgc0"
-        f.parent.mkdir()
+    def test_inside_roots_folder_is_not_copied(self):
+        f = self.root / tpu.CACHE.lstrip("/") / "g.dgc0"
+        f.parent.mkdir(parents=True)
         f.write_bytes(b"x")
-        self.assertEqual(tpu.in_chroot(str(f), str(self.root)), "/data/g.dgc0")
+        self.assertEqual(tpu.in_chroot(str(f), str(self.root)), tpu.CACHE + "/g.dgc0")
+
+    def test_vendor_users_file_is_copied(self):
+        # Anywhere else in the chroot is the TPU user's: root copies it
+        f = self.root / "data" / "local" / "tmp" / "m.tflite"
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"model")
+        self.assertTrue(tpu.in_chroot(str(f), str(self.root)).startswith(tpu.CACHE + "/"))
+
+    def test_link_at_cache_refused(self):
+        # A link planted where root's cache goes must not carry root's writes
+        target = Path(self.dir.name) / "elsewhere"
+        target.mkdir()
+        (self.root / tpu.CACHE.lstrip("/")).symlink_to(target)
+        f = Path(self.dir.name) / "m.tflite"
+        f.write_bytes(b"model")
+        with self.assertRaisesRegex(tpu.TpuError, "refusing"):
+            tpu.in_chroot(str(f), str(self.root))
+        with self.assertRaisesRegex(tpu.TpuError, "refusing"):
+            tpu.compile_model(str(f), str(self.root))
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_others_folder_refused(self):
+        cache = self.root / tpu.CACHE.lstrip("/")
+        cache.mkdir(mode=0o777)
+        cache.chmod(0o777)
+        f = Path(self.dir.name) / "m.tflite"
+        f.write_bytes(b"model")
+        with self.assertRaisesRegex(tpu.TpuError, "not root's alone"):
+            tpu.in_chroot(str(f), str(self.root))
+
+    def test_link_at_compiler_output_refused(self):
+        # The compiler's output is taken by descriptor, never through a link
+        secret = Path(self.dir.name) / "secret"
+        secret.write_bytes(b"secret")
+
+        def fake_run(command, **kwargs):
+            (self.root / command[-1].lstrip("/")).symlink_to(secret)
+            return mock.Mock(returncode=0, stdout="")
+        f = Path(self.dir.name) / "m.tflite"
+        f.write_bytes(b"model")
+        with mock.patch.object(tpu.subprocess, "run", side_effect=fake_run):
+            with self.assertRaises(tpu.TpuError):
+                tpu.compile_model(str(f), str(self.root))
+        self.assertEqual(list(self.root.rglob("*.dgc0")), [])
 
     def test_outside_is_copied_by_hash(self):
         f = Path(self.dir.name) / "m.tflite"
@@ -57,17 +103,18 @@ class InChrootTest(unittest.TestCase):
         self.assertEqual(Path(g1).read_bytes(), b"graph")
         self.assertEqual(r.call_count, 1)
 
-    def test_compiler_writes_to_the_cache(self):
-        # A model already in the chroot may lie in root's folder, which the
-        # compiler (the TPU user) can't write: its output goes to the cache
+    def test_compiler_writes_to_its_work_folder(self):
+        # The compiler (the TPU user) writes only its work folder; root copies
+        # the graph into its own cache
         f = self.root / "data" / "omamobile-tpu" / "selftest" / "m.tflite"
         f.parent.mkdir(parents=True)
         f.write_bytes(b"model")
         with mock.patch.object(tpu.subprocess, "run", side_effect=self.fake_compiler(True)):
             graph = tpu.compile_model(str(f), str(self.root))
-        self.assertTrue(self.outputs[0].startswith(tpu.CACHE + "/"), self.outputs)
-        self.assertEqual(Path(graph), f.with_suffix(".dgc0"))
+        self.assertTrue(self.outputs[0].startswith(tpu.WORK + "/"), self.outputs)
+        self.assertEqual(Path(graph).parent, self.root / tpu.CACHE.lstrip("/"))
         self.assertEqual(Path(graph).read_bytes(), b"graph")
+        self.assertEqual(list((self.root / tpu.WORK.lstrip("/")).iterdir()), [])
 
     def test_compile_refusal_is_reported(self):
         f = Path(self.dir.name) / "m.tflite"
@@ -76,6 +123,33 @@ class InChrootTest(unittest.TestCase):
             with self.assertRaisesRegex(tpu.TpuError, "compiler says no"):
                 tpu.compile_model(str(f), str(self.root))
         self.assertEqual(list(self.root.rglob("*.dgc0")), [])
+
+
+class SelftestLinkTest(unittest.TestCase):
+    def test_link_at_selftest_refused(self):
+        # A link planted at the self-test's folder must not carry root's writes
+        with tempfile.TemporaryDirectory() as d:
+            root, target = Path(d) / "chroot", Path(d) / "elsewhere"
+            target.mkdir()
+            folder = root / selftest.CHROOT_DIR.lstrip("/")
+            folder.parent.mkdir(parents=True)
+            folder.symlink_to(target)
+            err = io.StringIO()
+            with mock.patch.object(tpu, "check_ready"), mock.patch.object(selftest, "ROOT", str(root)), \
+                    contextlib.redirect_stderr(err):
+                self.assertEqual(selftest.main([]), 2)
+            self.assertIn("refusing", err.getvalue())
+            self.assertEqual(list(target.iterdir()), [])
+
+    def test_missing_files_say_where_to_get_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            err = io.StringIO()
+            with mock.patch.object(tpu, "check_ready"), mock.patch.object(selftest, "ROOT", d + "/chroot"), \
+                    mock.patch.object(selftest, "STAGED", d + "/none"), contextlib.redirect_stderr(err):
+                os.mkdir(d + "/chroot")
+                self.assertEqual(selftest.main([]), 2)
+            self.assertIn("tools/tpu-provision", err.getvalue())
+            self.assertIn(selftest.BASE, err.getvalue())
 
 
 class CompilerErrorsTest(unittest.TestCase):

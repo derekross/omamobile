@@ -3,8 +3,8 @@
 
 Google's runtime is bionic and lives in the TPU's chroot
 (/var/lib/omamobile-tpu/chroot, set up by tools/tpu-provision). Two of our
-programs do the work there (omamobile-tpu-exec runs them in the stack's mount
-namespace, as uid 1000):
+programs do the work there (omamobile-tpu-exec runs them in the stack's
+namespaces, as the package's system user omamobile-tpu):
 
 - /vendor/bin/tpu-compile MODEL OUT (bionic/tpu-compile.c): Google's compiler
   (libedgetpu_tflite_compiler.so, CPU only) turns a quantized TFLite model
@@ -26,8 +26,8 @@ import hashlib
 import os
 from pathlib import Path
 import select
-import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -45,8 +45,12 @@ RUN = os.environ.get("OMAMOBILE_TPU_RUN", "/run/omamobile-tpu")
 SERVER = "/vendor/bin/tpu-server"
 COMPILER = "/vendor/bin/tpu-compile"
 PRELOAD = "/system/lib64/liblogstderr.so"
-# Inside the chroot: where models and graphs are put for the vendor programs.
+# Inside the chroot: where root puts models and graphs for the vendor programs
+# (root's, read-only to them), and the one folder the compiler writes (its
+# user's; root takes the output from it by descriptor, never by path).
 CACHE = "/data/omamobile-tpu/cache"
+OWN = "/data/omamobile-tpu"
+WORK = OWN + "/work"
 # The runtime's per-request power state; the firmware sets the TPU clock from
 # it (measured on gs201). Without one the TPU runs at its lowest clock.
 POWER_STATES = {"min": 3, "low": 5, "medium": 6, "max": 7}
@@ -74,23 +78,111 @@ def check_ready(root=ROOT):
         raise TpuError("the TPU runtime runs in its chroot: run as root")
     if not os.path.exists(f"{root}/vendor/lib64/libedgetpu_util.so"):
         raise TpuError(f"no TPU runtime at {root} (tools/tpu-provision sets it up)")
-    if not os.path.exists("/dev/janeiro") or not os.path.exists(f"{RUN}/sm.pid"):
+    if not os.path.exists("/dev/janeiro") or not os.path.exists(f"{RUN}/ns.pid"):
         raise TpuError("the TPU stack is not running (systemctl start omamobile-tpu-stack)")
 
 
+def own_dir(root, inside):
+    """Open INSIDE (a folder in the chroot) for root's writes; return its descriptor.
+
+    Every component from the chroot down is opened without following a
+    symlink, made if it is missing, and must belong to us (root) and be
+    writable by no one else: the vendor programs run as another user, and a
+    link or a folder of theirs would turn root's writes into theirs."""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in [p for p in inside.split("/") if p]:
+            try:
+                os.mkdir(part, 0o755, dir_fd=fd)
+            except FileExistsError:
+                pass
+            try:
+                sub = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as error:
+                raise TpuError(f"{root}{inside}: {part} is not a folder of root's "
+                               f"(a link?), refusing: {error.strerror}") from None
+            os.close(fd)
+            fd = sub
+            st = os.fstat(fd)
+            if st.st_uid != os.geteuid() or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                raise TpuError(f"{root}{inside}: {part} is not root's alone, refusing")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def write_file(dir_fd, name, source):
+    """Write NAME in the folder DIR_FD from SOURCE (bytes or a readable descriptor).
+
+    A new file is made beside it (never one that exists, never through a link),
+    synced, and renamed over NAME, so a crash cannot leave it half written."""
+    tmp = f".{name}.tmp{os.getpid()}"
+    try:
+        os.unlink(tmp, dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dir_fd)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            if isinstance(source, (bytes, bytearray, memoryview)):
+                out.write(source)
+            else:
+                while block := os.read(source, 1 << 20):
+                    out.write(block)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=dir_fd)
+        except OSError:
+            pass
+        raise
+
+
+def open_regular(path, dir_fd=None):
+    """Open a regular file for reading without following a link at its name."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise TpuError(f"{path} is not a regular file")
+    return fd
+
+
 def in_chroot(path, root=ROOT, suffix=None):
-    """Return PATH as seen inside the chroot, copying it into the cache if needed."""
+    """Return PATH as seen inside the chroot, copying it into the cache if needed.
+
+    A file already in one of root's folders there (the cache, the self-test's)
+    is used where it is; anything else is copied into the cache under its
+    SHA-256, since a file elsewhere in the chroot is the vendor user's."""
     real = os.path.realpath(path)
     base = os.path.realpath(root).rstrip("/")
     if real.startswith(base + "/"):
-        return real[len(base):]
-    name = sha256(real) + (suffix or Path(real).suffix)
-    target = Path(f"{root}{CACHE}/{name}")
-    if not target.exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(target.name + f".tmp{os.getpid()}")
-        shutil.copyfile(real, tmp)
-        os.replace(tmp, target)
+        inside = real[len(base):]
+        if inside.startswith(OWN + "/") and not inside.startswith(WORK + "/"):
+            os.close(own_dir(root, os.path.dirname(inside)))
+            return inside
+    fd = open_regular(real)
+    try:
+        digest = hashlib.sha256()
+        while block := os.read(fd, 1 << 20):
+            digest.update(block)
+        name = digest.hexdigest() + (suffix or Path(real).suffix)
+        cache = own_dir(root, CACHE)
+        try:
+            try:
+                present = stat.S_ISREG(os.stat(name, dir_fd=cache, follow_symlinks=False).st_mode)
+            except FileNotFoundError:
+                present = False
+            if not present:
+                os.lseek(fd, 0, os.SEEK_SET)
+                write_file(cache, name, fd)
+        finally:
+            os.close(cache)
+    finally:
+        os.close(fd)
     return f"{CACHE}/{name}"
 
 
@@ -113,34 +205,58 @@ def compiler_errors(text, limit=8):
 def compile_model(model, root=ROOT, log=None):
     """Compile a TFLite model for the TPU; return the graph's path on the host.
 
-    The graph is cached next to the model's copy in the chroot, keyed by the
-    model's SHA-256, so a model is compiled once."""
+    The graph is cached in root's cache in the chroot, keyed by the model's
+    SHA-256, so a model is compiled once."""
     inside = in_chroot(model, root, ".tflite")
-    graph = Path(f"{root}{Path(inside).with_suffix('.dgc0')}")
-    if graph.exists() and graph.stat().st_size:
-        return str(graph)
-    if log:
-        log(f"compiling {model} for the TPU (CPU only)")
-    env = {"PATH": "/usr/bin:/bin", "OMAMOBILE_TPU_ROOT": root, "OMAMOBILE_TPU_RUN": RUN,
-           "TPU_TIMEOUT": "300"}
-    # The compiler runs as the TPU user, so its output goes to the cache, which
-    # the stack gives that user at every start: a model's own folder may be
-    # root's (the self-test makes its folder after the stack has started)
-    tmp = Path(CACHE) / f"{Path(inside).stem}.tmp{os.getpid()}.dgc0"
-    result = subprocess.run(
-        [sys.executable, "-I", f"{LIB}/omamobile-tpu-exec", "run", COMPILER, inside, str(tmp)],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
-    built = Path(f"{root}{tmp}")
-    if result.returncode or not built.exists() or not built.stat().st_size:
-        built.unlink(missing_ok=True)
-        log_path = graph.with_suffix(".compile.log")
-        log_path.write_text(result.stdout)
-        raise TpuError("Google's compiler refused the model (it takes a quantized TFLite "
-                       "model the TPU can run whole):\n" + compiler_errors(result.stdout)
-                       + f"\n(full log: {log_path})")
-    with open(built, "rb") as handle:
-        os.fsync(handle.fileno())
-    os.replace(built, graph)
+    with open(f"{root}{inside}", "rb") as handle:
+        name = hashlib.sha256(handle.read()).hexdigest() + ".dgc0"
+    graph = Path(f"{root}{CACHE}/{name}")
+    cache = own_dir(root, CACHE)
+    try:
+        try:
+            st = os.stat(name, dir_fd=cache, follow_symlinks=False)
+            if stat.S_ISREG(st.st_mode) and st.st_size:
+                return str(graph)
+        except FileNotFoundError:
+            pass
+        if log:
+            log(f"compiling {model} for the TPU (CPU only)")
+        env = {"PATH": "/usr/bin:/bin", "OMAMOBILE_TPU_ROOT": root, "OMAMOBILE_TPU_RUN": RUN,
+               "TPU_TIMEOUT": "300"}
+        # The compiler runs as the TPU user and writes into its work folder
+        # (the stack makes it, theirs alone); root takes the graph from there
+        # by descriptor and copies it into its own cache.
+        out = f"{name[:-5]}.tmp{os.getpid()}.dgc0"
+        result = subprocess.run(
+            [sys.executable, "-I", f"{LIB}/omamobile-tpu-exec", "run", COMPILER, inside, f"{WORK}/{out}"],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+        work = os.open(f"{root}{WORK}", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            built = None
+            try:
+                built = open_regular(out, dir_fd=work)
+            except (OSError, TpuError):
+                pass
+            try:
+                if result.returncode or built is None or not os.fstat(built).st_size:
+                    log_name = name[:-5] + ".compile.log"
+                    write_file(cache, log_name, result.stdout.encode())
+                    raise TpuError("Google's compiler refused the model (it takes a quantized "
+                                   "TFLite model the TPU can run whole):\n"
+                                   + compiler_errors(result.stdout)
+                                   + f"\n(full log: {root}{CACHE}/{log_name})")
+                write_file(cache, name, built)
+            finally:
+                if built is not None:
+                    os.close(built)
+                try:
+                    os.unlink(out, dir_fd=work)
+                except OSError:
+                    pass
+        finally:
+            os.close(work)
+    finally:
+        os.close(cache)
     return str(graph)
 
 

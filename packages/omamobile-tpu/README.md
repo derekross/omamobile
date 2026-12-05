@@ -71,13 +71,19 @@ omamobile-tpu-run model.tflite input.bin --repeat 100 --json
   share the TPU; the driver schedules them.
 - **Power:** the TPU is off until a request comes and goes off again a second
   after the last one; the first request after an idle gap pays the power-up,
-  about 70 ms. The phone suspends with the stack up.
+  about 70 ms. The phone suspends with the stack up, but a TPU request in
+  flight holds suspend off: the driver refuses it (-EAGAIN) until the request
+  ends, so with auto-sleep on, a long run of requests can delay the sleep.
 - **Clock:** `--power max` (the default, 1066 MHz, the TPU's highest clock),
   `medium`, `low` (712 MHz) or `min` (226 MHz). The TPU firmware sets the
   clock from each request's power state, and the thermal policy lowers it when
   the TPU runs hot (a passive trip at 90 C).
 - **Root:** these commands run as root, because they enter the TPU's chroot;
-  the programs in it run as uid 1000.
+  the programs in it run as the package's system user `omamobile-tpu`
+  (sysusers.d), in a PID namespace of their own, never as a person's uid.
+  Root writes only its own folders there (`data/omamobile-tpu/cache` and
+  `selftest`), without following links, and takes the compiler's output from
+  its user's `work` folder by descriptor.
 
 ### For your own client
 
@@ -105,8 +111,9 @@ omamobile-tpu-selftest            # --repeat N, --json
 It runs Coral's public MobileNet v2 iNaturalist bird classifier on its test
 picture of a scarlet macaw ([google-coral/test_data](https://github.com/google-coral/test_data),
 Apache-2.0). The model, labels and picture come from a pinned commit and are
-checked against their SHA-256: `tools/tpu-provision` puts them on the phone,
-and without them the first run fetches them (it then needs the network). The
+checked against their SHA-256: `tools/tpu-provision` fetches them on the
+computer and puts them on the phone, which never fetches them itself; without
+them the self-test says where to get them. The
 model is compiled on the phone like any other and the picture is resized
 with Pillow. Pass: the top-1 class is `Ara macao (Scarlet Macaw)` at 0.7 or
 more on every run, and every run gives the same output. On the reference
@@ -117,9 +124,9 @@ few quantization steps apart), about 1 ms per frame on the TPU.
 
 | File | What |
 |---|---|
-| `omamobile-tpu-stack.service`, `omamobile-tpu-stack` | Starts at every boot (a vendor wants link), once the chroot is provisioned: Trusty, GSA and janeiro, each awaited until it is ready, then `omamobile-tpu-chroot`. Hang-safe: a boot that hung during the start leaves the TPU off on the next boot, until `omamobile-tpu-stack start --retry`. It refuses any phone but a Pixel 7 Pro, and a kernel whose TPU node has no power domain. `omamobile-tpu-stack status` is read-only |
-| `omamobile-tpu-chroot` | The vendor service manager, the one Android service the TPU runtime needs (it looks up its stats service there, and waits for ever without one): Google's binary, unmodified, with two shims of ours preloaded (SELinux calls, log to stderr). The chroot is a mount namespace of its own: a tmpfs `/dev` with only the nodes the runtime opens and a binderfs instance of its own, its own `/proc`, `/sys` read-only. Nothing is mounted on the host, and the host's device nodes are left as they are |
-| `omamobile-tpu-exec` | Runs a program of the chroot in that namespace, as uid 1000 |
+| `omamobile-tpu-stack.service`, `omamobile-tpu-stack` | Starts at every boot once `tools/tpu-provision` has enabled it (the package enables nothing: the TPU is the owner's choice; `systemctl disable omamobile-tpu-stack` turns it off): Trusty, GSA and janeiro, each awaited until it is ready, then `omamobile-tpu-chroot`. Hang-safe: a boot that hung during the start leaves the TPU off on the next boot, until `omamobile-tpu-stack start --retry`. It refuses any phone but a Pixel 7 Pro, and a kernel whose TPU node has no power domain. `omamobile-tpu-stack status` is read-only |
+| `omamobile-tpu-chroot` | The vendor service manager, the one Android service the TPU runtime needs (it looks up its stats service there, and waits for ever without one): Google's binary, unmodified, with two shims of ours preloaded (SELinux calls, log to stderr). The chroot is a mount and PID namespace of its own (its processes see only each other): a tmpfs `/dev` with only the nodes the runtime opens and a binderfs instance of its own, its own `/proc`, `/sys` read-only. Nothing is mounted on the host, and the host's device nodes are left as they are |
+| `omamobile-tpu-exec` | Runs a program of the chroot in those namespaces, as `omamobile-tpu` |
 | `70-omamobile-tpu.rules` | `/dev/janeiro` on the host: group `render`, 0660 |
 | `omamobile-tpu-compile`, `-run`, `-classify`, `-selftest` | The commands above |
 | `bionic/` | Our programs for the chroot: the server, the compiler driver (`tpu-compile`), a readiness check and the two shims |

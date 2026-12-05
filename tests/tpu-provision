@@ -61,6 +61,7 @@ case $cmd in
   "ls /sys/bus/platform/devices/"*) exit "${PHONE_TPU:-0}" ;;
   "systemctl is-active -q omamobile-tpu-stack") exit "${PHONE_ACTIVE:-3}" ;;
   "systemctl start omamobile-tpu-stack") echo started >> "$TT/stack.log"; exit 0 ;;
+  "systemctl enable omamobile-tpu-stack") echo enabled >> "$TT/enabled.log"; exit 0 ;;
 esac
 [[ $cmd == "test -e "* ]] || echo "$cmd" >> "$TT/writes.log"
 cmd=${cmd//\/var\/lib\/omamobile-tpu/$PH/var/lib/omamobile-tpu}
@@ -88,7 +89,7 @@ refused() {
   elif [[ -e $t/extract.calls ]]; then fail "$label: refused before extracting"
   else pass "$label: refused before extracting"; fi
 }
-reset_phone() { rm -rf "$PH" "$t/writes.log" "$t/phone.calls" "$t/stack.log"; mkdir -p "$PH"; }
+reset_phone() { rm -rf "$PH" "$t/writes.log" "$t/phone.calls" "$t/stack.log" "$t/enabled.log"; mkdir -p "$PH"; }
 
 reset_phone
 refused "no --factory" "--factory: the owner's cheetah factory zip" -o "$t/out"
@@ -155,6 +156,8 @@ elif [[ $(cat "$FW") != "made-up firmware" ]] || compgen -G "$FW.prev-*" >/dev/n
   fail "a run: the firmware in place, no copy kept when there was none"
 elif [[ $(cat "$t/stack.log" 2>/dev/null) != started ]]; then
   fail "a run: a stopped stack is started"
+elif [[ $(cat "$t/enabled.log" 2>/dev/null) != enabled ]]; then
+  fail "a run: the stack is enabled (the package enables nothing)"
 else pass "a run: tree, marker, firmware, stack started"; fi
 # Again with --replace, the stack running and a new firmware
 rm -f "$t/stack.log"

@@ -29,10 +29,11 @@ log() { echo "omamobile-tpu-stack: $*" >&2; }
 # A start that fails (rather than hangs) takes its marker away
 die() { log "$*"; [ -z "${held:-}" ] || rm -f "$MARKER"; exit 1; }
 loaded() { [ -d "/sys/module/$1" ]; }
-# alive: the stack's servicemanager runs (its pidfile names a process in the chroot).
+# alive: the TPU's namespace runs (its PID 1, omamobile-tpu-chroot, stays
+# while servicemanager does).
 alive() {
-	p=$(cat "$RUN/sm.pid" 2>/dev/null) || return 1
-	[ -n "$p" ] && [ "$(readlink "/proc/$p/root" 2>/dev/null)" = "$R" ]
+	p=$(cat "$RUN/ns.pid" 2>/dev/null) || return 1
+	[ -n "$p" ] && tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -c 'omamobile-tpu-chroot inner' >/dev/null
 }
 
 identity() {

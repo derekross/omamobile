@@ -10,8 +10,9 @@
 #   make [CLANG=clang] [OUT=prebuilt]
 #
 #   system/lib64/liblogstderr.so    liblog's writers to stderr (android-log-stderr.c)
-#   system/lib64/libselinuxshim.so  servicemanager's SELinux calls allowed
-#                                   (android-selinux-allow.c, no SELinux here)
+#   system/lib64/libselinuxshim.so  servicemanager's SELinux calls allowed, and
+#                                   binder without contexts (android-selinux-allow.c,
+#                                   no SELinux here)
 #   vendor/bin/tpu-svcwait          waits for a binder service (the chain's readiness)
 #   vendor/bin/tpu-compile      runs Google's TPU compiler on a model (tpu-compile.c)
 #   vendor/bin/tpu-server     the inference server (tpu-server.c)
@@ -27,7 +28,7 @@ FREE     := $(TARGET)35 -O2 -ffreestanding -fno-builtin -fno-stack-protector \
 # versions: the Android linker binds an unversioned reference differently,
 # and Google's runtime then refuses the device ("Incorrect driver provider").
 # liblog and libm are named as the runtime expects them loaded.
-LIBC_SYMS   := __libc_init atoi atol clock_gettime close free getenv lseek malloc \
+LIBC_SYMS   := __errno __libc_init atoi atol clock_gettime close free getenv lseek malloc \
 	       memcmp memcpy mprotect nanosleep open read strtoul syscall unlink write
 LIBC_O_SYMS := mallopt
 LIBDL_SYMS  := dladdr dlerror dlopen dlsym
@@ -46,10 +47,10 @@ $(LOG): android-log-stderr.c
 	@mkdir -p $(@D)
 	$(CLANG) $(SHARED) -Wl,-soname,liblogstderr.so -o $@ $<
 
-$(SELINUX): android-selinux-allow.c android-selinux-allow.map
+$(SELINUX): android-selinux-allow.c android-selinux-allow.map $(STUBS)/libc.so $(STUBS)/libdl.so
 	@mkdir -p $(@D)
 	$(CLANG) $(SHARED) -Wl,--version-script=android-selinux-allow.map \
-		-Wl,-soname,libselinuxshim.so -o $@ $<
+		-Wl,-soname,libselinuxshim.so -L$(STUBS) -o $@ $< -ldl -lc
 
 # stub(NAME, SYMBOLS, VERSIONS): a library with the soname NAME that defines
 # SYMBOLS, with the version script VERSIONS when one is given

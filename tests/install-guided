@@ -2038,11 +2038,13 @@ grep -cFx "GOOGLE_DL='^https://dl\.google\.com/[A-Za-z0-9._~%/?&=+:,;@!-]*\$'" <
 pass "install-guided: read-only fastboot only, Google's image downloaded from one guarded place behind the terms, one phone-provision call"
 
 # --- The Edge TPU (a descriptor with TPU_BUILD) --------------------------------
-# The phone's own build is the TPU's: the factory image already taken is
-# used, nothing more is downloaded or asked, and the check runs the self-test
+# The phone's own build is the TPU's: the owner is asked, a typed yes uses the
+# factory image already taken, nothing more is downloaded, and the check runs
+# the self-test
 { descriptor; echo 'TPU_BUILD="AB1C.230101.001"'; } > "$R/device/testdev/device.conf"
 fresh
-guided "$ALL" || { tail -30 "$t/out" >&2; fail "a whole install with a TPU succeeds"; }
+guided "${ALL}yes\n" || { tail -30 "$t/out" >&2; fail "a whole install with a TPU succeeds"; }
+says "Type yes to set up the TPU, or press Enter to go on without it" || fail "the TPU is the owner's choice even with no download"
 once "an install with a TPU"
 [[ $(events '^tpu-provision ') == 1 ]] && grep -cE "^tpu-provision --replace --factory $t/home/Downloads/$zipname -o " "$t/events" >/dev/null ||
   { grep tpu-provision "$t/events" >&2; fail "tpu-provision runs once, from the factory image already here"; }
@@ -2053,20 +2055,25 @@ grep -cE "^tpu-provision .* -o $t/work/tpu-provision$" "$t/events" >/dev/null ||
   { grep tpu-provision "$t/events" >&2; fail "the TPU's extraction works in the install's cache folder, not on a small /tmp"; }
 # A self-test that fails is a line marked [!!], not a failed install
 fresh; touch "$t/fail-selftest"
-guided "$ALL" || fail "an install whose TPU self-test fails still finishes"
+guided "${ALL}yes\n" || fail "an install whose TPU self-test fails still finishes"
 says "[!!]  Edge TPU: not working" && says "thing(s) not working" || fail "a failing TPU self-test is reported as not working"
 # A tpu-provision that fails stops nothing; running again tries it again
 fresh; touch "$t/fail-tpu"
-guided "$ALL" || fail "an install whose TPU can't be set up still finishes"
+guided "${ALL}yes\n" || fail "an install whose TPU can't be set up still finishes"
 says "The TPU could not be set up" && [[ $(record tpu) == failed && $(events 'phone SELFTEST') == 0 ]] || fail "a failed TPU setup is said and recorded, and not checked"
 says "bash tools/tpu-provision --replace --factory $t/home/Downloads/$zipname" || fail "a failed TPU setup gives the command that sets it up later"
-# Another build: the owner is asked first, and "no" leaves the TPU out
+# Enter (no typed yes) leaves the TPU out, with no download
+{ descriptor; echo 'TPU_BUILD="AB1C.230101.001"'; } > "$R/device/testdev/device.conf"
+fresh
+guided "${ALL}\n" || { tail -30 "$t/out" >&2; fail "an install that leaves the TPU out by Enter succeeds"; }
+[[ $(record tpu) == skipped && $(events '^tpu-provision ') == 0 ]] || fail "Enter leaves the TPU out"
+# Another build: the owner is asked first, and Enter leaves the TPU out
 { descriptor; echo 'TPU_BUILD="AB1C.221201.003"'; } > "$R/device/testdev/device.conf"
 fresh
 index_two 2026-11-01 true true older > "$R/device/testdev/factory-builds.json"
-guided "${ALL}no\n" || { tail -30 "$t/out" >&2; fail "an install that leaves the TPU out succeeds"; }
+guided "${ALL}\n" || { tail -30 "$t/out" >&2; fail "an install that leaves the TPU out succeeds"; }
 says "Omamobile sets it up from build" && says "AB1C.221201.003" && says "which is not the one this phone runs" && [[ $(record tpu) == skipped && $(events '^tpu-provision ') == 0 ]] ||
-  fail "a second download is asked for first, and no leaves the TPU out"
+  fail "a second download is asked for first, and Enter leaves the TPU out"
 says "Your phone is ready" || fail "without the TPU the phone is ready"
 # The phone's own build is another one the TPU supports (TPU_BUILDS): "here"
 # sets the TPU up from the image already here, with no download
@@ -2079,7 +2086,7 @@ says "type here to use build AB1C.230101.001" && [[ $(record tpu) == done ]] &&
   fail "here sets the TPU up from the factory image already here"
 [[ $(grep -c 'dl.google.com' "$t/dl/log" 2>/dev/null || true) -le 1 ]] || fail "here downloads nothing more"
 descriptor > "$R/device/testdev/device.conf"
-pass "the Edge TPU: set up from the factory image already here, or after asking for its own; a failure or a no stops nothing"
+pass "the Edge TPU: set up only on a typed yes, from the factory image already here or its own; a failure or Enter stops nothing"
 
 # What it shares with the other files stays the same as theirs
 nm=$(sed -n '/^nmcli connection add/,/[^\\]$/p' docs/INSTALL.md | tr -d '\\\n' | tr -s ' ')

@@ -9,7 +9,7 @@ section 4. What runs on the TPU is up to the owner: no library, daemon or CPU
 fallback ships.
 
 Kernel: the Edge TPU series, 21 commits on `kernel-2026.11.24`, branch
-`omamobile-tpu` ([robertzas/linux-omamobile#1](https://github.com/robertzas/linux-omamobile/pull/1)),
+`omamobile-tpu` ([derekross/linux-omamobile#349](https://github.com/derekross/linux-omamobile/pull/349)),
 worktree `~/omamobile-kernel/wt-tpu-series`, output
 `~/omamobile-kernel/out-tpu-series`. Userspace: `packages/omamobile-tpu`,
 `tools/tpu-provision`, the guided install's Edge TPU step, and
@@ -21,7 +21,8 @@ worktree `~/omamobile-kernel/wt-tpu-series`, output
 
 ```
 omamobile-tpu-run / -compile / -selftest (root, on the host)
-   | omamobile-tpu-exec: join the stack's mount namespace, chroot, uid 1000
+   | omamobile-tpu-exec: join the stack's mount and PID namespaces, chroot,
+   | the system user omamobile-tpu
    v
 /var/lib/omamobile-tpu/chroot (Google's files from the owner's factory image)
    tpu-server ---- libedgetpu_util (Google's runtime) ---- /dev/janeiro
@@ -36,11 +37,16 @@ janeiro (kernel): pd_tpu genpd, SysMMU v8, GSA over Trusty, ACPM DVFS
 - **Kernel.** Google's Janeiro driver and SysMMU v8 driver (imported, then
   ported), `pd_tpu` as a genpd with the BLK_TPU and S2MPU state kept across
   power cycles, the TPU's power states and thermal cap through ACPM (a DVFS
-  POLICY_REQ), GSA's TPU commands over Trusty, and binder's fixed security
-  context without an LSM. The TPU is enabled in `gs201-cheetah.dts`; its power
+  POLICY_REQ), GSA's TPU commands over Trusty, and a SysMMU VID with no
+  domain attached faulting instead of passing the TPU's accesses through
+  untranslated. Binder is left as it is: servicemanager's preloaded shim makes
+  `BINDER_SET_CONTEXT_MGR_EXT` fail, so libbinder takes the plain context
+  manager, as the fingerprint stack does. The TPU is enabled in `gs201-cheetah.dts`; its power
   domain is off until a client opens `/dev/janeiro` and goes off again when the
   last one lets go.
-- **Boot.** `omamobile-tpu-stack.service` loads Trusty, GSA and janeiro in that
+- **Boot.** Setting the TPU up is the owner's choice (a typed yes in the guided
+  install, or `tools/tpu-provision` by hand), which enables the stack; the
+  package enables nothing. `omamobile-tpu-stack.service` loads Trusty, GSA and janeiro in that
   order, each awaited until it is ready (janeiro's probe asks GSA's Trusty
   hwmgr for the TPU; `omamobile-device-cheetah` blacklists janeiro so udev
   can't load it first, and a second load oopses). It is hang-safe as the AoC
