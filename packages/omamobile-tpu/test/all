@@ -87,14 +87,17 @@ out=$(OMAMOBILE_TPU_ROOT="$tmp/none" OMAMOBILE_TPU_RUN="$tmp/none" python3 -I li
 # The chroot runner mounts nothing in the host's namespace: every mount is
 # made after it re-executes itself in a namespace of its own.
 c=lib/omamobile-tpu-chroot
-[[ $(grep -n 'unshare --mount --propagation private' $c | cut -d: -f1) -gt 0 &&
+[[ $(grep -n 'unshare --mount --net --propagation private' $c | cut -d: -f1) -gt 0 &&
    $(grep -nE '^ +mount' $c | sed -n 1p | cut -d: -f1) -gt $(grep -n '^inner() {' $c | cut -d: -f1) ]] ||
   fail "the chroot's mounts are made in its own namespace"
 grep -c '/dev/binderfs' $c >/dev/null && fail "the chroot never touches the host's /dev/binderfs"
 # Its own PID namespace too, so its processes can't see the host's (and reach
 # another process's root through /proc), and never a person's uid
-grep -cE 'unshare --mount --propagation private --pid --fork --kill-child' $c >/dev/null ||
+grep -cE 'unshare --mount --net --propagation private --pid --fork --kill-child' $c >/dev/null ||
   fail "the chroot has a PID namespace of its own"
+# and an empty network namespace, which every program the launcher starts joins
+grep -cF 'os.setns(fd, os.CLONE_NEWNET)' lib/omamobile-tpu-exec >/dev/null ||
+  fail "the launcher joins the chroot's network namespace"
 grep -nwE '1000' $c lib/omamobile-tpu-exec | grep -v 'WAIT_MS / 1000' >/dev/null &&
   fail "the vendor programs never run as uid 1000 (a person's on our images)"
 grep -cF 'TPU_USER=omamobile-tpu' $c >/dev/null && grep -cF 'TPU_USER = "omamobile-tpu"' lib/omamobile-tpu-exec >/dev/null ||

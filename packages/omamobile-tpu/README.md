@@ -80,7 +80,8 @@ omamobile-tpu-run model.tflite input.bin --repeat 100 --json
   the TPU runs hot (a passive trip at 90 C).
 - **Root:** these commands run as root, because they enter the TPU's chroot;
   the programs in it run as the package's system user `omamobile-tpu`
-  (sysusers.d), in a PID namespace of their own, never as a person's uid. Root writes only its own
+  (sysusers.d), in a PID namespace of their own and an empty network
+  namespace (no network), never as a person's uid. Root writes only its own
   folders there (`data/omamobile-tpu/cache` and `selftest`), without following
   links, and takes the compiler's output from its user's `work` folder by
   descriptor. A model named through a link in the chroot is refused, and one
@@ -126,7 +127,7 @@ few quantization steps apart), about 1 ms per frame on the TPU.
 | File | What |
 |---|---|
 | `omamobile-tpu-stack.service`, `omamobile-tpu-stack` | Starts at every boot once `tools/tpu-provision` has enabled it (the package enables nothing: the TPU is the owner's choice; `systemctl disable omamobile-tpu-stack` turns it off): Trusty, GSA and janeiro, each awaited until it is ready, then `omamobile-tpu-chroot`. Hang-safe: a boot that hung during the start leaves the TPU off on the next boot, until `omamobile-tpu-stack start --retry`. It refuses any phone but a Pixel 7 Pro, and a kernel whose TPU node has no power domain. `omamobile-tpu-stack status` is read-only |
-| `omamobile-tpu-chroot` | The vendor service manager, the one Android service the TPU runtime needs (it looks up its stats service there, and waits for ever without one): Google's binary, unmodified, with two shims of ours preloaded (SELinux calls, log to stderr). The chroot is a mount and PID namespace of its own (its processes see only each other): a tmpfs `/dev` with only the nodes the runtime opens and a binderfs instance of its own, its own `/proc`, `/sys` read-only. Nothing is mounted on the host, and the host's device nodes are left as they are |
+| `omamobile-tpu-chroot` | The vendor service manager, the one Android service the TPU runtime needs (it looks up its stats service there, and waits for ever without one): Google's binary, unmodified, with two shims of ours preloaded (SELinux calls, log to stderr). The chroot is a mount, PID and network namespace of its own (its processes see only each other, and no network): a tmpfs `/dev` with only the nodes the runtime opens and a binderfs instance of its own, its own `/proc`, `/sys` read-only. Nothing is mounted on the host, and the host's device nodes are left as they are |
 | `omamobile-tpu-exec` | Runs a program of the chroot in those namespaces, as `omamobile-tpu` |
 | `70-omamobile-tpu.rules` | `/dev/janeiro` on the host: group `render`, 0660 |
 | `omamobile-tpu-compile`, `-run`, `-classify`, `-selftest` | The commands above |

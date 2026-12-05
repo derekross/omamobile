@@ -21,7 +21,7 @@ worktree `~/omamobile-kernel/wt-tpu-series`, output
 
 ```
 omamobile-tpu-run / -compile / -selftest (root, on the host)
-   | omamobile-tpu-exec: join the stack's mount and PID namespaces, chroot,
+   | omamobile-tpu-exec: join the stack's mount, network and PID namespaces, chroot,
    | the system user omamobile-tpu
    v
 /var/lib/omamobile-tpu/chroot (Google's files from the owner's factory image)
@@ -56,8 +56,8 @@ janeiro (kernel): pd_tpu genpd, SysMMU v8, GSA over Trusty, ACPM DVFS
   programs and files from the owner's factory image (`tools/extract-vendor-chroot
   -p edgetpu`, used as they are), put on the phone by `tools/tpu-provision`.
   The vendor service manager, the one Android service the runtime needs, runs
-  in a mount namespace of its own (`omamobile-tpu-chroot`, after
-  `omamobile-fp-chroot`): a tmpfs `/dev` with only the nodes the runtime
+  in mount, PID and network namespaces of its own (`omamobile-tpu-chroot`, after
+  `omamobile-fp-chroot`; the network one empty): a tmpfs `/dev` with only the nodes the runtime
   opens, a binderfs instance of its own, its own `/proc` and `/sys` read-only.
   Clients join that namespace. Nothing is mounted on the host and the host's
   device nodes keep their owners and modes.

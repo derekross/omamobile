@@ -14,6 +14,9 @@
 # The chroot has a mount and a PID namespace of its own, as omamobile-fp's
 # has (unshare --pid --fork --kill-child): its processes see only each other,
 # never the host's, so none can reach another process's root through /proc.
+# It has an empty network namespace too (--net: only a loopback, down), so
+# Google's compiler and servers can't reach the network; binder doesn't
+# need one.
 # This script stays in the namespace as its PID 1 while servicemanager runs,
 # reaping the servers clients start; when it ends, so does every process in
 # the namespace. Its mounts:
@@ -185,7 +188,7 @@ case ${1:-} in
     rm -f "$RUN/servicemanager.log"
     # In the background: the namespace's PID 1 stays while the stack runs
     TPU_UID=$TPU_UID TPU_GID=$TPU_GID \
-      unshare --mount --propagation private --pid --fork --kill-child -- "$0" inner < /dev/null &
+      unshare --mount --net --propagation private --pid --fork --kill-child -- "$0" inner < /dev/null &
     bg=$!
     for ((i = 0; i < WAIT_MS / 100 + 100; i++)); do
       if [[ -e $RUN/ready ]] && p=$(ours); then

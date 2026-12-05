@@ -9,7 +9,7 @@
                                                   as fd 3 and standard output
                                                   as fd 4 (the TPU server)
 
-The program runs in the chroot's mount and PID namespaces (omamobile-tpu-chroot's,
+The program runs in the chroot's mount, network and PID namespaces (omamobile-tpu-chroot's,
 joined through the pidfile of the namespace's PID 1; "daemon" runs where it is
 started, inside them), chrooted, as the package's system user omamobile-tpu
 (TPU_UID/TPU_GID override it). A process outside joins the PID namespace by a
@@ -54,14 +54,14 @@ def bionic_env(extra=()):
 
 
 def namespace():
-    """The stack's mount and PID namespaces (paths in /proc), or None."""
+    """The stack's mount, network and PID namespaces (paths in /proc), or None."""
     try:
         with open(os.path.join(RUN, "ns.pid")) as handle:
             pid = int(handle.read().strip())
         with open("/proc/%d/cmdline" % pid, "rb") as handle:
             if b"omamobile-tpu-chroot\0inner" not in handle.read():
                 return None
-        return ("/proc/%d/ns/mnt" % pid, "/proc/%d/ns/pid" % pid)
+        return ("/proc/%d/ns/mnt" % pid, "/proc/%d/ns/net" % pid, "/proc/%d/ns/pid" % pid)
     except (OSError, ValueError):
         return None
 
@@ -97,7 +97,12 @@ def enter(ns):
     """In a fresh child: join NS, chroot, drop to the TPU user."""
     uid, gid = ids()
     if ns:
-        mnt, pidns = ns
+        mnt, net, pidns = ns
+        # Network and mount namespaces, then the PID namespace (by a fork)
+        if os.readlink(net) != os.readlink("/proc/self/ns/net"):
+            fd = os.open(net, os.O_RDONLY)
+            os.setns(fd, os.CLONE_NEWNET)
+            os.close(fd)
         if os.readlink(mnt) != os.readlink("/proc/self/ns/mnt"):
             fd = os.open(mnt, os.O_RDONLY)
             os.setns(fd, os.CLONE_NEWNS)
