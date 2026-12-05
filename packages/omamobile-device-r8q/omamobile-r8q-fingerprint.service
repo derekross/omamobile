@@ -5,6 +5,7 @@
 Description=Omamobile: r8q fingerprint modules
 After=local-fs.target
 Before=omamobile-fp.service
+ConditionPathExists=/etc/omamobile/fp-qsee-enable
 
 [Service]
 Type=oneshot

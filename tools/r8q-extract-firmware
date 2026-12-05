@@ -9,7 +9,7 @@ die = lambda msg: (print(f"\033[1;31mERROR:\033[0m {msg}", file=sys.stderr), sys
 OUT_DIR = os.path.expanduser("~/.cache/omamobile/firmware/r8q/lib/firmware")
 STAGE_DIR = "/tmp/r8q-fw-stage"
 MIN_SQE_VERSION = 0x095
-UPSTREAM_SQE_URL = "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/qcom/a650_sqe.fw"
+UPSTREAM_SQE_URL = "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/qcom/a650_sqe.fw?id=f567178d07c4873df35be4c7ae6bf2f3d289e860"
 UPSTREAM_SQE_SHA256 = "c863ceac3a823af215205d7803776bfdc68098c2c2a5d2fd05b4aa77cd336b4b"
 
 def sqe_version(path):
@@ -30,7 +30,6 @@ def ensure_upstream_sqe(dest_path):
     candidates = [
         os.environ.get("OMAMOBILE_SQE_FW", ""),
         "/usr/lib/firmware/qcom/a650_sqe.fw",
-        "/tmp/upstream-a650_sqe.fw",
     ]
     for cand in candidates:
         if cand and os.path.isfile(cand):

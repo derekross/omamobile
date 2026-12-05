@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: MIT
 # omamobile-r8q-liveness-monitor: reboot the phone when a core stops living.
 #

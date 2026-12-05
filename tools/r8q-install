@@ -82,7 +82,7 @@ id -u alarm >/dev/null 2>&1 || useradd -m -s /bin/bash -G wheel,video,input,seat
 usermod -aG wheel,video,input,seat,audio alarm
 mkdir -p /home/alarm/.config/omamobile
 printf 'pin\n' > /home/alarm/.config/omamobile/credential
-printf '%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-alarm
+printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-alarm
 chmod 440 /etc/sudoers.d/10-alarm
 visudo -cf /etc/sudoers.d/10-alarm
 EOF
