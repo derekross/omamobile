@@ -7,11 +7,14 @@ pkgdesc="Omamobile's Omarchy patches, re-applied after every Omarchy upgrade, om
 arch=(any)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
-depends=('omarchy>=4.0.6' bash python patch libarchive gzip util-linux sudo pacman-contrib fakeroot systemd zram-generator)
+# pam: lib/strongauth checks the lock's PIN again through libpam
+depends=('omarchy>=4.0.6' bash python patch libarchive gzip util-linux sudo pacman-contrib fakeroot systemd zram-generator pam)
 optdepends=('omamobile-shell: the update sheet')
 # omamobile-shell 0.2.162 saves Balanced as the phone's starting profile (lib/power-profile)
-conflicts=('omamobile-shell<0.2.162')
+# omamobile-fingerprint 0.1.24 keeps its PAM file in step with strong-auth-check
+conflicts=('omamobile-shell<0.2.162' 'omamobile-fingerprint<0.1.24')
 checkdepends=(diffutils patch util-linux libarchive)
+backup=(etc/pam.d/omamobile-lock-strongauth)
 install=omamobile-omarchy.install
 
 check() {
