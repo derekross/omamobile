@@ -5,6 +5,8 @@ Hardware: MediaTek MT8768T (`MT6765` family, 8x Cortex-A53) with an `MT6357` PMI
 
 Kernel tree (external fork): [`TMartinPPC/android-kernel-mt6765-rabbitr1`, `achilles6` branch](https://github.com/TMartinPPC/android-kernel-mt6765-rabbitr1/tree/achilles6) (Linux `7.3.5-android17-0-r1`), which already carries the MT6765 CONSYS, PowerVR and display drivers and the Lenovo TB-X606F board file this tablet's DTS started from. The tablet's patches (board DTS, touch, sensors, speaker amplifier, regulator, charger, MUSB and connectivity fixes) are separate topic branches, `gta7litewifi-<subsystem>`, against that branch. Built out-of-tree by merging `device/gta7litewifi/kernel.config` onto `rabbit_r1_defconfig` (the commands are at the top of that file).
 
+**What ran (the verification below):** [`rlf3iii/android-kernel-mt6765-rabbitr1` branch `gta7litewifi-as-tested`, commit `4736e31b1fb7`](https://github.com/rlf3iii/android-kernel-mt6765-rabbitr1/commit/4736e31b1fb712f8486a85a1bcd069be74f603e1): `achilles6` at `a4376ad5c` plus the nine `gta7litewifi-*` pull requests merged as they are, plus one commit marked "bring-up only, not proposed" (the reboot-mode hook and an early-log helper the test method uses). Built with this directory's `kernel.config`; `uname -r` is `7.3.5-android17-0-r1-itskenny0+` and `/proc/version` reads `#2 SMP PREEMPT Sat Dec 5 07:01:10 CST 2026`. Everything until that build ran on an unsplit working tree with the same changes before they were reworked for review; the verification was repeated on this build.
+
 ## Boot chain
 
 - **Samsung LK, one set of partitions.** The tablet has `boot`, `recovery` and `userdata` and no A/B slots, and no fastboot: images go in with Heimdall (or Odin) in Download mode (power off, hold Vol Up and Vol Down, plug in the USB cable). The bootloader was unlocked first, which wipes the tablet and trips Knox for good.
@@ -16,12 +18,17 @@ Kernel tree (external fork): [`TMartinPPC/android-kernel-mt6765-rabbitr1`, `achi
 
 ### CONTRIBUTING.md section 3.1 (single-slot phones)
 
-- **Written by hand:** `boot` and `recovery` (kernel images, with Heimdall; early in bring-up a temporary on-tablet flasher also wrote `recovery`, and is gone; the stock images are kept off GitHub) and `userdata` (the Arch root, written from the running kernel with the guard's allowlist opened for `userdata` only). The stock firmware this was started from is `T220XXSAEYE4`.
-- **Not yet done:** the full read-only partition backup that section 3.1 asks for before a device's installer may write, and the section 3.1 table entry. Both come before `device.conf` stops being `ram-only`.
+- **Written by hand:**
+  - `recovery`: the Omamobile kernel image, the partition the tablet runs from. Written with Heimdall in Download mode, and during bring-up also by the log reader below.
+  - `boot`: **still holds the bring-up log reader**, not stock. It is Samsung's stock kernel from `T220XXSAEYE4` with a small busybox initramfs written for this bring-up (not in this repository). It saves `pstore` and the last kernel log, serves them over USB networking at `172.16.43.1`, and accepts a new image over that link which it writes to `recovery` and nothing else, without authentication. It runs only when LK has been told to boot `boot` (the reboot-mode word `0`; LK then repeats that mode until told otherwise), and it is reachable only over the USB cable while it runs. It is the way back if a `recovery` kernel fails to boot, and it is to be replaced (by stock `boot`, or a kernel that boots from `boot` with the empty `recovery_dtbo`) before this device stops being a bring-up. Our kernel cannot simply go on `boot`: LK applies the stock `dtbo` partition there and the tablet boot-loops (seen once; `boot` was restored with Heimdall).
+  - `up_param`: written once with Heimdall (`--UP_PARAM`) in Download mode, a copy with the splash pictures changed. LK refused it (`Secure check fail`) and the tablet did not boot, so the stock `up_param` went back the same way, with Heimdall in Download mode. That copy is `up_param.bin` from the stock firmware's `BL_T220XXSAEYE4_…` archive (decompressed, byte-identical to what was read back).
+  - `userdata`: the Arch root, written from the running kernel with the guard's allowlist opened for `userdata` only.
+  - The guard's allowlist was back to `userdata` only after every one of these. The stock images are kept off GitHub. The stock firmware this was started from is `T220XXSAEYE4`.
+- **Read-only backup (2026-12-05):** every partition but `userdata` and `super` (49 GPT partitions plus `mmcblk0boot0` and `mmcblk0boot1`, about 1.5 GB), each hashed with `sha256sum` on the tablet, streamed read-only over USB, and checked against that hash on the host; the images and their `SHA256SUMS` are kept off GitHub. The section 3.1 table entry is still to do, and comes before `device.conf` stops being `ram-only`.
 - **Way back by the buttons:** Download mode as above, then Heimdall with the stock `boot` and `recovery` images (or the whole stock firmware with Odin).
-- **Storage guard:** the initramfs removes the whole-disk node and every partition but `userdata` is read-only; the shared guard's eMMC support is #1072. The device package's udev rules keep the guard going in Arch.
+- **Storage guard:** the guard that ran is this repository's `initramfs/init` with eMMC support added, byte-identical to #1072's head (`7c486e4`, "initramfs: guard all mmcblk* devices (boot0/1, gp0..3, rpmb) via UFS_RW_LUNS"), built into the bring-up's own initramfs until #1072 lands. It removes the whole-disk node and the RPMB node, and every partition but `userdata` is read-only. The device package's udev rules keep the guard going in Arch.
 
-## Verification (2026-12-04)
+## Verification (2026-12-04, repeated 2026-12-05 on the as-tested build)
 
 Kernel `7.3.5-android17-0-r1-itskenny0+`, Omamobile release `2026.11.24` root, on one SM-T220.
 
@@ -46,6 +53,8 @@ Kernel `7.3.5-android17-0-r1-itskenny0+`, Omamobile release `2026.11.24` root, o
 - **Wake-on-Wi-Fi:** the chip reports WoWLAN support, but in `s2idle` incoming traffic does not wake the tablet (tested with `wowlan enable any`), so it is unreachable over the network while asleep. The device package can keep Wi-Fi associated through sleep for an instant reconnect on wake.
 - **Wi-Fi driver recovery:** `gen4m` sometimes stays "connected" but passes no traffic after a reconnect, a 4-way-handshake timeout or a mesh roam to 2.4 GHz; locking the band to 5 GHz in NetworkManager makes it fail to connect. The device package's watchdog power-cycles WMT Wi-Fi when the gateway stops answering.
 - **USB gadget after wake:** an intermittent stall (link "configured" but dead) after `s2idle`; the sleep hook detects it with a ping and reconnects the gadget.
+- **IOMMU faults in the log:** `mtk-iommu` reports translation faults (repeated read faults on one larb port) after boot; nothing visible fails with them, and the source is not found yet (`tools/phone-smoke` lists them as new dmesg errors).
+- **s2idle on the as-tested build:** one `rtcwake -m freeze -s 20` cycle resumed after 0.7 s instead of 20 s (something woke it early; not chased yet). Sleeps of several minutes, ended by the power key, were seen on the unsplit tree on 2026-12-04.
 - **On-screen keyboard:** it does not stay open in some terminal password prompts.
 - **`omamobile-doubletap`, `omamobile-mmd`, `neard`, `omamobile-nfc-open`, `omamobile-boot-success`, `voxtype`:** masked by the device package (no touch while the panel is off; no modem, NFC or A/B slot; `voxtype` needs instructions the Cortex-A53 lacks).
 - **A modified `up_param` does not boot** (see above), so there is no custom boot logo.
