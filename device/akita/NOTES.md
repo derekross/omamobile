@@ -11,6 +11,17 @@ Sources:
 - `S/`: Google's GPL zuma SoC device tree, [kernel/devices/google/zuma](https://android.googlesource.com/kernel/devices/google/zuma/+/refs/tags/android-16.0.0_r0.10/dts/) at the same tag.
 - `H/`: [husky's notes](../husky/NOTES.md) and [descriptor](../husky/device.conf), for what the two zuma phones share.
 
+## 2026-12-01: Wi-Fi power save
+
+Wi-Fi is the BCM4383 on `pcie_1` (linux-omamobile#317, merged 2026-11-30), with firmware staged from the owner's own image by `tools/extract-vendor-firmware -d akita` (#1161). These checks ran on slot B with kernel `g2644e10097cd` (#317 and #318), NetworkManager with wpa_supplicant, on 5 GHz, with nothing written but `iw`'s runtime setting.
+
+- **Power save was off** [V]: `iw dev wlp1s0 get power_save` read "off". Omarchy's `/etc/NetworkManager/conf.d/omarchy-wifi-powersave.conf` sets `wifi.powersave = 2`, and the device package had nothing after it.
+- **Turned on by hand, the link stayed up** [V]: with `iw dev wlp1s0 set power_save on`, pings to the access point lost nothing (10 at 0.5 s and 15 at 2 s apart), with average round trips of 2.1 to 2.4 ms against 2.2 to 4.3 ms with it off, and `dmesg` showed no brcmfmac error. NetworkManager stayed connected.
+- **The package's file works through NetworkManager** [V]: with `zz-omamobile-wifi-powersave.conf` copied into `/etc/NetworkManager/conf.d`, `NetworkManager --print-config` showed `wifi.powersave=3`, and after the connection was brought up again (`nmcli con up`; `nmcli dev reapply` didn't change it) `iw` read "on" and the link stayed connected. With the file removed and the connection brought up again it read "off". The copy was then removed, so the package owns the file.
+- **The saving wasn't measured** [I]: on the desktop's USB port the battery reads the phone's draw less what the port supplies, and the averages moved from −53 to −105 mA between rounds of the same setting. The Pixel 8 Pro's package notes about 30 mA on battery. A number for the 8a needs the cable out.
+- **`omamobile-device-akita` 0.1.10 turns it on** with the 8 Pro's and the 9a's `zz-omamobile-wifi-powersave.conf` (`wifi.powersave=3`), in `/etc` so it is read after Omarchy's file.
+- **Not yet:** suspend with Wi-Fi loaded. Suspend hasn't run on the 8a at all ([BRINGUP-M2](BRINGUP-M2.md), the open questions); the 8 Pro's [SUSPEND-PLAN](../husky/SUSPEND-PLAN.md) is the model for it.
+
 ## 2026-11-15: speed (M5)
 
 CPU frequency scaling, thermal and the GPU. The steps and results are in [BRINGUP-M5](BRINGUP-M5.md).

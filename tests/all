@@ -113,3 +113,5 @@ echo "# tests/fetch-ndk"   # the pinned Android NDK's fetch, against a local arc
 tests/fetch-ndk
 echo "# tests/rootfs-first-boot"
 tests/rootfs-first-boot
+echo "# tests/malibu-stock-kms-probe"
+tests/malibu-stock-kms-probe

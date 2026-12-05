@@ -72,8 +72,10 @@ ROOT=$PWD
 source tools/lib/alarm.sh
 
 SLOW=(mesa hyprland libcamera)
-# Packed from a staged kernel build: built only when named (see above)
-NAMED_ONLY=(linux-omamobile)
+# Packed from a staged kernel build: built only when named (see above).
+# omamobile-device-achilles6 is an experimental device whose kernel is
+# outside linux-omamobile: built only when named (#1073)
+NAMED_ONLY=(linux-omamobile omamobile-device-achilles6)
 repo=out/repo/aarch64
 # Exit 3 means exactly "built and signed everything but the skipped device
 # packages", which <repo>/../.skipped then lists: any other exit with 3 (a
@@ -186,7 +188,11 @@ if ((list)); then
   done
   for name in "${NAMED_ONLY[@]}"; do
     [[ -d packages/$name && " ${dirs[*]} " != *" packages/$name "* ]] || continue
-    echo "named only  packages/$name (stage a release with packages/$name/stage, then name it)"
+    if [[ -x packages/$name/stage ]]; then
+      echo "named only  packages/$name (stage a release with packages/$name/stage, then name it)"
+    else
+      echo "named only  packages/$name (name it to build it)"
+    fi
   done
   exit 0
 fi

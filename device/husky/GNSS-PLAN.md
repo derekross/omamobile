@@ -38,7 +38,8 @@ this one.
   compatible `brcm,bcm4775-gnss`, module `bcm4775x-gnss`.
 - [I] The chip also needs Google's `lhd` and `gpsd` and their configuration from a vendor image before it gives a
   fix. This plan touches none of that: it can show the bus, the rails and the chip's answer, not a position.
-  Stage 1's userspace check settles whether anything on the phone would open the chip.
+  Stage 1's userspace check settles whether anything on the phone would open the chip. That userspace comes from
+  `tools/extract-vendor-chroot -d husky -p gnss` with a husky factory zip, installed through `omamobile-gnss`.
 
 ## What @derekross wrote for the overlay (three optional notes and the first-boot rules, on #239)
 

@@ -21,6 +21,8 @@ install -Dm644 vendor/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf \
   "$destination/etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf"
 install -Dm644 vendor/systemd/sleep.conf.d/10-omamobile.conf \
   "$destination/usr/lib/systemd/sleep.conf.d/10-omamobile.conf"
+install -Dm755 vendor/systemd/system-sleep/omamobile-husky-nfc \
+  "$destination/usr/lib/systemd/system-sleep/omamobile-husky-nfc"
 install -Dm644 vendor/modprobe.d/omamobile-husky-clk-acpm.conf \
   "$destination/usr/lib/modprobe.d/omamobile-husky-clk-acpm.conf"
 install -Dm644 vendor/modprobe.d/omamobile-husky-display.conf \
