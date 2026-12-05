@@ -11,8 +11,16 @@ After installing package 0.1.16, a reboot left `rmtfs` and `tqftpserv`
 inactive because that package lacked the earlier local service links. Wi-Fi
 was absent 11 minutes after boot. Starting both services made `wlan0` appear
 and NetworkManager report it connected. Package 0.1.17 restores the read-only
-`rmtfs` service and `tqftpserv` to the boot target; a fresh reboot with that
-package has not yet been tested.
+`rmtfs` service and `tqftpserv` to the boot target. Installing this RAM-only
+PR package on the persistent development root also removed its local
+`omamobile-dipper-ssh-ready.service`. The next boot stayed in RAM rescue
+because the previous boot's pending marker had not been cleared. The service
+was restored under `/etc/systemd/system`, the pending marker was removed from
+the verified `userdata` root, and a forced reboot reached the installed root.
+On that reboot both firmware services were active, `wlan0` appeared and
+NetworkManager reported connected at about 99 seconds, and BlueZ listed one
+controller. This recovery is a development-root compatibility issue; the
+published package descriptor still says RAM-only.
 
 On the installed `7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty` kernel,
 QCA firmware loading completed and `/sys/class/bluetooth/hci0` existed, but
