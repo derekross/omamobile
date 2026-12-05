@@ -150,6 +150,9 @@ for panel in WifiPanel BluetoothPanel; do
   grep -c 'else root.backRequested()' "plugins/omamobile.quicksettings/$panel.qml" >/dev/null || fail "$panel: Escape goes back to quick settings"
 done
 grep -c 'Keys.onEscapePressed: root.backRequested()' plugins/omamobile.quicksettings/RecordPanel.qml >/dev/null || fail "RecordPanel: Escape goes back to quick settings"
+# The Wi-Fi page says whether its list shows its last row
+# (tools/phone-gesture-test skips 03 and 04 when it does).
+grep -c 'listAtEnd: list.visible && list.atYEnd' plugins/omamobile.quicksettings/WifiPanel.qml >/dev/null || fail "WifiPanel: wifiPanel says whether the list shows its last row"
 grep -c 'if (root.actionsOpen && root.actionPage === "pick") root.actionPage = "menu"' plugins/omamobile.switcher/Switcher.qml >/dev/null || fail "recent apps: Escape on Show with… goes back to the menu"
 hs=plugins/omamobile.home/HomeSheets.qml
 grep -c 'onPatchChanged: sheets.settingsUnsaved = HomeModel.settingsChanged(patch, config)' "$hs" >/dev/null || fail "the settings sheet knows its unsaved edits"
