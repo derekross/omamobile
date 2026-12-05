@@ -5,6 +5,17 @@ Facts only, each read off the phone. Captures remain outside the repository
 because they contain device identifiers and Wi-Fi keys; this file records only
 the facts needed for review.
 
+## 2026-12-05 — microphone capture on the installed development kernel
+
+With no playback started for this test, `arecord` captured two seconds of
+mono S16_LE at 48 kHz from `hw:0,2` (MultiMedia3) and exited successfully.
+The 96,000 samples contained 94,948 nonzero values; peak absolute value was
+3,489. Samples were counted in a pipe and discarded, with no recording saved.
+This verifies a live capture path on the local
+`7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty` kernel and package 0.1.17;
+it does not establish microphone quality, capture through PipeWire, or a
+released-kernel result.
+
 ## 2026-12-04 — WCN3990 Bluetooth address and scan
 
 After installing package 0.1.16, a reboot left `rmtfs` and `tqftpserv`
