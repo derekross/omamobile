@@ -36,7 +36,21 @@ row stays hidden today: omamobile-device-husky blacklists `max77759_charger`
 (`omamobile-max77759.conf`), so there is no `max77759-charger` power supply
 until that blacklist is lifted on a kernel with
 derekross/linux-omamobile#266.
-Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
+
+A third page, Apps, lists the apps the app drawer shows (the same desktop entries, Hidden/NoDisplay/OnlyShowIn/NotShowIn
+filters and Omarchy's `launcher.hides`), and for one app shows its package, version and installed size from pacman
+(`pacman -Qo`, `-Qi`, read-only) and an Open button (`omamobile-launch`, `gtk-launch` without it). The page runs
+`backends/apps.sh`; the list loads only when the page opens, shows the last saved list
+(`~/.cache/omamobile/apps.json`) at once and replaces it with a fresh scan at nice 10 and idle I/O. Stop for this session
+(`backends/appmgr.sh`) stops only the app's own units in `app*.slice`, in the user session. Stop on a browser also ends the web apps running in that browser's scope. Uninstalling is not
+offered yet: it comes back once the phone has a PIN prompt for admin actions. Until then the page shows the
+`sudo pacman -R` command to run from a terminal.
+With `omamobile-dozed` installed, Battery offers Unrestricted (never frozen), Optimized (frozen when the phone dozes,
+the default) and Restricted (frozen as soon as the screen is off behind a secure lock), saved in
+`~/.config/omamobile/app-policy` for the daemon to read; without it the choices are not shown.
+The hidden rules are copied from Omarchy's `shell/services/hidden-entries.sh` and `shell/services/AppLibrary.qml`
+(under `/usr/share/omarchy`); when those change, update `apps.sh` to match.
+Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management beyond Stop and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.
 

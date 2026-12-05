@@ -59,6 +59,9 @@
 # effect), and only after `packages/linux-omamobile/stage --verify` confirms
 # the staged build is a kernel-<date> tag on the published omamobile branch.
 #
+# omamobile-dozed freezes apps in the background, so it is built only when
+# named too, until it has run overnight as a package on a phone (#1025).
+#
 # A device package that ships boot files (its install reads
 # OMAMOBILE_BOOT_FILES) refuses to build without its boot-files/; before it
 # is built here, tools/stage-boot-files --check must find them matching this
@@ -73,9 +76,10 @@ source tools/lib/alarm.sh
 
 SLOW=(mesa hyprland libcamera)
 # Packed from a staged kernel build: built only when named (see above).
+# omamobile-dozed is built only when named too (see above).
 # omamobile-device-achilles6 is an experimental device whose kernel is
 # outside linux-omamobile: built only when named (#1073)
-NAMED_ONLY=(linux-omamobile omamobile-device-achilles6)
+NAMED_ONLY=(linux-omamobile omamobile-dozed omamobile-device-achilles6)
 repo=out/repo/aarch64
 # Exit 3 means exactly "built and signed everything but the skipped device
 # packages", which <repo>/../.skipped then lists: any other exit with 3 (a
