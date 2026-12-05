@@ -23,6 +23,7 @@ NANP_MCC = frozenset({
     '370', '374', '376', '534', '535', '544',
 })
 EMERGENCY_NUMBERS = frozenset({'112', '911', '000', '08', '110', '118', '119', '999'})
+NANP_VOICE_SHORT_CODES = frozenset({'211', '311', '411', '511', '611', '711', '811', '988', '*86'})
 
 
 class NumberError(ValueError):
@@ -31,19 +32,9 @@ class NumberError(ValueError):
 
 def number(value, *, voice=False, home_mcc='', emergency=()):
     value = re.sub(r'[\s().-]', '', value)
-    ext = ''
-    clir = False
     if voice:
-        split = re.fullmatch(r'([^,;]+)([,;][0-9*#,;]*)', value)
-        if split:
-            value, ext = split.groups()
-            if not any(c in '0123456789*#' for c in ext):
-                raise NumberError('Enter a valid phone number')
         if value.startswith(('*', '#')) and value.endswith('#'):
             raise NumberError('USSD codes are not supported yet')
-        if value.startswith('#31#'):
-            clir = True
-            value = value[4:]
         if value.lstrip('+') in (EMERGENCY_NUMBERS | frozenset(emergency)):
             raise NumberError('Emergency calling is not supported yet')
     if home_mcc in NANP_MCC:
@@ -52,13 +43,11 @@ def number(value, *, voice=False, home_mcc='', emergency=()):
         elif re.fullmatch(r'1[2-9][0-9]{9}', value):
             value = '+' + value
     if voice:
-        pattern = r'(?:\+[1-9][0-9]{6,19}|[0-9]{3,20})' if clir else r'(?:\+[1-9][0-9]{6,19}|[0-9]{3,20}|[*][0-9]{2,20})'
-        if not re.fullmatch(pattern, value):
+        if home_mcc in NANP_MCC and value in NANP_VOICE_SHORT_CODES:
+            return value
+        if not re.fullmatch(r'(?:\+[1-9][0-9]{6,19}|[0-9]{7,20})', value):
             raise NumberError('Enter a valid phone number')
-        result = ('#31#' if clir else '') + value + ext
-        if len(result.encode('ascii')) > 513:
-            raise NumberError('Phone number is too long')
-        return result
+        return value
     if not re.fullmatch(r'(?:\+[1-9][0-9]{6,14}|[0-9]{3,15})', value):
         raise NumberError('Enter a valid phone number')
     return value

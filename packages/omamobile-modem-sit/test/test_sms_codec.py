@@ -50,7 +50,6 @@ class CodecTests(unittest.TestCase):
         self.assertEqual(number('(202) 555-0123', voice=True, home_mcc='310'), '+12025550123')
         self.assertEqual(number('1-202-555-0123', voice=True, home_mcc='302'), '+12025550123')
         self.assertEqual(number('(202) 555-0123', home_mcc='310'), '+12025550123')
-        self.assertEqual(number('555-123-4567,,1234', voice=True, home_mcc='310'), '+15551234567,,1234')
 
         # Non-NANP or unknown home networks keep 10/11-digit local numbers intact.
         self.assertEqual(number('9876543210', voice=True, home_mcc='404'), '9876543210')
@@ -58,23 +57,13 @@ class CodecTests(unittest.TestCase):
         self.assertEqual(number('13812345678', voice=True, home_mcc='460'), '13812345678')
         self.assertEqual(number('13812345678', home_mcc=''), '13812345678')
 
-        # CLIR (#31#) works with both NANP domestic rewriting and non-NANP local numbers.
-        self.assertEqual(number('#31#(202) 555-0123', voice=True, home_mcc='310'), '#31#+12025550123')
-        self.assertEqual(number('#31#9876543210', voice=True, home_mcc='404'), '#31#9876543210')
+        # Named NANP short codes and voicemail code pass on a NANP home SIM.
+        for code in ('211', '311', '411', '511', '611', '711', '811', '988', '*86'):
+            self.assertEqual(number(code, voice=True, home_mcc='310'), code)
 
-        # Short codes, local numbers, international prefixes, star codes, and extensions.
+        # 7+ digit local numbers and international prefixes pass everywhere.
         for raw, expected in (
-            ('988', '988'),
-            ('711', '711'),
-            ('211', '211'),
-            ('311', '311'),
-            ('411', '411'),
-            ('611', '611'),
-            ('811', '811'),
-            ('*86', '*86'),
             ('555-1234', '5551234'),
-            ('555-123-4567,,1234', '5551234567,,1234'),
-            ('555-123-4567;1234', '5551234567;1234'),
             ('011 44 20 7946 0958', '011442079460958'),
             ('00 44 20 7946 0958', '00442079460958'),
             ('020 7946 0958', '02079460958'),
@@ -82,18 +71,45 @@ class CodecTests(unittest.TestCase):
             ('0412 345 678', '0412345678'),
         ):
             self.assertEqual(number(raw, voice=True), expected)
+            self.assertEqual(number(raw, voice=True, home_mcc='310'), expected)
 
         # Emergency numbers are refused with an emergency-specific message.
-        for value in ('911', '+911', '112', '+112', '999', '+999', '000', '110', '118', '119', '08',
-                      '911,,1', '#31#911', '#31#+911'):
+        for value in ('911', '+911', '112', '+112', '999', '+999', '000', '110', '118', '119', '08'):
             with self.assertRaisesRegex(ValueError, 'Emergency calling'):
                 number(value, voice=True)
+            with self.assertRaisesRegex(ValueError, 'Emergency calling'):
+                number(value, voice=True, home_mcc='310')
 
-        # USSD and malformed numbers are refused without blaming emergency calling.
-        for value in ('*123#', '#31#', '12', '+12', '+0000', '+02079460958', '#31#+***', '#31#**911',
-                      'abc', '555-123-4567,,', '١٢٣٤٥٦٧٨٩٠'):
+        # 3-to-6-digit numbers and star codes stay refused on non-NANP/unknown SIMs
+        # (including international emergency numbers like NZ 111 and India 100-102, 108),
+        # and unlisted short/star codes stay refused on NANP SIMs too.
+        for mcc, value in (
+            ('530', '111'),
+            ('404', '100'),
+            ('404', '101'),
+            ('404', '102'),
+            ('404', '108'),
+            ('404', '988'),
+            ('404', '711'),
+            ('404', '*86'),
+            ('404', '123456'),
+            ('', '988'),
+            ('', '*86'),
+            ('310', '111'),
+            ('310', '100'),
+            ('310', '123456'),
+            ('310', '*67'),
+        ):
+            with self.assertRaises(ValueError):
+                number(value, voice=True, home_mcc=mcc)
+
+        # CLIR (#31#), post-dial extensions (,/;), USSD, and malformed numbers are refused
+        # without blaming emergency calling.
+        for value in ('*123#', '#31#', '#31#(202) 555-0123', '#31#9876543210',
+                      '555-123-4567,,1234', '555-123-4567;1234', '12', '+12',
+                      '+0000', '+02079460958', 'abc', '555-123-4567,,', '١٢٣٤٥٦٧٨٩٠'):
             with self.assertRaises(ValueError) as ctx:
-                number(value, voice=True)
+                number(value, voice=True, home_mcc='310')
             self.assertNotIn('emergency', str(ctx.exception).lower())
         with self.assertRaises(ValueError):
             number('+000')

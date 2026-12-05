@@ -318,7 +318,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.service.live(), [call])
         self.assertTrue(json.loads((self.root/'active.json').read_text()))
 
-    def test_dial_supports_short_codes_extensions_and_sim_home_mcc(self):
+    def test_dial_supports_local_numbers_nanp_short_codes_and_sim_home_mcc(self):
         self.client.request.side_effect = [bytes(4), b'']
         self.service.home_mcc = '404'
         self.service.net.update(reg='roaming', plmn='310410')
@@ -327,18 +327,27 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(call['number'], '9876543210')
         self.service.calls.clear()
 
-        for raw, expected in (('988', '988'), ('*86', '*86'), ('555-123-4567,,1234', '5551234567,,1234')):
+        # Non-NANP SIM refuses 3-to-6-digit numbers and star codes (including India 100-102, 108 and NZ 111).
+        for short in ('100', '101', '102', '108', '988', '*86'):
+            with self.assertRaises(ValueError):
+                self.service.dispatch(dict(action='dial', number=short))
+        self.service.home_mcc = '530'
+        with self.assertRaises(ValueError):
+            self.service.dispatch(dict(action='dial', number='111'))
+
+        # NANP home network adds +1 to 10-digit domestic calls and allows the named NANP short codes.
+        self.service.home_mcc = '310'
+        for raw, expected in (('211', '211'), ('711', '711'), ('988', '988'), ('*86', '*86'),
+                              ('(202) 555-0123', '+12025550123')):
             self.client.request.side_effect = [bytes(4), b'']
             call = self.service.dispatch(dict(action='dial', number=raw))
             self.assertEqual(call['number'], expected)
             self.service.calls.clear()
 
-        # NANP home network adds +1 to 10-digit domestic calls.
-        self.service.home_mcc = '310'
-        self.client.request.side_effect = [bytes(4), b'']
-        call = self.service.dispatch(dict(action='dial', number='(202) 555-0123'))
-        self.assertEqual(call['number'], '+12025550123')
-        self.service.calls.clear()
+        # CLIR (#31#) and post-dial extensions (, / ;) are rejected until handled separately.
+        for unsupported in ('#31#(202) 555-0123', '555-123-4567,,1234', '555-123-4567;1234'):
+            with self.assertRaises(ValueError):
+                self.service.dispatch(dict(action='dial', number=unsupported))
 
         # When bring-up skipped GET_IMSI, sim_home_mcc() falls back to PLMN only on home registration.
         self.service.home_mcc = ''
@@ -364,13 +373,14 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(res['state'], 'sent')
 
         # Emergency numbers stay refused, and serve_one surfaces static NumberError text while hiding wire JSON errors.
-        for emc in ('911', '+911', '112', '#31#911'):
+        for emc in ('911', '+911', '112'):
             with self.assertRaises(ValueError):
                 self.service.dispatch(dict(action='dial', number=emc))
 
         for raw, expected_msg in (
             (b'{"action":"dial","number":"911"}\n', 'Emergency calling is not supported yet'),
             (b'{"action":"dial","number":"*123#"}\n', 'USSD codes are not supported yet'),
+            (b'{"action":"dial","number":"555-123-4567,,1234"}\n', 'Enter a valid phone number'),
             (b'{bad-json\n', 'Invalid or unavailable phone request'),
         ):
             mine, theirs = socket.socketpair()
