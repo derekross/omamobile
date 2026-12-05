@@ -80,10 +80,11 @@ omamobile-tpu-run model.tflite input.bin --repeat 100 --json
   the TPU runs hot (a passive trip at 90 C).
 - **Root:** these commands run as root, because they enter the TPU's chroot;
   the programs in it run as the package's system user `omamobile-tpu`
-  (sysusers.d), in a PID namespace of their own, never as a person's uid.
-  Root writes only its own folders there (`data/omamobile-tpu/cache` and
-  `selftest`), without following links, and takes the compiler's output from
-  its user's `work` folder by descriptor.
+  (sysusers.d), in a PID namespace of their own, never as a person's uid. Root writes only its own
+  folders there (`data/omamobile-tpu/cache` and `selftest`), without following
+  links, and takes the compiler's output from its user's `work` folder by
+  descriptor. A model named through a link in the chroot is refused, and one
+  in its user's folders is opened without following links.
 
 ### For your own client
 

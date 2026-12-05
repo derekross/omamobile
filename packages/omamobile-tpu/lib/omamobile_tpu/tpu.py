@@ -151,20 +151,87 @@ def open_regular(path, dir_fd=None):
     return fd
 
 
+def resolve(path, base):
+    """PATH with its links followed (as os.path.realpath), refusing any link in BASE.
+
+    BASE is the chroot (a real path). Everything in it outside root's folders
+    is the vendor user's, so a link there is theirs, and following it as root
+    could lead anywhere on the host: a model named through one is refused."""
+    parts = path.split("/") if path.startswith("/") else os.getcwd().split("/") + path.split("/")
+    todo = [part for part in reversed(parts) if part]
+    done, links = "", 0
+    while todo:
+        part = todo.pop()
+        if part == ".":
+            continue
+        if part == "..":
+            done = done.rsplit("/", 1)[0]
+            continue
+        candidate = f"{done}/{part}"
+        try:
+            st = os.lstat(candidate)
+        except FileNotFoundError:
+            done = candidate
+            continue
+        if not stat.S_ISLNK(st.st_mode):
+            done = candidate
+            continue
+        if candidate.startswith(base + "/"):
+            raise TpuError(f"{path}: {candidate} is a link in the TPU's chroot, refusing")
+        links += 1
+        if links > 40:
+            raise TpuError(f"{path}: too many links")
+        target = os.readlink(candidate)
+        if target.startswith("/"):
+            done = ""
+        todo.extend(part for part in reversed(target.split("/")) if part)
+    return done or "/"
+
+
+def open_beneath(base, inside):
+    """Open the regular file INSIDE (a path in the chroot BASE) for reading.
+
+    Every component is opened from the chroot down without following a link,
+    so a folder of the vendor user's swapped for a link after resolve() looked
+    at it is refused, not followed."""
+    parts = [part for part in inside.split("/") if part]
+    fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            try:
+                sub = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as error:
+                raise TpuError(f"{base}{inside}: {part} is not a folder (a link?), "
+                               f"refusing: {error.strerror}") from None
+            os.close(fd)
+            fd = sub
+        try:
+            return open_regular(parts[-1], dir_fd=fd)
+        except OSError as error:
+            raise TpuError(f"{base}{inside}: not a regular file (a link?), "
+                           f"refusing: {error.strerror}") from None
+    finally:
+        os.close(fd)
+
+
 def in_chroot(path, root=ROOT, suffix=None):
     """Return PATH as seen inside the chroot, copying it into the cache if needed.
 
     A file already in one of root's folders there (the cache, the self-test's)
     is used where it is; anything else is copied into the cache under its
-    SHA-256, since a file elsewhere in the chroot is the vendor user's."""
-    real = os.path.realpath(path)
+    SHA-256, since a file elsewhere in the chroot is the vendor user's. A
+    path through a link in the chroot is refused, and a file in the vendor
+    user's folders is opened from the chroot down without following links."""
     base = os.path.realpath(root).rstrip("/")
+    real = resolve(path, base)
     if real.startswith(base + "/"):
         inside = real[len(base):]
         if inside.startswith(OWN + "/") and not inside.startswith(WORK + "/"):
             os.close(own_dir(root, os.path.dirname(inside)))
             return inside
-    fd = open_regular(real)
+        fd = open_beneath(base, inside)
+    else:
+        fd = open_regular(real)
     try:
         digest = hashlib.sha256()
         while block := os.read(fd, 1 << 20):

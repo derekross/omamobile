@@ -83,6 +83,86 @@ class InChrootTest(unittest.TestCase):
         self.assertEqual((self.root / inside.lstrip("/")).read_bytes(), b"model")
         self.assertEqual(tpu.in_chroot(str(f), str(self.root)), inside)
 
+    def secret(self):
+        secret = Path(self.dir.name) / "secret"
+        secret.write_bytes(b"secret")
+        return secret
+
+    def assert_nothing_cached(self):
+        cache = self.root / tpu.CACHE.lstrip("/")
+        self.assertEqual(list(cache.iterdir()) if cache.exists() else [], [])
+
+    def test_link_in_vendor_folder_refused(self):
+        # The TPU user's link to a host file must not be copied where it can read it
+        f = self.root / "data" / "local" / "tmp" / "m.tflite"
+        f.parent.mkdir(parents=True)
+        f.symlink_to(self.secret())
+        with self.assertRaisesRegex(tpu.TpuError, "link in the TPU's chroot"):
+            tpu.in_chroot(str(f), str(self.root))
+        self.assert_nothing_cached()
+
+    def test_link_folder_in_chroot_refused(self):
+        # A folder of the TPU user's that is a link out of the chroot
+        outside = Path(self.dir.name) / "outside"
+        outside.mkdir()
+        (outside / "m.tflite").write_bytes(b"secret")
+        tmp = self.root / "data" / "local"
+        tmp.mkdir(parents=True)
+        (tmp / "tmp").symlink_to(outside)
+        with self.assertRaisesRegex(tpu.TpuError, "link in the TPU's chroot"):
+            tpu.in_chroot(str(tmp / "tmp" / "m.tflite"), str(self.root))
+        self.assert_nothing_cached()
+
+    def test_host_link_through_chroot_link_refused(self):
+        # A link of the owner's into the chroot, then the TPU user's link out
+        f = self.root / "data" / "local" / "tmp" / "m.tflite"
+        f.parent.mkdir(parents=True)
+        f.symlink_to(self.secret())
+        mine = Path(self.dir.name) / "mine.tflite"
+        mine.symlink_to(f)
+        with self.assertRaisesRegex(tpu.TpuError, "link in the TPU's chroot"):
+            tpu.in_chroot(str(mine), str(self.root))
+        self.assert_nothing_cached()
+
+    def test_folder_swapped_after_resolve_refused(self):
+        # The TPU user swaps a folder for a link between the check and the open
+        tmp = self.root / "data" / "local" / "tmp"
+        tmp.mkdir(parents=True)
+        (tmp / "m.tflite").write_bytes(b"model")
+        outside = Path(self.dir.name) / "outside"
+        outside.mkdir()
+        (outside / "m.tflite").write_bytes(b"secret")
+        resolve = tpu.resolve
+
+        def swap(path, base):
+            real = resolve(path, base)
+            (tmp / "m.tflite").unlink()
+            tmp.rmdir()
+            tmp.symlink_to(outside)
+            return real
+        with mock.patch.object(tpu, "resolve", side_effect=swap):
+            with self.assertRaisesRegex(tpu.TpuError, "refusing"):
+                tpu.in_chroot(str(tmp / "m.tflite"), str(self.root))
+        self.assert_nothing_cached()
+
+    def test_owners_links_outside_followed(self):
+        # Outside the chroot links are the owner's, followed as before
+        real = Path(self.dir.name) / "real.tflite"
+        real.write_bytes(b"model")
+        link = Path(self.dir.name) / "link.tflite"
+        link.symlink_to("real.tflite")
+        inside = tpu.in_chroot(str(link), str(self.root))
+        self.assertEqual((self.root / inside.lstrip("/")).read_bytes(), b"model")
+
+    def test_resolve_matches_realpath(self):
+        d = Path(self.dir.name)
+        (d / "a" / "b").mkdir(parents=True)
+        (d / "l").symlink_to("a/b")
+        (d / "abs").symlink_to(d / "a")
+        base = os.path.realpath(self.root)
+        for p in ["l/../b", "abs/b/./x", "a/b/../../l", "missing/x", "l"]:
+            self.assertEqual(tpu.resolve(str(d / p), base), os.path.realpath(d / p), p)
+
     def fake_compiler(self, ok):
         def fake_run(command, **kwargs):
             out = self.root / command[-1].lstrip("/")
