@@ -36,10 +36,12 @@ Item {
 
   readonly property string timeFormat: widget.config.timeFormat || HomeModel.systemTimeFormat(widget.barFormat)
 
-  // Stopped while hidden; it reads the time again when enabled.
+  // Stopped while hidden; it reads the time again when enabled, which a wake
+  // from suspend also makes it do (omamobile#1205; see ResumeWatch.qml).
+  ResumeWatch { id: resumeWatch }
   SystemClock {
     id: clock
-    enabled: widget.shown
+    enabled: widget.shown && !resumeWatch.refreshing
     precision: SystemClock.Minutes
   }
 

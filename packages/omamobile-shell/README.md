@@ -4,7 +4,7 @@ Omamobile's phone profile for Omarchy's own shell. It isn't a fork: these are or
 
 | Path | What it is |
 | --- | --- |
-| `plugins/omamobile.bar` | Phone status bar (a full `bar` plugin) |
+| `plugins/omamobile.bar` | Phone status bar (a full `bar` plugin). Its clock, quick settings' and the home screen's clock and agenda read the time again after a wake from suspend (`ResumeWatch.qml` in each plugin, the same file: Quickshell's `SystemClock` waits on a timer that stops in suspend, omamobile#1205) |
 | `plugins/omamobile.quicksettings` | Pull-down quick settings |
 | `plugins/omamobile.launcher` | Home bar: app search, app grid and a prompt to the user's Omarchy default agent; over an app, the home pill in a 44 px strip that reserves its height, so apps end above it (as on Android it is just the pill: double-tap for the keyboard, hold for the voice bar) |
 | `plugins/omamobile.switcher` | Recent apps: swipe up on the dock, or swipe up and hold on the home pill over an app; hold a card to show the app with another one, or give it its own screen again |
