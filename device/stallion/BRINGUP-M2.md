@@ -497,3 +497,14 @@ The image set of the night's entry (`7.3.0-rc6-omamobile-push1-g5b6673e9ccd9`), 
 - **The boot** [V]: `running`, no failed unit; `omamobile-fp` active 2 s after SSH came up.
 - **The lock** [V; the owner]: the Omarchy shell started at 16:50:39 and the fingerprint bridge wrote `/run/omamobile-fp-ui/state.json` at 16:50:44.86, so the lock was up before the sensor's position existed. The lock came up by itself with the keypad above the fingerprint mark and "Emergency call" below it, and the enrolled finger unlocked it.
 - **Slot B's tries:** three after the flash, one spent by this boot: two left.
+
+### 2026-12-05: the ring lock of linux-omamobile#324
+
+The boot of the 12-03 evening entry ran until the battery was flat. After charging, the next power-on booted B and spent a try. Kernel `7.3.0-rc6-omamobile-push1-g5c6df961a271`: the evening entry's tree with only linux-omamobile#324's lock added (`ring_lock` around the ring writes of the copy path and the start's requeue, 2 files). Its device tree and dtbo are byte-identical to that entry's. The owner was at the phone.
+
+- **The flash** [V]: `modules-push` while the old kernel ran, then the owner held Volume Down, `reboot-to bootloader` reached fastboot, and `bin/omamobile flash` wrote the five images and booted B. Slot B read 1 try before the flash. The modem was off for the boot.
+- **The boot** [V]: `running`, no failed unit.
+- **A direct `aplay -D hw:0,5`** [V] (a 1 s, -20 dBFS tone, with PipeWire's sink suspended), with `ring_debug`: "prepared: written 0 read 0", "started: written 96000 read 96000", "requeued: written 192000 read 96000". It exited 0. This one writes through the copy path, which takes the lock.
+- **A PipeWire stream** [V] (`pw-play`, the same tone): "started" with read equal to written, "requeued", then period interrupts every 10 ms with the read counter following. It exited 0. The first `pw-play`, a second after `aplay` closed the PCM, also exited 0 but logged nothing at the PCM; the next one, above, ran normally. Why the first did nothing isn't known.
+- **The log** [V]: no hung-task, `BUG:` or `WARNING:` line this boot. This kernel doesn't have `CONFIG_PROVE_LOCKING`, so the lock order hasn't been checked by lockdep.
+- **Slot B's tries:** three after the flash, one spent by this boot: two left.
