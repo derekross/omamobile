@@ -166,6 +166,11 @@ firstboot, stay in the initramfs rescue state with the console and USB SSH
 available where possible; do not fall through to an older root or request
 NFS. Review the watchdog and timeout behavior against the phone's measured
 `qcom_wdt` limit before the first persistent boot.
+The development initramfs records a pending boot before switching roots;
+the installed SSH-ready service clears it. The persistent device package
+must keep that service across upgrades and retain its `android-v1`,
+`INSTALL_SLOT=single`, and `UFS_RW=userdata` descriptor. A RAM-only package
+must not replace those files on an installed development root.
 
 ## 4. Gated runbook
 
@@ -266,6 +271,20 @@ reviewed complete restore or a verified reinstall. Neither has run, and this
 plan authorizes no phone operation.
 
 ## 6. Results
+
+### 2026-12-05 — package upgrade exposed the SSH guard dependency
+
+Upgrading the persistent development root to the RAM-only device package
+0.1.16 removed its local `omamobile-dipper-ssh-ready.service`; 0.1.17 did
+not restore it. The next reboot stayed in RAM rescue because the previous
+pending marker remained. From
+rescue, the verified `userdata` root was mounted, the SSH-ready unit restored
+under `/etc/systemd/system`, and the pending marker cleared. The following
+boot reached the installed root and the service cleared the new marker.
+With 0.1.17, `rmtfs` and `tqftpserv` then started at boot, Wi-Fi associated,
+and the Bluetooth controller registered. The recovery did not test a
+release-ready package or updater; it establishes the service and descriptor
+parity gate above.
 
 ### 2026-12-04 — guarded development install and recovery
 
