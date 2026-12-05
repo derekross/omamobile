@@ -51,7 +51,7 @@ grep -c 'PANEL=1080x2424 PANEL_HZ=120 PANEL_STATE="On: 1080x2424@120" LHBM_FIRST
 grep -c -- '--lhbm-first "\$LHBM_FIRST"' lib/omamobile-fp-chroot >/dev/null || fail "the runner passes the circle order"
 # Under set -u, each phone's case sets every value the spawn line uses.
 cases=$(sed -n '/^case \$DEVICE in/,/^esac/p' lib/omamobile-fp-chroot)
-for d in cheetah tegu stallion panther; do
+for d in cheetah tegu stallion panther husky; do
   DEVICE=$d TOUCH_NAME=x bash -uc "$cases"'
     [[ -n $PANEL && -n $PANEL_HZ && -n $PANEL_STATE && -n $LHBM_FIRST && -n $TOUCH_NAME ]]' ||
     fail "$d: the case leaves a panel value unset"
@@ -65,6 +65,15 @@ grep -c '\*google,gs201-panther\*) echo panther' lib/omamobile-fp-chroot >/dev/n
 DEVICE=panther bash -uc "$cases"'
   [[ $TA == g7.app && $PANEL == 1080x2400 && $PANEL_NAME == sdc-s6e3fc3-p10 && $TOUCH_NAME == "FocalTech FT3658" && $MAP_STORES == 0 ]]' ||
   fail "panther's TA, panel and touchscreen"
+# The Pixel 8 Pro: found by its board, g7.app with the Rust KeyMint, its
+# own panel and touchscreen, no mapped stores.
+grep -c '\*google,zuma-husky\*) echo husky' lib/omamobile-fp-chroot >/dev/null || fail "husky not detected"
+grep -c '^ro.hardware=husky$' lib/props-husky.conf >/dev/null || fail "props-husky.conf"
+DEVICE=husky bash -uc "$cases"'
+  [[ $TA == g7.app && $KEYMINT == *keymint-service.rust.trusty && $PANEL == 1344x2992 &&
+     $PANEL_NAME == google-hk3.20800a && $TOUCH_NAME == "SALIXP Touchscreen" && $MAP_STORES == 0 &&
+     $PANEL_HZ == 120 && $PANEL_STATE == "On: 1344x2992@120" && $LHBM_FIRST == 1 ]]' ||
+  fail "husky's TA, KeyMint, panel, rate, state line, circle order and touchscreen"
 grep -c '^ro.hardware=' lib/props.conf >/dev/null && fail "props.conf keeps a phone's ro.hardware"
 for f in lib/omamobile-tipc-probe lib/omamobile-fp-ctl; do
   python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" || fail "python: $f"
@@ -200,6 +209,7 @@ for f in usr/lib/omamobile-fp/omamobile-fp-chroot usr/lib/omamobile-fp/omamobile
          usr/lib/omamobile-fp/props-cheetah.conf usr/lib/omamobile-fp/props-tegu.conf \
          usr/lib/omamobile-fp/props-stallion.conf \
          usr/lib/omamobile-fp/props-panther.conf \
+         usr/lib/omamobile-fp/props-husky.conf \
          usr/lib/omamobile-fp/omamobile-fp-bridge usr/lib/systemd/system/omamobile-fp.service \
          usr/lib/systemd/system/fprintd.service.d/omamobile-udfps.conf; do
   [[ -e $stage/$f ]] || fail "not staged: $f"
