@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT
-// reboot-to: reboot with a reason the Pixel bootloader understands,
-// e.g. "reboot-to bootloader" lands in fastboot.
-// The kernel's syscon-reboot-mode driver stores the reason in the PMU
-// before the reset; busybox reboot can't pass one.
+// reboot-to: reboot with a reason string via LINUX_REBOOT_CMD_RESTART2
+// (busybox reboot cannot pass a reason).
+//
+// On gta7litewifi, Samsung LK repeats the last boot mode kept in the `para`
+// partition unless a kernel reboot-mode hook writes a magic word (0x1234567N:
+// 0 boot, 1 Download mode, 4 recovery) into on-chip SRAM before the warm
+// reset. Without a reboot-mode hook in the running kernel, LK ignores the
+// reason string and reboots into the previous mode.
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,16 +19,10 @@
 #define LINUX_REBOOT_CMD_RESTART2	0xA1B2C3D4
 
 /*
- * The modem's start refuses after a boot that ended with the modem up and
- * no clean stop (a hang or a reset). This restart skips systemd's shutdown,
- * so it notes the boot it ends, before rebooting: the next start then knows
- * this boot ended on purpose. Best effort: without /var/lib/omamobile (the
- * initramfs) there is no note, and the start refuses as before.
- *
- * Only a boot with the modem up writes the note: its marker (the 7 Pro's
- * modem-up, the 9a's modem-bringup-started) names this boot. A restart in
- * a later boot without the modem would otherwise replace the note, and the
- * boot that had the modem up would read as a hang at the next start.
+ * Kept for parity with the shared omamobile reboot-to helper: when a device's
+ * modem bring-up marker exists for the current boot, this writes a deliberate-
+ * restart note before bypassing systemd shutdown. gta7litewifi is Wi-Fi-only
+ * (no modem markers), so note_deliberate_restart() returns without writing.
  */
 #ifndef NOTE_DIR
 #define NOTE_DIR "/var/lib/omamobile"

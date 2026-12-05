@@ -56,23 +56,39 @@ grep -q 'SUBSYSTEM=="mmc_rpmb".*MODE="0000"' "$srule"
 grep -q 'ENV{ID_PART_ENTRY_NAME}!="userdata".*ENV{UDISKS_IGNORE}="1"' "$srule"
 grep -q 'ENV{DEVTYPE}=="host"' "$tmp/root/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
 
-# Exercise omamobile-wifi-start against a stand-in device
+# Exercise omamobile-wifi-start against stand-in device and sysfs/proc files
 wstate="$tmp/wifi-state"
 wdev="$tmp/wmtWifi"
+wlaunch="$tmp/wmt-launch"
+wcountry="$tmp/wifi-country"
 : > "$wdev"
-OMAMOBILE_WIFI_STATE="$wstate" OMAMOBILE_WIFI_DEV="$wdev" "$tmp/root/usr/bin/omamobile-wifi-start"
-[[ $(cat "$wdev") == 1 && ! -e $wstate/wifi-bringup-started ]]
+echo 0 > "$wlaunch"
+: > "$wcountry"
+OMAMOBILE_WIFI_STATE="$wstate" OMAMOBILE_WIFI_DEV="$wdev" \
+  OMAMOBILE_WMT_LAUNCH="$wlaunch" OMAMOBILE_WIFI_COUNTRY_PROC="$wcountry" \
+  OMAMOBILE_WIFI_COUNTRY=US \
+  "$tmp/root/usr/bin/omamobile-wifi-start"
+[[ $(cat "$wdev") == 1 && $(cat "$wlaunch") == 1 && $(cat "$wcountry") == US && ! -e $wstate/wifi-bringup-started ]]
 # Pre-existing marker skips bring-up and leaves device untouched
 : > "$wdev"
 echo "2026-12-03T00:00:00Z" > "$wstate/wifi-bringup-started"
-OMAMOBILE_WIFI_STATE="$wstate" OMAMOBILE_WIFI_DEV="$wdev" "$tmp/root/usr/bin/omamobile-wifi-start"
+OMAMOBILE_WIFI_STATE="$wstate" OMAMOBILE_WIFI_DEV="$wdev" \
+  OMAMOBILE_WMT_LAUNCH="$wlaunch" OMAMOBILE_WIFI_COUNTRY_PROC="$wcountry" \
+  OMAMOBILE_WIFI_COUNTRY=US \
+  "$tmp/root/usr/bin/omamobile-wifi-start"
 [[ ! -s $wdev && -e $wstate/wifi-bringup-started ]]
 # --retry clears the stale marker and brings Wi-Fi up
-OMAMOBILE_WIFI_STATE="$wstate" OMAMOBILE_WIFI_DEV="$wdev" "$tmp/root/usr/bin/omamobile-wifi-start" --retry
+OMAMOBILE_WIFI_STATE="$wstate" OMAMOBILE_WIFI_DEV="$wdev" \
+  OMAMOBILE_WMT_LAUNCH="$wlaunch" OMAMOBILE_WIFI_COUNTRY_PROC="$wcountry" \
+  OMAMOBILE_WIFI_COUNTRY=US \
+  "$tmp/root/usr/bin/omamobile-wifi-start" --retry
 [[ $(cat "$wdev") == 1 && ! -e $wstate/wifi-bringup-started ]]
 # Write failure clears the marker rather than falsely reporting a hang next boot
 if [[ -w /dev/full ]]; then
-  if OMAMOBILE_WIFI_STATE="$wstate" OMAMOBILE_WIFI_DEV=/dev/full "$tmp/root/usr/bin/omamobile-wifi-start" 2>/dev/null; then
+  if OMAMOBILE_WIFI_STATE="$wstate" OMAMOBILE_WIFI_DEV=/dev/full \
+      OMAMOBILE_WMT_LAUNCH="$wlaunch" OMAMOBILE_WIFI_COUNTRY_PROC="$wcountry" \
+      OMAMOBILE_WIFI_COUNTRY=US \
+      "$tmp/root/usr/bin/omamobile-wifi-start" 2>/dev/null; then
     echo "not ok - omamobile-wifi-start should fail on write error" >&2; exit 1
   fi
   [[ ! -e $wstate/wifi-bringup-started ]]
