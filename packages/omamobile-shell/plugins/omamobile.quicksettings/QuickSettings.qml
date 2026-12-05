@@ -558,7 +558,7 @@ Item {
   Timer {
     id: screenshotLater
     interval: 450
-    onTriggered: Quickshell.execDetached(["omarchy-capture-screenshot", "fullscreen"])
+    onTriggered: Quickshell.execDetached(["sh", root.scriptPath("screenshot.sh")])
   }
 
   // Screen recording through omamobile-screenrecord (wf-recorder; Omarchy's
