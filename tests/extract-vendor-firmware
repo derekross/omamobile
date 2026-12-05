@@ -115,7 +115,7 @@ make_vendor() {
     printf 'NVRAMRev=region-%s\n' "$g" > "$v/firmware/bcmdhd.cal_MMW"
     echo "clm $g" > "$v/firmware/bcmdhd_clm.blob_4383_a3"
     echo "txcap $g" > "$v/firmware/bcmdhd_txcap.blob_4383_a3"
-    echo "fictional BCM4383A3 REL $g" > "$v/firmware/brcm/BCM.hcd"
+    echo "fictional BCM4383A3 REL M24 AK3_COB_ePA $g" > "$v/firmware/brcm/BCM.hcd"
     echo "{\"accel\": \"$g\"}" > "$v/etc/sensors/registry/fictional_accel.json"
     return
   fi
@@ -326,7 +326,7 @@ if run "$t/akita" "$t/ext4.img" -d akita -o "$o"; then
   [[ $(find "$o/$FW" -type f | wc -l) == 5 ]] || fail "akita: no cheetah firmware stays"
   [[ $(cat "$o/$FW/brcm/brcmfmac4383-pcie.google,zuma-akita.txt") == "NVRAMRev=gen5" ]] ||
     fail "akita: the NVRAM is the chip revision's, not a region's"
-  grep -qF 'Bluetooth patch: BCM4383A3 REL gen5' "$t/log" || fail "akita: the Bluetooth patch's release is reported"
+  grep -qF 'Bluetooth patch: BCM4383A3 REL M24 AK3_COB_ePA gen5' "$t/log" || fail "akita: the Bluetooth patch's release is reported"
   pass_since "$n" "akita: a run over a cheetah generation leaves only akita's files"
 else
   cat "$t/log"; fail "akita: a run over a cheetah generation succeeds"
@@ -366,7 +366,12 @@ rm -rf "$t/husky-otherbt"; cp -r "$t/husky" "$t/husky-otherbt"; echo "BCM4389C1 
 refuses "husky: another chip's Bluetooth patch" "BCM.hcd is not a Pixel 8 Pro (G5SN_V<n>_HK3) Bluetooth patch" "$t/husky-otherbt" "$t/ext4.img" -d husky
 # akita's Bluetooth patch must be a BCM4383 A3's: the 8 Pro's is refused
 rm -rf "$t/akita-otherbt"; cp -r "$t/akita" "$t/akita-otherbt"; echo "fictional G5SN_V17_HK3 REL" > "$t/akita-otherbt/firmware/brcm/BCM.hcd"
-refuses "akita: another chip's Bluetooth patch" "BCM.hcd is not a BCM4383A3 Bluetooth patch" "$t/akita-otherbt" "$t/ext4.img" -d akita
+refuses "akita: another chip's Bluetooth patch" "BCM.hcd is not a Pixel 8a (BCM4383A3 ... AK3) Bluetooth patch" "$t/akita-otherbt" "$t/ext4.img" -d akita
+# The 9a's patch (as the tegu runs above fake it) names the same chip but
+# not the 8a's board, AK3: refused too, even with -f, which skips the
+# vendor partition's device check
+rm -rf "$t/akita-9abt"; cp -r "$t/akita" "$t/akita-9abt"; echo "fictional BCM4383A3 REL" > "$t/akita-9abt/firmware/brcm/BCM.hcd"
+refuses "akita: the 9a's Bluetooth patch, with -f" "BCM.hcd is not a Pixel 8a (BCM4383A3 ... AK3) Bluetooth patch" "$t/akita-9abt" "$t/ext4.img" -d akita -f
 # husky runs the haptics checks too: a Halo WMFW that isn't the CS40L26's is refused
 rm -rf "$t/husky-otherhap"; cp -r "$t/husky" "$t/husky-otherhap"; halo "calib fictional" > "$t/husky-otherhap/firmware/cs40l26.wmfw"
 refuses "husky: another part's haptics firmware" "cs40l26.wmfw is not a CS40L26 firmware" "$t/husky-otherhap" "$t/ext4.img" -d husky

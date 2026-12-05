@@ -1461,6 +1461,8 @@ grep -B3 'touch ~/.local/state/omarchy/toggles/omamobile-sleep$' bin/omamobile-s
    && -f $tmp/root/usr/lib/systemd/user/omamobile-portal-access.service \
    && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.access/AccessSheet.qml ]] \
   || fail "install stages the permission sheet and its portal files"
+[[ -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.quicksettings/screenshot.sh ]] \
+  || fail "install stages the Quick Settings screenshot helper"
 [[ -x $tmp/root/usr/bin/omamobile-widget && -f $tmp/root/usr/share/omamobile/shell/WIDGETS.md \
    && -f $tmp/root/usr/share/omamobile/shell/widget-template/manifest.json \
    && -f $tmp/root/usr/share/omamobile/shell/widget-examples/countdown/Widget.qml ]] \
@@ -1475,6 +1477,7 @@ OMAMOBILE_POWER_KEY_ANDROID=1 test/keys.sh || fail "omamobile-keys, with the pow
 test/home-command.sh || fail "omamobile-home"
 test/reboot-command.sh || fail "omamobile-reboot"
 bash test/dnd-state.sh || fail "the Do Not Disturb read on Omarchy 4.5 and 4.0"
+bash test/screenshot-tile.sh || fail "Quick Settings screenshot refuses dark panels"
 
 # Every surface on Back's list, and the order, in Qt.
 rc=0; out=$(python3 -B test/back-surfaces.py 2>&1) || rc=$?

@@ -137,9 +137,10 @@
 # revision or a SKU in it (its _MMW and _NA files are SKU-only), so every
 # 8a, whatever its SKU, loads these four; the CLM and TX capability blobs
 # are found the same way. The Bluetooth patch is stock's BCM.hcd ("BCM4383A3
-# REL ... AK3_COB_ePA"), the file btbcm asks for under the board name; the
-# sanity check looks for the chip, as on the 9a (the vendor partition's
-# device check keeps a 9a's patch out). The other files wait for drivers.
+# REL ... AK3_COB_ePA"), the file btbcm asks for under the board name. The
+# 9a's patch names the same chip, so the sanity check looks for the chip and
+# then the 8a's board, AK3, as husky's looks for _HK3; a 9a's patch is
+# refused even with -f. The other files wait for drivers.
 # An OTA's vendor.img (from its payload.bin) works as SOURCE.
 #
 # Output is a tree rooted at /, under usr/lib/firmware/updates (searched before
@@ -323,12 +324,14 @@ case $DEVICE_OPT in
   akita)
     # Pixel 8a: Wi-Fi (BCM4383 A3, as the Pixel 9a's, with the TX
     # capability blob brcmfmac requests on this chip) and Bluetooth (the
-    # header).
+    # header). BT_CHIP is the chip followed by the 8a's board, as the 9a's
+    # patch names the same chip.
     BOARD="google,zuma-akita"
     DEVICE="akita"
     FW_BASE="brcmfmac4383-pcie"
     WIFI_CHIP="4383a3"
-    BT_CHIP="BCM4383A3"
+    BT_CHIP="BCM4383A3 [^[]*AK3"
+    BT_NAME="Pixel 8a (BCM4383A3 ... AK3)"
     MAP=(
       "firmware/fw_bcmdhd.bin_4383_a3|brcm/$FW_BASE.$BOARD.bin"
       "firmware/bcmdhd.cal_4383_a3|brcm/$FW_BASE.$BOARD.txt"
@@ -640,7 +643,7 @@ fi
 ver= bt=""
 if [[ $DEVICE != dipper ]]; then
   ver=$(grep -ao 'Version=[0-9.]* ([^)]*)' "$brcm/$FW_BASE.$BOARD.bin" | sed -n 1p)
-  [[ -z $BT_CHIP ]] || bt=$(grep -ao "$BT_CHIP [^[]*" "$brcm/BCM.$BOARD.hcd" | sed -n 1p)
+  [[ -z $BT_CHIP ]] || bt=$(grep -ao "$BT_CHIP[^[]*" "$brcm/BCM.$BOARD.hcd" | sed -n 1p)
 fi
 (cd "$dest" && find . -type f -printf '%P\n' | LC_ALL=C sort | xargs sha256sum -- > "$new/vendor-firmware.sha256")
 # The checksum list names exactly the mapped files
