@@ -345,8 +345,8 @@ echo 0 >"$t/sys/class/backlight/panel/bl_power"
 echo true >"$t/dpms"
 shot_chord() { reset; keys power-down; keys volume-down; sleep 0.7; }
 
-shot_chord
-grep -qxF "screenshot fullscreen" "$log" || fail "screenshot chord fires when panel is lit"
+reset; keys power-down; keys volume-down
+logged "screenshot fullscreen" || fail "screenshot chord fires when panel is lit"
 
 echo false >"$t/dpms"
 shot_chord
