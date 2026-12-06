@@ -75,7 +75,9 @@ SLOW=(mesa hyprland libcamera)
 # Packed from a staged kernel build: built only when named (see above).
 # omamobile-device-achilles6 is an experimental device whose kernel is
 # outside linux-omamobile: built only when named (#1073)
-NAMED_ONLY=(linux-omamobile omamobile-device-achilles6)
+# Dipper's reviewed descriptor remains RAM-only; avoid a nightly update on
+# a phone using the unpublished persistent development descriptor and SSH guard.
+NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 omamobile-device-dipper)
 repo=out/repo/aarch64
 # Exit 3 means exactly "built and signed everything but the skipped device
 # packages", which <repo>/../.skipped then lists: any other exit with 3 (a

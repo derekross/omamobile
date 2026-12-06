@@ -10,7 +10,7 @@ The runtime and reboot watchdog timeouts are 30 seconds, below the Dipper
 
 It declares Mesa for the Freedreno graphics stack and the Qualcomm
 QRTR userspace packages needed by the WLAN and modem stacks. Their services
-are not enabled here.
+are configured below; this package enables `rmtfs` and `tqftpserv` at boot.
 
 The Dipper drivers request `a630_zap.mbn`, `ipa_fws.mbn`, `adsp.mbn`,
 `mba.mbn` and `modem.mbn` under `qcom/sdm845/Xiaomi/dipper/`, `cdsp.mdt`
@@ -41,6 +41,17 @@ address on the phone. The address is never included in this package.
 
 Dipper support remains RAM-boot only. The single `boot` partition and UFS
 storage are not written by this package.
+
+This package is built only when named explicitly in `tools/build-packages`.
+The nightly repository must not publish it while the merged descriptor is
+RAM-only: an update on the installed development root would replace its
+persistent descriptor and remove its local SSH-ready guard. See
+`device/dipper/NOTES.md` for the observed recovery.
+
+The two UCM profiles under `vendor/alsa/ucm2` were written for this Mi 8
+port from the phone's observed ALSA controls and tested capture/playback
+routes; they were not copied from another device profile. Their source is
+this package and their license is GPL-2.0-only (see `vendor/alsa/GPL-2.0`).
 
 Suspend is untested and must stay disabled while booting an NFS root, since the
 USB link carries the root filesystem.
