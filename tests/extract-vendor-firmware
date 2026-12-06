@@ -197,8 +197,8 @@ qcom/sdm845/Xiaomi/dipper/ipa_fws.mbn
 qcom/sdm845/Xiaomi/dipper/mba.mbn
 qcom/sdm845/Xiaomi/dipper/modem.b00
 qcom/sdm845/Xiaomi/dipper/modem.mbn
-qcom/sdm845/dipper/slpi.b00
-qcom/sdm845/dipper/slpi.mdt
+qcom/sdm845/Xiaomi/dipper/slpi.b00
+qcom/sdm845/Xiaomi/dipper/slpi.mbn
 qcom/venus-5.2/venus.b00
 qcom/venus-5.2/venus.mbn"
 
@@ -277,9 +277,9 @@ mv "$t/dipper-source/modem/image/slpi.mdt" "$t/slpi.mdt"
 mv "$t/dipper-source/modem/image/slpi.b00" "$t/slpi.b00"
 n=$failed
 if run "$t/dipper-source" "$t/dipper-source" -d dipper -o "$o"; then
-  without_slpi=$(printf '%s\n' "$DIPPER_FILES" | grep -v '^qcom/sdm845/dipper/slpi[.]')
+  without_slpi=$(printf '%s\n' "$DIPPER_FILES" | grep -v '^qcom/sdm845/Xiaomi/dipper/slpi[.]')
   [[ $(listed "$o") == "$without_slpi" ]] || fail "dipper: backup without SLPI has only the required files"
-  [[ ! -e $o/$FW/qcom/sdm845/dipper/slpi.mdt && ! -e $o/$FW/qcom/sdm845/dipper/slpi.b00 ]] ||
+  [[ ! -e $o/$FW/qcom/sdm845/Xiaomi/dipper/slpi.mbn && ! -e $o/$FW/qcom/sdm845/Xiaomi/dipper/slpi.b00 ]] ||
     fail "dipper: reused output drops earlier SLPI files"
   (cd "$o/$FW" && sha256sum --quiet -c "$o/vendor-firmware.sha256") || fail "dipper: checksums without SLPI match"
   pass_since "$n" "dipper: backup without optional SLPI succeeds and clears old output"

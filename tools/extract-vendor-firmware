@@ -56,7 +56,7 @@
 #   modem/image/{adsp,modem}.mdt                -> qcom/sdm845/Xiaomi/dipper/*.mbn
 #   modem/image/{adsp,modem}.bNN                -> beside the matching .mbn
 #   modem/image/cdsp.{mdt,bNN}                  -> firmware root
-#   modem/image/slpi.{mdt,bNN} (optional)       -> qcom/sdm845/dipper/
+#   modem/image/slpi.{mdt,bNN} (optional)       -> qcom/sdm845/Xiaomi/dipper/
 #   modem/image/venus.{mdt,bNN}                 -> qcom/venus-5.2/
 #   modem/image/mba.mbn                         -> qcom/sdm845/Xiaomi/dipper/mba.mbn
 #   bluetooth/image/crnv21.bin                  -> qca/Xiaomi/dipper/crnv21.bin
@@ -363,7 +363,7 @@ if [[ $DEVICE == dipper ]]; then
   [[ $dev == dipper ]] || die "vendor/build.prop identifies '${dev:-unknown}', not dipper"
   split_images=(adsp cdsp modem venus a630_zap ipa_fws)
   if [[ -f $SRC/modem/image/slpi.mdt ]]; then
-    MAP+=("modem/image/slpi.mdt|qcom/sdm845/dipper/slpi.mdt")
+    MAP+=("modem/image/slpi.mdt|qcom/sdm845/Xiaomi/dipper/slpi.mbn")
     split_images+=(slpi)
   fi
   for name in "${split_images[@]}"; do
@@ -375,7 +375,6 @@ if [[ $DEVICE == dipper ]]; then
       segments=$((segments + 1))
       case $name in
         cdsp) segment_dir= ;;
-        slpi) segment_dir=qcom/sdm845/dipper/ ;;
         venus) segment_dir=qcom/venus-5.2/ ;;
         *) segment_dir=qcom/sdm845/Xiaomi/dipper/ ;;
       esac
