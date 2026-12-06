@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT
+/*
+ * Bring-up only (USB-C-PLAN.md section 10, B5), applied after usbc-tcpm-test,
+ * usbc-role-test and usbc-hub-test: make the port dual role as stock is
+ * (try-sink, one 5 V / 900 mA source PDO) and source VBUS from the external
+ * boost through the TCPC's load switch, so an unpowered hub or a bus-powered
+ * device gets 5 V. Needs the kernel's vbus_ext_boost node and tcpci_maxim
+ * with maxim,ext-boost-load-switch (omamobile-usbc-hub).
+ */
+/dts-v1/;
+/plugin/;
+
+&{/regulator-vbus-ext-boost} {
+	status = "okay";
+};
+
+&{/soc@0/usi@10d600c0/i2c@10d60000/usb-typec@25} {
+	vbus-supply = <&vbus_ext_boost>;
+	maxim,ext-boost-load-switch;
+};
+
+&{/soc@0/usi@10d600c0/i2c@10d60000/usb-typec@25/connector} {
+	power-role = "dual";
+	try-power-role = "sink";
+	/* PDO_FIXED(5000, 900, DUAL_ROLE | USB_COMM | DATA_SWAP) */
+	source-pdos = <0x2601905a>;
+};
