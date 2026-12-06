@@ -2,6 +2,8 @@
 
 # USB-C and charging plan: r8q (Galaxy S20 FE, SM8250Q)
 
+> **Note:** Runbooks below dated before 2026-12-03 used `tools/r8q-flash-recovery`, since removed; it is not the method. Until #1241 is settled, `recovery` is written only from Download Mode by the owner (see [PORT-PLAN.md](PORT-PLAN.md) Single-Slot Safety Checklist).
+
 Status (2026-12-01): **`[usb-03]` PASSED; `[usb-04]` PASSED (Stage 12 complete — bus-powered USB-C hubs + 5 V OTG VBUS boost + `xhci-hcd` host enumeration + `ntfs3` + USB audio/Ethernet + clean automatic recovery back to peripheral mode & USB SSH `172.16.42.1`).**
 The gadget runs in fixed peripheral mode (HS-only, USB 2.0), the charger
 reports `online=1, status=Full`. `tools/usbc-deadman` refuses r8q because

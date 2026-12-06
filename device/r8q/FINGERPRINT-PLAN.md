@@ -90,7 +90,7 @@ Offline build & verification (`2026-12-01`, `7.3.0-rc6-omamobile-push1-gc2a2ab10
 
 **Prerequisites:**
 - Off-repo NV backup verified (`~/omamobile-kernel/reference-r8q/nv-backup-20261117-full/SHA256SUMS`).
-- Rollback image ready: `tools/r8q-flash-recovery --stable` (`recovery-stable-20261122.img`).
+- Rollback image ready: `recovery-stable-20261122.img` (`stable-image.conf`), flashed via Heimdall in Download Mode (see [PORT-PLAN.md](PORT-PLAN.md) Single-Slot Safety Checklist).
 
 #### Gate FP1+FP2+FP3a — Kernel drivers, read-only QSEE query & AP GPIO check (Risk: Low–Medium, Reversible, ZERO RPMB/EFS writes) — **PASSED (`2026-12-01`)**
 - Booted `7.3.0-rc6-omamobile-push1-gc2a2ab10f3e9-dirty` (`recovery-fp-test.img`, `sha256: 6f29b562...`) with `goodix_gw9558` and `qcom_qseecom_user` blacklisted via `/etc/modprobe.d/omamobile-fp-bringup.conf`: 0 failed systemd units, USB SSH `172.16.42.1` clean.
@@ -102,7 +102,7 @@ Offline build & verification (`2026-12-01`, `7.3.0-rc6-omamobile-push1-gc2a2ab10
 Runbook commands (for reference):
 1. **Flash & boot test image** (human approval required):
    - Push `~/omamobile-kernel/out-r8q-fp/modules-*.tar.zst` (`DEVICE=r8q bin/omamobile modules-push`).
-   - Flash `~/omamobile-kernel/out-r8q-fp/recovery-fp-test.img` (`usbc-otg-test` + `fingerprint-sensor` + `fingerprint-qsee`) via `tools/r8q-flash-recovery`, then `reboot-to recovery`.
+   - Flash `~/omamobile-kernel/out-r8q-fp/recovery-fp-test.img` (`usbc-otg-test` + `fingerprint-sensor` + `fingerprint-qsee`) from Download Mode with Heimdall (see [PORT-PLAN.md](PORT-PLAN.md) Single-Slot Safety Checklist).
 2. **Run read-only probe:**
    ```sh
    tools/phone-ssh 'python3 - --all' < tools/r8q-fp-probe
@@ -112,7 +112,7 @@ Runbook commands (for reference):
      - `[FP2]`: `/sys/class/backlight/*/local_hbm_mode` reads `0`, `local_hbm_max_timeout` reads `3000`, `allow_lhbm=N`.
      - `[FP3]`: `/dev/qseecom` returns `QSEOS version: 0x1402000`; `APP_LOADED_QUERY` for `securefp`/`skeymast` returns clean `ENOENT` (or loaded `app_id`); CMA `/dev/dma_heap/reserved` 4 KiB alloc succeeds; `dmesg` shows `secapp-region` notify `ret=0 res=0x0` with zero SErrors/panics.
    - **Stop condition:** Any SError, QSEE SCM error on `secapp-region` notify, or missing USB/display/Wi-Fi.
-   - **Rollback:** `tools/r8q-flash-recovery --stable` + `reboot-to recovery`.
+   - **Rollback:** restore `recovery-stable-20261122.img` (`stable-image.conf`) from Download Mode with Heimdall (see [PORT-PLAN.md](PORT-PLAN.md) Single-Slot Safety Checklist).
 3. **Optional FP1 GPIO power/reset toggle (Risk: Low):**
    ```sh
    tools/phone-ssh 'python3 - --sensor --power-cycle' < tools/r8q-fp-probe
@@ -164,11 +164,13 @@ Runbook commands (for reference):
    Omarchy lockscreen; watch `dmesg` for `goodix_gw9558` /
    `qcom_qseecom_user` errors.
 - **Stop condition:** any SError, QSEE SCM error, or missing USB/display.
-- **Rollback:** `tools/r8q-flash-recovery --stable` + reboot (human call).
+- **Rollback:** restore `recovery-stable-20261122.img` (`stable-image.conf`) from Download Mode with Heimdall (see [PORT-PLAN.md](PORT-PLAN.md) Single-Slot Safety Checklist; human call).
 
 **Gate B — package install + module push + `/dev/sda24` flash + cold boot:**
-1. `tools/r8q-flash-recovery` the fresh image (`recovery-fp-test.img`);
-   `tools/r8q-flash-recovery --stable` to roll back if it fails.
+1. Flash the fresh image (`recovery-fp-test.img`) from Download Mode with
+   Heimdall; restore `recovery-stable-20261122.img` (`stable-image.conf`) via
+   Download Mode to roll back if it fails (see [PORT-PLAN.md](PORT-PLAN.md)
+   Single-Slot Safety Checklist).
 2. Cold boot; verify `uname -r` matches the packed kernel; confirm
    `/dev/qseecom`, `/dev/goodix_fp`, `/dev/sg*` present and
    `omamobile-fp` unit active.

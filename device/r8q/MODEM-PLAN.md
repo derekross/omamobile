@@ -2,6 +2,8 @@
 
 # Modem & Cellular — Samsung Galaxy S20 FE (r8q)
 
+> **Note:** Runbooks below dated before 2026-12-03 used `tools/r8q-flash-recovery`, since removed; it is not the method. Until #1241 is settled, `recovery` is written only from Download Mode by the owner (see [PORT-PLAN.md](PORT-PLAN.md) Single-Slot Safety Checklist).
+
 **Status:** **`[mdm-05]` HARDWARE + OPT-IN PACKAGE VERIFIED (2026-11-25).** On `7.3.0-rc6-omamobile-push1-g84e3a3589fc8-dirty`, aligning `r8q` SDX55M MHI channels with stock (`EFS 10/11`, `QMI1 16/17`, `IP_CTRL 18/19` DTR, `IP_HW0 100/101` + `ER4/ER5`) plus `mhi_pci_recovery_work()` `poll_work` rescheduling, `tqftpserv` `TQFTP_QRTR_VERSION=3` serving `modem_pr` (`549_7_0.mbn`, `mcfg_hw/sw`), `rmtfs -r`, and the `r8q-sahara` EFS listener on `/dev/wwan0sahara1` keeps `SDX55M` stable in `EE: MISSION MODE` with zero `remotefs_sahara.c:850` NOC resets. SIM `PIN1` unlock, `ModemManager` detection (`/org/freedesktop/ModemManager1/Modem/0`, `registered`, `lte`, `52%`), and LTE packet data over `mhi_hwip0` (`ping 1.1.1.1` `22.0 ms`, `mux-id=0,ep-type=pcie,ep-iface-number=4`) are all verified with NV/modem partitions `ro=1`. Packaged opt-in in `omamobile-device-r8q` `0.1.38` + `tqftpserv` `1.2-2` (`omamobile-r8q-modem-{sahara,efs}.service` unenabled). Rich history: §8, §9, §10, and the `[mdm-05]` live run at the end.
 **Safety:** All NV/calibration partitions stay read-only (`ro=1`); `rmtfs -r` reads only, and EFS writeback handling stays in RAM/tmpfs; off-repo NV backup matches.
 **Last Updated:** 2026-11-25
@@ -2126,7 +2128,7 @@ nohup python3 -u /usr/local/bin/r8q-sahara --wait 240 --idle 120 \
 - **Stop condition:** the instant (~250 ms) death on a *cold* boot (kills
   the warm-cycle theory — capture dmesg + SFR and stop), any NV mismatch, or
   an unexpected oops.
-- **Rollback:** `tools/r8q-flash-recovery --stable` if modem work must stop.
+- **Rollback:** restore `recovery-stable-20261122.img` (`stable-image.conf`) from Download Mode with Heimdall if modem work must stop (see [PORT-PLAN.md](PORT-PLAN.md) Single-Slot Safety Checklist).
 
 **Run 22 results (2026-11-19, cold boot after poweroff, kernel
 `7.3.0-rc6-omamobile-push1-g238696e3884c-dirty`).**

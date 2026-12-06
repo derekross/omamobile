@@ -2,7 +2,7 @@
 
 # Omarchy Mobile — Samsung Galaxy S20 FE (`r8q`, SM-G780G) Port Plan
 
-- **Status (`2026-11-22`):** the phone runs the native UFS root on `/dev/sda36` cleanly (`omamobile-device-r8q 0.1.34-1`, `recovery-stable-20261122.img` live); run `tools/r8q-progress` for live % & atomic tasks ([`board/tasks.json`](board/tasks.json)). Details: [NOTES §40–§53](NOTES.md).
+- **Status (`2026-11-22`):** the phone runs the native UFS root on `/dev/sda36` cleanly (`omamobile-device-r8q 0.1.34-1`, `recovery-stable-20261122.img` live). Details: [NOTES §40–§53](NOTES.md).
 
 | Subsystem | State |
 | --- | --- |
@@ -18,33 +18,8 @@
 | Torch & Haptics | **Stage 9 achieved (`0.1.34-1` + `recovery-haptics.img`)** (`NOTES §53, §56`): `torch.dtso` (`gpio-leds` on `GPIO 117`/`126`) drives Flashlight tile ON/OFF; `haptics.dtso` (`max77705-haptic` + `clk-pwm` `gcc_gp2_clk_src` `clk_rcg2_gp_ops` `20 kHz` + `vreg_l10c_3p2` `3.2 V`) drives `feedbackd` vibration physically |
 | Kernel | `r8q-base-dts-fold` (`7.3.0-rc6-omamobile-push1-g4d235a595f28`) **running, pinned** in `stable-image.conf` (`f84a754a…464e`); **38 of 83** commits ahead of `omamobile` still need human `Signed-off-by:` |
 | Modem | SDX55M reached `AMSS` (`EE: MISSION MODE`, `MODEM-PLAN` §10) in rescue boot; parked in daily boot (`pcie2` disabled); next: test `modem.dtso` on native `sda36` + opt-in SIM/QMI/MBIM |
-| Way back | [`stable-image.conf`](stable-image.conf) pins `out-r8q/recovery-stable-20261122.img` (`g4d235a595f28`, `f84a754a…464e`): `tools/r8q-flash-recovery --stable` |
-- **Progress Snapshot (`2026-11-22`, `tools/r8q-progress`):** **76.9% overall (50/65 atomic tasks)** · **80.4% Hardware Stages 1–16 (45/56)** · **95.5% Daily Core Stages 1–8 (21/22)** · **55.6% Upstream & Docs (5/9)**. Run `tools/r8q-check-all --quick` for a one-shot health pass; see [board/MISSING.md](board/MISSING.md) for the exact step-by-step atomic backlog.
+| Way back | [`stable-image.conf`](stable-image.conf) pins `out-r8q/recovery-stable-20261122.img` (`g4d235a595f28`, `f84a754a…464e`): flash from Download Mode with Heimdall (see the Single-Slot Safety Checklist below) |
 - **Boot model correction (2026-11-20, owner-observed):** `sda24` is this phone's **power-on default** — a plain power-on boots our kernel; there is **no automatic fallback to LineageOS** (`sda23` contents remain untouched but unreachable by an ordinary boot). `Volume Up + Power` is not needed to boot our image; Download Mode (Volume Up + Volume Down + cable from power-off) is the always-available recovery path. Details: [NOTES §24](NOTES.md).
-
----
-
-## File Dashboard & Progress Tracker ([FILE-DASHBOARD.md](FILE-DASHBOARD.md))
-
-| File | Purpose |
-|------|--------|
-| [`tools/r8q-progress`](../../tools/r8q-progress) | CLI progress % reporter + `--live` read-only phone/worktree checker |
-| [board/tasks.json](board/tasks.json) | Single source of truth for Stages 1–16 & upstream atomic tasks |
-| [FILE-DASHBOARD.md](FILE-DASHBOARD.md) | Master dashboard — live state, file inventory, and what's missing |
-| [board/README.md](board/README.md) | Kanban board overview & summary percentages |
-| [board/SUCCESS.md](board/SUCCESS.md) | 7 verified-success cards |
-| [board/FAILED.md](board/FAILED.md) | 8 known failures with permanent rules |
-| [board/MISSING.md](board/MISSING.md) | Stage-by-stage % table + ordered atomic queue |
-
-## File-Based Porting Board ([board/](board/README.md))
-
-The porting state is also maintained as a file-based Kanban board under [`device/r8q/board/`](board/README.md):
-
-| Column | Summary | Cards |
-| --- | --- | --- |
-| **Success / Working** | [board/SUCCESS.md](board/SUCCESS.md) | [Dual-Boot RO](board/success/01-dual-boot-ufs-ro-guard.md) · [RPMh & Liveness](board/success/02-rpmh-rsc-and-liveness-net.md) · [Display / S6E3FC3](board/success/03-display-mdss-s6e3fc3.md) · [Adreno & Desktop](board/success/04-gpu-adreno650-hyprland-desktop.md) · [USB, Battery & ZRAM](board/success/05-usb-power-battery-zram.md) · [Wi-Fi, BT & Clock](board/success/06-wifi-bluetooth-and-clock.md) · [Soak, NMI & AI](board/success/07-stability-soak-nmi-and-ai.md) |
-| **Failed / Skip** | [board/FAILED.md](board/FAILED.md) | [XPU/TZ/Knox DRAM](board/failed/01-unreserved-xpu-tz-knox-dram.md) · [`s2idle`/cpuidle/PM](board/failed/02-suspend-cpuidle-dvfs-ufspm.md) · [`max77705` / unbind](board/failed/03-max77705-builtin-and-unbind.md) · [DISPCC / white flash](board/failed/04-display-protected-clocks-and-white-flash.md) · [Mesa / `vfr` / `@120`](board/failed/05-omamobile-mesa-and-hyprland-vfr.md) · [Boot/session hazards](board/failed/06-boot-and-session-hazards.md) · [`fts5cu56a` 16-byte events](board/failed/07-stmfts5-8byte-vs-samsung-16byte-events.md) · [Vulkan LLM wedge](board/failed/08-vulkan-llm-adreno-gpu-wedge.md) |
-| **Missing / Next** | [board/MISSING.md](board/MISSING.md) | Stage-by-stage completion % (`CONTRIBUTING.md` §5.4 Stages 1–16 + Upstream U1–U2) and ordered step-by-step atomic tasks (`board/tasks.json`) |
 
 ---
 
@@ -71,7 +46,7 @@ Because `r8q` has a single set of boot partitions (no `_a`/`_b` slots), it stays
 
 ## Reference Docs & Safety Rules
 
-- **Detailed Chronicles:** [NOTES.md](NOTES.md) (crash postmortems & root causes) · [RUNBOOK-DISPLAY-GPU.md](RUNBOOK-DISPLAY-GPU.md) (staged Gate A–D commands & logs) · [CRASH-DOSSIER.md](CRASH-DOSSIER.md)
+- **Detailed Chronicles:** [NOTES.md](NOTES.md) (crash postmortems & root causes)
 - **Hardware Baseline:** `SM-G780G` (`r8q`, SM8250, `msm-id=<0x164 0x20001>`, `board-id=<0x8 0x6>`), ~5.5 GiB LPDDR5, `S6E3FC3`/`AMS646YD01` (`1080x2400`), `stmfts` (`i2c5@49`), `max77705` (`i2c0`), dual `cs35l41` (`i2c11`), `sdhc_2` (`mmcblk0p1`).
 
-> **Safety Rules ([AGENTS.md](../../AGENTS.md)):** Never touch `boot`, `super`, `userdata`, bootloader, `vbmeta`, or NV partitions; ask before every flash or reboot; build in container (`tools/build-packages --local r8q`); mask all serials/MACs/IMEIs; run `tools/pr-check` and `tests/packages` before every push.
+> **Safety Rules ([AGENTS.md](../../AGENTS.md)):** Never touch `boot`, `super`, bootloader, `vbmeta`, or NV partitions; ask before every flash or reboot; build in container (`tools/build-packages --local r8q`); mask all serials/MACs/IMEIs; run `tools/pr-check` and `tests/packages` before every push.
