@@ -71,6 +71,11 @@ Item {
   }
 
   function goHome() {
+    if (!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") && Quickshell.env("SWAYSOCK")) {
+      Quickshell.execDetached(["omamobile-home"])
+      dismiss()
+      return
+    }
     Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = \"empty\" })"])
     // ...and the home screens (omamobile.home) back on their home page.
     Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.home", "goHome", ""])

@@ -34,6 +34,7 @@ Item {
       // towards the next one's.
       wait(600)
       Quickshell.executed = []
+      Quickshell.envVars = ({})
     }
 
     function calls(fragment) {
@@ -328,6 +329,14 @@ Item {
       var strip = find(harness, "keyboardStrip")
       swipeUp(strip, 60, strip.height / 2)
       compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed))
+    }
+
+    function test_swipe_on_the_pill_under_sway_uses_omamobile_home() {
+      Quickshell.envVars = ({ "SWAYSOCK": "/tmp/sway.sock" })
+      var strip = find(harness, "pillStrip")
+      swipeUp(strip, strip.width / 2, strip.height / 2)
+      compare(calls("omamobile-home"), 1, JSON.stringify(Quickshell.executed))
+      compare(calls("hl.dsp.focus"), 0, "no hyprctl under Sway")
     }
   }
 }
