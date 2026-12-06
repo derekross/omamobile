@@ -86,7 +86,11 @@ def derive(status):
         sim_object=sim == 'ready' or sim in LOCKS,
         power={'on': mm.POWER_ON, 'off': mm.POWER_LOW}.get(radio, mm.POWER_UNKNOWN),
         registration=REGISTRATION.get(reg, mm.REG_UNKNOWN),
-        access=mm.ACCESS.get(m.get('tech', ''), 0) if registered else 0,
+        # With 5G NSA the registration stays on LTE: sitd's nr (an NR carrier
+        # up) or nr_available (the LTE cell offers NSA, Android's 5G icon)
+        # adds 5GNR to the access technologies.
+        access=(mm.ACCESS.get(m.get('tech', ''), 0)
+                | (mm.ACCESS['NR'] if m.get('nr') or m.get('nr_available') else 0)) if registered else 0,
         packet=(mm.PACKET_ATTACHED if registered else
                 mm.PACKET_DETACHED if radio == 'on' and sim == 'ready' else mm.PACKET_UNKNOWN),
         plmn=m.get('plmn', '') if registered else '',

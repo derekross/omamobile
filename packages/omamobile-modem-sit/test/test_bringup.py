@@ -318,6 +318,7 @@ class OrderTests(unittest.TestCase):
                    patch.object(bringup, 'initial_attach', side_effect=note('attach')),
                    patch.object(bringup, 'provision_profiles', side_effect=note('profiles')),
                    patch.object(bringup, 'nr_mode', side_effect=note('nr')),
+                   patch.object(bringup, 'nsa_radio_on', side_effect=note('nsa')),
                    patch.object(bringup, 'data_snapshot'),
                    patch.object(bringup, 'activate', side_effect=TimeoutError('stop here'))]
         printer = patch('builtins.print')
@@ -384,6 +385,34 @@ class OrderTests(unittest.TestCase):
         order, _ = self.run_start(0, settings, registrations=(bytes([1, 0, 0, 21]),))
         self.assertEqual(order[:4], ['state', 'attach', 'profiles', 'on'])
         self.assertNotIn('nr', order)
+
+    def test_nr_nsa_sets_mode_1_then_sit_radio_power_before_registration(self):
+        settings = paths.config('/nonexistent')
+        settings['network']['apn'] = 'internet.example'
+        settings['network']['nr'] = 'nsa'
+        order, _ = self.run_start(0, settings, registrations=(bytes([1, 0, 0, 14]),))
+        self.assertEqual(order[:7], ['state', 'attach', 'profiles', 'nr', 'on', 'nsa', 'reg'])
+        # radio already on: no AT+CFUN, the SIT radio power all the same
+        order, _ = self.run_start(1, settings, registrations=(bytes([1, 0, 0, 20]),))
+        self.assertEqual(order[:6], ['state', 'attach', 'profiles', 'nr', 'nsa', 'reg'])
+        self.assertNotIn('on', order)
+
+    def test_nr_nsa_asks_for_nr_mode_1(self):
+        settings = paths.config('/nonexistent')
+        settings['network']['apn'] = 'internet.example'
+        settings['network']['nr'] = 'nsa'
+        seen = []
+        with patch.object(bringup, 'nr_mode', side_effect=lambda *a, **k: seen.append(k.get('mode'))), \
+             patch.object(bringup, 'nsa_radio_on'), patch.object(bringup, 'wait_for'), \
+             patch.object(bringup, 'radio_state', return_value=0), patch.object(bringup, 'radio'), \
+             patch.object(bringup, 'initial_attach'), patch.object(bringup, 'provision_profiles'), \
+             patch.object(bringup, 'data_snapshot'), \
+             patch.object(bringup, 'activate', side_effect=TimeoutError('stop here')), patch('builtins.print'):
+            service = Mock()
+            service.client.request.return_value = bytes([1, 0, 0, 14])
+            with self.assertRaises(TimeoutError):
+                bringup.start(service, settings)
+        self.assertEqual(seen, [1])
 
     def test_nr_off_waits_for_lte_after_the_first_registration(self):
         order, lines = self.run_start(0, registrations=(bytes(4), bytes([1, 0, 0, 21]), bytes([1, 0, 0, 14])))

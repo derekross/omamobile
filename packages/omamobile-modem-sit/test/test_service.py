@@ -272,6 +272,30 @@ class ServiceTests(unittest.TestCase):
                                  'Packet registration: not-registered (state 0), reject 0, RAT 14',
                                  'Packet registration: denied (state 3), reject 7, RAT 14'])
 
+    def test_nr_available_from_the_packet_registration(self):
+        replies = {0x0200: bytes(3), 0x0801: struct.pack('<I', 2), 0x0702: bytes(0x77 - 12)}
+        ps = bytearray(74); ps[0] = 1; ps[3] = 20; ps[0x29] = 1
+        lines = []
+        for reply in (bytes(ps), bytes(ps[:0x28]), bytes(ps[:0x29]) + b'\x00' + bytes(ps[0x2a:])):
+            replies[0x0701] = reply
+            self.client.request.side_effect = lambda ident, *a, **k: replies[ident]
+            self.service.next_poll = 0
+            with patch('builtins.print') as out:
+                self.service.poll()
+            lines += [' '.join(str(x) for x in c.args) for c in out.call_args_list
+                      if c.args and c.args[0] == 'Packet registration:']
+            if reply is replies[0x0701] and len(reply) == 74 and reply[0x29]:
+                self.assertTrue(self.service.status()['modem']['nr_available'])
+        # a short reply keeps the last reading; NR available then goes off
+        self.assertEqual(lines, ['Packet registration: home (state 1), reject 0, RAT 20, NR available',
+                                 'Packet registration: home (state 1), reject 0, RAT 20'])
+        self.assertFalse(self.service.status()['modem']['nr_available'])
+        ps[0x28] = 1; replies[0x0701] = bytes(ps)               # DCNR restricted: no 5G for this phone
+        self.service.next_poll = 0
+        with patch('builtins.print'):
+            self.service.poll()
+        self.assertFalse(self.service.status()['modem']['nr_available'])
+
     def signal_packet(self, mask, rsrp):
         payload = bytearray(2 + 0xc4)
         struct.pack_into('<H', payload, 0, mask)
@@ -395,3 +419,19 @@ class RefusedAudioTests(unittest.TestCase):
         self.assertIsNone(svc.audio)
         self.assertFalse(svc.muted)
         self.assertIn('earpiece mode off', svc.audio_error)
+
+
+class PhysicalChannelTests(unittest.TestCase):
+    def record(self, status, khz, rat, channel):
+        return bytes([status]) + struct.pack('<I', khz) + bytes([rat, 0]) + struct.pack('<I', channel) + bytes(51)
+
+    def test_lte_anchor_with_an_nr_carrier(self):
+        payload = struct.pack('<I', 2) + self.record(1, 15000, 14, 68761) + self.record(2, 100000, 21, 635712)
+        self.assertEqual(app_service.physical_channels(payload), [
+            dict(rat='LTE', channel=68761, bandwidth_mhz=15, primary=True),
+            dict(rat='NR', channel=635712, bandwidth_mhz=100, primary=False)])
+
+    def test_short_or_empty_reports(self):
+        self.assertEqual(app_service.physical_channels(b''), [])
+        self.assertEqual(app_service.physical_channels(struct.pack('<I', 3) + self.record(1, 15000, 20, 66686)),
+                         [dict(rat='LTE', channel=66686, bandwidth_mhz=15, primary=True)])
