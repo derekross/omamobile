@@ -10,7 +10,11 @@ the installed root, Hyprland, touch, display and Freedreno; later local
 tests associated Wi-Fi and played audio through the HiFi sink. The installed
 kernel and package contain local experiments not yet merged upstream. The
 published descriptor remains `BOOT_METHOD=ram-only`; this plan does not
-authorize a phone operation.
+authorize another phone operation. The phone owner authorized the development
+work and later the reboot tests, but L3 also required maintainer approval for
+the install writes. The maintainer had not given that approval for the
+December 2–3 writes and has requested no further writes while he reviews
+their retrospective [record](NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop).
 
 ## 1. Goal and constraints
 
@@ -54,7 +58,10 @@ unsuffixed write through a generic command-line partition argument.
   is not expected to start a usable system.
 - The earlier guarded rescue in `boot` was hand-flashed without a retained
   command or immediate readback hash. The maintainer accepted that historical
-  write; subsequent writes used project tools. The verified rescue image
+  write. The later development writes used the Dipper-specific writer
+  introduced at `6ae7e5c2` on `codex/dipper-root-identity`, which has not
+  been proposed upstream; the exact execution commit and post-interruption
+  `boot` command are not retained in the [write ledger](NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop). The verified rescue image
   remains on the laptop for RAM boot recovery.
 - The earlier NFS/overlay smoke did not prove a persistent install. The
   2026-12-02 installed-system smoke reached ext4 `userdata`, Hyprland, touch,
@@ -299,7 +306,7 @@ and the Bluetooth controller registered. The recovery did not test a
 release-ready package or updater; it establishes the service and descriptor
 parity gate above.
 
-### 2026-12-04 — guarded development install and recovery
+### 2026-12-02–04 — guarded development install and recovery
 
 The local fd6 image passed rootfs and installer offline checks and an
 attended fastboot dry run. Fastboot reported all 12 sparse `userdata` chunks
@@ -319,6 +326,8 @@ bound to `wlan0`. See the
 The interrupted write recovery still needs an end-to-end rerun before a
 release. These development images use privately supplied firmware and local
 kernel changes.
+The per-write ledger and its unretained fields are in
+[NOTES.md](NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop).
 
 ### 2026-12-01 — L2 stopped at the root-label gate
 
