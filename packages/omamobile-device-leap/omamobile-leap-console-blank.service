@@ -1,0 +1,16 @@
+[Unit]
+Description=Blank the leap text console after a minute
+# Before the display manager so the setting is in place before a session
+# takes the VT; it only matters while no compositor holds the screen.
+Before=display-manager.service
+ConditionPathExists=/dev/tty1
+
+[Service]
+Type=oneshot
+# CSI 9;n ] sets the VT blank timeout in minutes (console_codes(4)). The
+# blank reaches msm's fbdev, which turns the panel off; the next console
+# write or key turns it back on.
+ExecStart=/bin/sh -c 'printf "\\033[9;1]" > /dev/tty1'
+
+[Install]
+WantedBy=multi-user.target

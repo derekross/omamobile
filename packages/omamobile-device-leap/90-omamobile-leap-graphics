@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# leap: two display setups, depending on the kernel's device tree.
+#  - msm drives the panels (DSI connectors exist): one DRM device for display
+#    and GPU; Aquamarine as packaged.
+#  - simpledrm on the bootloader's buffer: Aquamarine is patched
+#    (device/bluejay/patches, built by device/leap/bringup/build-aquamarine)
+#    to accept that display-only device, and renders on the GPU's own node.
+# Rendering uses the Adreno 830 when msm has brought it up and Mesa has
+# Freedreno (Arch Linux ARM's extra/mesa; the [omamobile] Mesa does not),
+# llvmpipe otherwise. touch /etc/omamobile/leap-gpu.disable to force llvmpipe.
+leap_kms=
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  for c in /sys/class/drm/card[0-9]*-DSI-*; do
+    [ -e "$c" ] || continue
+    leap_kms=${c##*/}; leap_kms=/dev/dri/${leap_kms%%-*}
+    break 2
+  done
+  # No display subsystem in this device tree: no point waiting for DSI
+  [ "$(tr -d '\0' < /proc/device-tree/soc@0/display-subsystem@ae00000/status 2>/dev/null)" = okay ] || break
+  sleep 1
+done
+if [ -n "$leap_kms" ]; then
+  export AQ_DRM_DEVICES=$leap_kms
+else
+  export AQ_DRM_DEVICES=/dev/dri/card0
+  export AQ_SIMPLEDRM_NO_AUX_RENDERER=1
+  export LD_LIBRARY_PATH=/usr/local/lib/leap${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+fi
+unset leap_kms
+if [ ! -e /etc/omamobile/leap-gpu.disable ] && [ -c /dev/dri/renderD128 ] && [ -e /usr/lib/dri/msm_dri.so ]; then
+  export LIBGL_ALWAYS_SOFTWARE=0
+else
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export GALLIUM_DRIVER=llvmpipe
+  export QT_QUICK_BACKEND=software
+fi

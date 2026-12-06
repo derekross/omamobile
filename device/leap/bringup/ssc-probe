@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Minimal client for the Snapdragon Sensor Core (QMI service 400 over QRTR).
+
+  ssc-probe [--node N --port P] suid TYPE...
+      Look up the sensor UIDs that serve each data type. Streams nothing.
+  ssc-probe attrs TYPE
+      Look up TYPE, then request each UID's attributes. Streams nothing.
+  ssc-probe stream TYPE --seconds S [--rate HZ] [--uid N]
+      Enable one sensor for at most S seconds (hard cap 120), print its
+      events, then disable it and close the client.
+
+The protocol follows libssc (https://codeberg.org/DylanVanAssche/libssc)
+and libqmi's SSC service definition: a QMI request 0x0020 whose TLV 0x01
+carries a protobuf client request, answered by indications 0x0021/0x0022
+whose TLV 0x02 carries a protobuf client response. Every read has a
+timeout. Closing the socket ends the client on the DSP.
+"""
+import argparse
+import os
+import select
+import socket
+import struct
+import sys
+import time
+
+SSC_SERVICE = 400
+SUID_UID = (0xABABABABABABABAB, 0xABABABABABABABAB)  # (low, high)
+MSG_GET_ATTRIBUTES = 1
+MSG_DISABLE = 10
+MSG_SUID_REQUEST = 512
+MSG_ENABLE_CONTINUOUS = 513
+MSG_ENABLE_ON_CHANGE = 514
+MSG_ATTR_RESPONSE = 128
+MSG_SUID_RESPONSE = 768
+MSG_CONFIG_RESPONSE = 768
+MSG_EVENT = 1025
+MSG_EVENT_ON_CHANGE = 769
+TICKS_PER_S = 19_200_000
+ATTR_NAMES = {
+    0: "name", 1: "vendor", 2: "type", 3: "available", 4: "version",
+    5: "api", 6: "rates", 7: "resolutions", 8: "fifo_size",
+    9: "active_current", 10: "sleep_current", 11: "ranges",
+    12: "op_modes", 13: "dri", 14: "stream_sync", 15: "event_size",
+    16: "stream_type", 17: "dynamic", 18: "hw_id", 19: "rigid_body",
+    20: "placement", 21: "physical_sensor", 22: "physical_tests",
+    23: "selected_resolution", 24: "selected_range",
+    25: "low_latency_rates", 26: "passive_request",
+}
+MAX_STREAM_S = 120
+DEBUG = bool(os.environ.get("SSC_PROBE_DEBUG"))
+
+
+# --- protobuf, just enough -------------------------------------------------
+
+def varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def f_varint(field, n):
+    return varint(field << 3) + varint(n)
+
+
+def f_bytes(field, b):
+    return varint(field << 3 | 2) + varint(len(b)) + b
+
+
+def f_fixed64(field, n):
+    return varint(field << 3 | 1) + struct.pack("<Q", n)
+
+
+def f_fixed32(field, n):
+    return varint(field << 3 | 5) + struct.pack("<I", n)
+
+
+def f_float(field, x):
+    return varint(field << 3 | 5) + struct.pack("<f", x)
+
+
+def read_varint(b, i):
+    n = shift = 0
+    while True:
+        if i >= len(b):
+            raise ValueError("truncated varint")
+        c = b[i]
+        i += 1
+        n |= (c & 0x7F) << shift
+        shift += 7
+        if not c & 0x80:
+            return n, i
+
+
+def fields(b):
+    """Yield (field, wire type, value) for one protobuf message."""
+    i = 0
+    while i < len(b):
+        key, i = read_varint(b, i)
+        f, wt = key >> 3, key & 7
+        if wt == 0:
+            v, i = read_varint(b, i)
+        elif wt == 1:
+            v = b[i:i + 8]
+            i += 8
+        elif wt == 2:
+            n, i = read_varint(b, i)
+            v = b[i:i + n]
+            i += n
+        elif wt == 5:
+            v = b[i:i + 4]
+            i += 4
+        else:
+            raise ValueError(f"wire type {wt}")
+        if i > len(b):
+            raise ValueError("truncated field")
+        yield f, wt, v
+
+
+def uid_msg(low, high):
+    return f_fixed64(1, low) + f_fixed64(2, high)
+
+
+def client_request(uid, msg_id, body):
+    config = f_varint(1, 1) + f_varint(2, 0)  # APSS, wakeup
+    req = f_bytes(2, body) if body is not None else b""
+    req += f_varint(3, 0)  # not passive
+    return (f_bytes(1, uid_msg(*uid)) + f_fixed32(2, msg_id)
+            + f_bytes(3, config) + f_bytes(4, req))
+
+
+def parse_uid(b):
+    low = high = 0
+    for f, wt, v in fields(b):
+        if f == 1 and wt == 1:
+            low = struct.unpack("<Q", v)[0]
+        elif f == 2 and wt == 1:
+            high = struct.unpack("<Q", v)[0]
+    return low, high
+
+
+def parse_client_response(b):
+    """Return (uid, [(msg_id, timestamp, payload), ...])."""
+    uid, bodies = None, []
+    for f, wt, v in fields(b):
+        if f == 1 and wt == 2:
+            uid = parse_uid(v)
+        elif f == 2 and wt == 2:
+            mid = ts = 0
+            payload = b""
+            for g, wt2, w in fields(v):
+                if g == 1 and wt2 == 5:
+                    mid = struct.unpack("<I", w)[0]
+                elif g == 2 and wt2 == 1:
+                    ts = struct.unpack("<Q", w)[0]
+                elif g == 3 and wt2 == 2:
+                    payload = w
+            bodies.append((mid, ts, payload))
+    return uid, bodies
+
+
+def fmt_uid(uid):
+    return f"{uid[1]:016x}:{uid[0]:016x}"
+
+
+def attr_value(b):
+    """Decode one SscAttrValue to a Python value."""
+    out = None
+    for f, wt, v in fields(b):
+        if f == 1 and wt == 2:
+            out = [attr_value(w) for g, _, w in fields(v) if g == 1]
+        elif f == 2 and wt == 2:
+            out = v.decode(errors="replace")
+        elif f == 3 and wt == 5:
+            out = round(struct.unpack("<f", v)[0], 6)
+        elif f == 4 and wt == 1:
+            out = struct.unpack("<q", v)[0]
+        elif f == 5 and wt == 0:
+            out = bool(v)
+    return out
+
+
+def parse_attrs(b):
+    attrs = {}
+    for f, wt, v in fields(b):
+        if f != 1 or wt != 2:
+            continue
+        aid, vals = None, []
+        for g, wt2, w in fields(v):
+            if g == 1 and wt2 == 0:
+                aid = w
+            elif g == 2 and wt2 == 2:
+                vals = [attr_value(x) for h, _, x in fields(w) if h == 1]
+        attrs[aid] = vals
+    return attrs
+
+
+def decode_generic(b):
+    """Best-effort dump of an unknown event: floats for 32-bit fields."""
+    parts = []
+    try:
+        for f, wt, v in fields(b):
+            if wt == 5:
+                parts.append(f"{f}:{struct.unpack('<f', v)[0]:.3f}")
+            elif wt == 0:
+                parts.append(f"{f}:{v}")
+            elif wt == 1:
+                parts.append(f"{f}:0x{struct.unpack('<Q', v)[0]:x}")
+            elif wt == 2:
+                n = len(v) // 4
+                if n and len(v) % 4 == 0:
+                    fl = struct.unpack(f"<{n}f", v)
+                    parts.append(f"{f}:[{' '.join(f'{x:.3f}' for x in fl)}]"
+                                 f" raw={v.hex()}")
+                else:
+                    parts.append(f"{f}:{v.hex()}")
+    except ValueError as e:
+        parts.append(f"undecoded({e}) raw={b.hex()}")
+    return " ".join(parts)
+
+
+# --- QMI over QRTR -----------------------------------------------------------
+
+def lookup_service(timeout):
+    """Find service 400 through the kernel name server."""
+    s = socket.socket(socket.AF_QIPCRTR, socket.SOCK_DGRAM)
+    try:
+        node = s.getsockname()[0]
+        pkt = struct.pack("<5I", 10, SSC_SERVICE, 0, 0, 0)  # NEW_LOOKUP
+        s.sendto(pkt, (node, 0xFFFFFFFE))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            r, _, _ = select.select([s], [], [], max(0, deadline - time.monotonic()))
+            if not r:
+                break
+            data = s.recv(64)
+            cmd, svc, inst, n, p = struct.unpack("<5I", data[:20])
+            if cmd == 4 and svc == SSC_SERVICE:  # NEW_SERVER
+                return n, p
+            if cmd == 4 and svc == 0:  # end of list
+                break
+    finally:
+        s.close()
+    return None
+
+
+class Ssc:
+    def __init__(self, node, port):
+        self.sock = socket.socket(socket.AF_QIPCRTR, socket.SOCK_DGRAM)
+        self.addr = (node, port)
+        self.txn = 1
+
+    def close(self):
+        self.sock.close()
+
+    def send(self, uid, msg_id, body):
+        payload = client_request(uid, msg_id, body)
+        tlvs = struct.pack("<BH", 0x01, len(payload) + 2)
+        tlvs += struct.pack("<H", len(payload)) + payload
+        tlvs += struct.pack("<BHB", 0x10, 1, 1)  # report type: large
+        hdr = struct.pack("<BHHH", 0x00, self.txn, 0x0020, len(tlvs))
+        self.txn = (self.txn % 0xFFFF) + 1
+        if DEBUG:
+            print(f"debug: tx {self.addr} {(hdr + tlvs).hex()}", file=sys.stderr, flush=True)
+        self.sock.sendto(hdr + tlvs, self.addr)
+
+    def recv(self, timeout):
+        """Return ('resp', result, error, tlvs) or ('ind', uid, bodies) or None."""
+        r, _, _ = select.select([self.sock], [], [], timeout)
+        if not r:
+            return None
+        data, src = self.sock.recvfrom(65536)
+        if DEBUG:
+            print(f"debug: rx {src} {len(data)} {data[:96].hex()}", file=sys.stderr, flush=True)
+        if src != self.addr or len(data) < 7:
+            return ("other", src, data)
+        flags, txn, mid, length = struct.unpack("<BHHH", data[:7])
+        tlv = {}
+        i = 7
+        while i + 3 <= len(data):
+            t, n = struct.unpack("<BH", data[i:i + 3])
+            tlv[t] = data[i + 3:i + 3 + n]
+            i += 3 + n
+        if flags & 0x04 and mid in (0x21, 0x22):
+            blob = tlv.get(0x02, b"")
+            blob = blob[2:2 + struct.unpack("<H", blob[:2])[0]] if len(blob) >= 2 else b""
+            uid, bodies = parse_client_response(blob)
+            return ("ind", uid, bodies)
+        if flags & 0x02 and mid == 0x20:
+            res, err = struct.unpack("<HH", tlv.get(0x02, b"\xff\xff\xff\xff")[:4])
+            return ("resp", res, err, tlv)
+        return ("other", (flags, mid), data)
+
+    def request(self, uid, msg_id, body, timeout=5.0):
+        self.send(uid, msg_id, body)
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            m = self.recv(max(0.0, left)) if left > 0 else None
+            if m is None:
+                raise TimeoutError(f"no response to msg {msg_id}")
+            if m[0] == "resp":
+                if m[1] != 0:
+                    raise RuntimeError(f"msg {msg_id}: QMI result {m[1]} error {m[2]}")
+                return
+            if m[0] == "ind":
+                self.pending.append(m)
+
+    pending = None
+
+    def wait_for(self, want_uid, want_ids, timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            while self.pending:
+                m = self.pending.pop(0)
+                hit = [b for b in m[2] if b[0] in want_ids and (want_uid is None or m[1] == want_uid)]
+                if hit:
+                    return m[1], hit
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None, []
+            m = self.recv(left)
+            if m is None:
+                return None, []
+            if m[0] == "ind":
+                self.pending.append(m)
+
+
+def suid_lookup(c, data_type, timeout):
+    body = f_bytes(1, data_type.encode()) + f_varint(2, 0) + f_varint(3, 0)
+    c.request(SUID_UID, MSG_SUID_REQUEST, body)
+    uids = []
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        _, hits = c.wait_for(SUID_UID, {MSG_SUID_RESPONSE}, deadline - time.monotonic())
+        if not hits:
+            break
+        for _, _, payload in hits:
+            dt = None
+            got = []
+            for f, wt, v in fields(payload):
+                if f == 1 and wt == 2:
+                    dt = v.decode(errors="replace")
+                elif f == 2 and wt == 2:
+                    got.append(parse_uid(v))
+            if dt == data_type:
+                return got
+    return uids
+
+
+def get_attrs(c, uid, timeout):
+    c.request(uid, MSG_GET_ATTRIBUTES, b"")
+    _, hits = c.wait_for(uid, {MSG_ATTR_RESPONSE}, timeout)
+    return parse_attrs(hits[0][2]) if hits else None
+
+
+def show_attrs(attrs):
+    for aid in sorted(k for k in attrs if k is not None):
+        print(f"    {ATTR_NAMES.get(aid, aid)}: {attrs[aid]}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--node", type=int)
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--timeout", type=float, default=5.0)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("suid")
+    p.add_argument("types", nargs="+")
+    p = sub.add_parser("attrs")
+    p.add_argument("type")
+    p = sub.add_parser("stream")
+    p.add_argument("type")
+    p.add_argument("--seconds", type=float, required=True)
+    p.add_argument("--rate", type=float, default=0.0)
+    p.add_argument("--uid", type=int, default=0, help="index into the lookup result")
+    a = ap.parse_args()
+
+    if a.node is None or a.port is None:
+        found = lookup_service(a.timeout)
+        if not found:
+            sys.exit("ssc-probe: service 400 not advertised")
+        a.node, a.port = found
+    print(f"service 400 at node {a.node} port {a.port}", flush=True)
+
+    c = Ssc(a.node, a.port)
+    c.pending = []
+    try:
+        if a.cmd == "suid":
+            for t in a.types:
+                uids = suid_lookup(c, t, a.timeout)
+                print(f"{t}: {len(uids)} uid(s) {' '.join(fmt_uid(u) for u in uids)}", flush=True)
+            return
+        uids = suid_lookup(c, a.type, a.timeout)
+        print(f"{a.type}: {len(uids)} uid(s)", flush=True)
+        if not uids:
+            sys.exit(1)
+        if a.cmd == "attrs":
+            for u in uids:
+                print(f"  {fmt_uid(u)}")
+                attrs = get_attrs(c, u, a.timeout)
+                if attrs is None:
+                    print("    (no attribute response)")
+                else:
+                    show_attrs(attrs)
+            return
+        # stream
+        seconds = min(a.seconds, MAX_STREAM_S)
+        u = uids[a.uid]
+        attrs = get_attrs(c, u, a.timeout) or {}
+        stype = (attrs.get(16) or [0])[0]
+        rate = a.rate
+        if rate <= 0 and attrs.get(6):
+            rate = min(x for x in attrs[6] if isinstance(x, float) and x > 0) if any(
+                isinstance(x, float) and x > 0 for x in attrs[6]) else 0.0
+        name = (attrs.get(0) or ["?"])[0]
+        print(f"  {fmt_uid(u)} name={name} stream_type={stype} rate={rate}", flush=True)
+        if stype == 1 or rate <= 0:
+            c.request(u, MSG_ENABLE_ON_CHANGE, b"")
+        else:
+            c.request(u, MSG_ENABLE_CONTINUOUS, f_float(1, rate))
+        t_end = time.monotonic() + seconds
+        try:
+            while time.monotonic() < t_end:
+                uid, hits = c.wait_for(u, {MSG_EVENT, MSG_EVENT_ON_CHANGE, MSG_CONFIG_RESPONSE},
+                                       t_end - time.monotonic())
+                for mid, ts, payload in hits:
+                    tag = "config" if mid == MSG_CONFIG_RESPONSE else "event"
+                    print(f"{time.time():.3f} dsp={ts / TICKS_PER_S:.3f} {tag} {mid} "
+                          f"{decode_generic(payload)}", flush=True)
+        finally:
+            try:
+                c.request(u, MSG_DISABLE, b"", timeout=2.0)
+                print("disabled", flush=True)
+            except Exception as e:  # the close below still ends the client
+                print(f"disable: {e}", flush=True)
+    finally:
+        c.close()
+
+
+if __name__ == "__main__":
+    main()

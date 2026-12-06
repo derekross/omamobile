@@ -1,0 +1,54 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Build Aquamarine 0.16.0 with device/bluejay/patches/
+# aquamarine-simpledrm-no-aux-renderer.patch and install it on the phone as
+# /usr/local/lib/leap/libaquamarine.so.15, where the session's
+# LD_LIBRARY_PATH (90-omamobile-leap-graphics) finds it. Hyprland cannot
+# render on leap's display-only simpledrm without it.
+#
+#   device/leap/bringup/build-aquamarine        phone at root@${LEAP_SSH_HOST:-172.16.42.1}
+#
+# The protocol sources are generated in the Arch Linux ARM build container
+# (hyprwayland-scanner is not on the phone); the C++ is compiled on the
+# phone itself, because g++ under qemu-user segfaults on DRM.cpp.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)"
+VER=0.16.0
+SUM=${AQUAMARINE_SHA256:-}
+WORK=${WORK:-$HOME/android/work-leap/aq}
+IMAGE=${ALARM_IMAGE:-$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 '^omamobile-alarm-build:')}
+ssh=(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o LogLevel=ERROR root@${LEAP_SSH_HOST:-172.16.42.1})
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+[[ -n $IMAGE ]] || die "no omamobile-alarm-build image: run tools/build-packages once"
+
+rm -rf "$WORK" && mkdir -p "$WORK" && cd "$WORK"
+curl -fsSL -o aq.tar.gz "https://github.com/hyprwm/aquamarine/archive/refs/tags/v$VER.tar.gz"
+[[ -z $SUM ]] || echo "$SUM  aq.tar.gz" | sha256sum -c --quiet || die "checksum mismatch"
+tar xzf aq.tar.gz
+patch -d "aquamarine-$VER" -p1 < "$ROOT/device/bluejay/patches/aquamarine-simpledrm-no-aux-renderer.patch"
+
+# Generated protocol sources, hwdata.hpp and the pixman headers
+docker run --rm --platform linux/arm64 -v "$WORK:/work" "$IMAGE" bash -c "
+  set -e
+  pacman -Sy --noconfirm --needed cmake ninja pkgconf hyprutils hyprwayland-scanner libinput \
+    libdisplay-info hwdata wayland wayland-protocols pixman libdrm mesa seatd >/dev/null
+  cd /work/aquamarine-$VER
+  cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
+  ninja -C build -t targets all | sed -n 's/^\(protocols\/[^:]*\.cpp\):.*/\1/p' | sort -u |
+    (cd build && xargs -r ninja) >/dev/null || true
+  ls protocols/*.cpp build/hwdata.hpp >/dev/null
+  mkdir -p /work/pixman-inc && cp -a /usr/include/pixman-1/. /work/pixman-inc/
+"
+tar czf - --exclude="aquamarine-$VER/build/CMakeFiles" "aquamarine-$VER" pixman-inc |
+  "${ssh[@]}" 'rm -rf /root/aq && mkdir -p /root/aq && tar xzf - -C /root/aq 2>/dev/null'
+"${ssh[@]}" "set -e; cd /root/aq/aquamarine-$VER; mkdir -p obj
+  find src protocols -name '*.cpp' | xargs -P 8 -I{} sh -c 'g++ -O2 -DNDEBUG -std=gnu++23 -fPIC \
+    -DAQUAMARINE_HAS_LIBINPUT_PLUGINS -DAQUAMARINE_VERSION=\\\"$VER\\\" -Daquamarine_EXPORTS \
+    -I./include -I./src -I./src/include -I./protocols -I./build -isystem /root/aq/pixman-inc \
+    -isystem /usr/include/libdrm -c {} -o obj/\$(echo {} | tr / _).o 2>>obj/err.log'
+  g++ -shared -Wl,-soname,libaquamarine.so.15 -o libaquamarine.so.$VER obj/*.o -lEGL -lGLESv2 -lseat \
+    -linput -lwayland-client -lm -lhyprutils -lpixman-1 -ldrm -lgbm -ludev -ldisplay-info
+  install -Dm755 libaquamarine.so.$VER /usr/local/lib/leap/libaquamarine.so.$VER
+  ln -sf libaquamarine.so.$VER /usr/local/lib/leap/libaquamarine.so.15
+  ls -l /usr/local/lib/leap/"
+echo "installed; restart the session: systemctl restart sddm"

@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Load msm with separate_gpu_kms set from the device tree: 0 when the display
+# subsystem is enabled, 1 when only the GPU is (leap-display.conf).
+status=/proc/device-tree/soc@0/display-subsystem@ae00000/status
+sep=1
+if [ -r "$status" ] && [ "$(tr -d '\0' < "$status")" = okay ]; then
+	sep=0
+fi
+exec /usr/bin/modprobe --ignore-install msm separate_gpu_kms=$sep "$@"

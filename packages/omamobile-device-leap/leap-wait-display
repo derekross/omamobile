@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# leap: hold the display manager back until the display handover is over.
+#
+# With the display subsystem enabled, simpledrm shows the bootloader's splash
+# first and msm takes over a second or two later. udev then processes the
+# removal of simpledrm's card and the arrival of msm's; if the removal is
+# handled first, logind briefly reports seat0 as unable to do graphics, and
+# sddm reacts by stopping the session it has just started (it sends its own
+# helper SIGTERM and SIGKILL), leaving the session "closing" and Hyprland
+# unable to light the panels after the first blank. Seen on most boots on
+# 2026-11-18/19 (device/leap/NOTES.md). Wait for: a DSI connector, no
+# simpledrm card, udev idle, and seat0 able to do graphics. Gives up after
+# 30 s and lets sddm start anyway.
+status=/proc/device-tree/soc@0/display-subsystem@ae00000/status
+[ -r "$status" ] && [ "$(tr -d '\0' < "$status")" = okay ] || exit 0
+
+i=0
+while [ $i -lt 60 ]; do
+	dsi=no; splash=no
+	for c in /sys/class/drm/card[0-9]*-DSI-*; do [ -e "$c" ] && dsi=yes && break; done
+	for d in /sys/class/drm/card[0-9]*; do
+		case "$d" in *-*) continue ;; esac
+		[ "$(basename "$(readlink -f "$d/device/driver" 2>/dev/null)")" = simple-framebuffer ] && splash=yes
+	done
+	if [ $dsi = yes ] && [ $splash = no ]; then
+		udevadm settle --timeout=10
+		[ "$(loginctl show-seat seat0 -p CanGraphical --value 2>/dev/null)" = yes ] && exit 0
+	fi
+	sleep 0.5
+	i=$((i + 1))
+done
+echo "leap-wait-display: display handover not finished after 30 s, starting anyway" >&2
+exit 0

@@ -1,0 +1,76 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Bring a running leap (root@${LEAP_SSH_HOST:-172.16.42.1} over USB) from a fresh root image
+# to the state the notes describe. Each step is safe to repeat.
+#
+#   device/leap/bringup/provision MODEM_IMAGE
+#
+#   1. kernel modules for the kernel in KERNEL_OUT (they must match the
+#      chain image's release, or nothing loads: no touch, no GPU, no Wi-Fi)
+#   2. the phone's own firmware from MODEM_IMAGE (bringup/install-firmware)
+#   3. the newest omamobile-device-leap from out/leap/repo
+#   4. Arch Linux ARM's Mesa with Freedreno (the [omamobile] Mesa has none),
+#      over a SOCKS tunnel through this computer
+#   5. the patched Aquamarine, if /usr/local/lib/leap has none
+#
+# MODEM_IMAGE is the ext2 image of modem_a from the partition backup.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+KERNEL_OUT="${KERNEL_OUT:-$HOME/omamobile-kernel/out-leap-haptics}"
+img=${1:?usage: provision MODEM_IMAGE}
+opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o ServerAliveInterval=10 -o LogLevel=ERROR)
+ssh=(ssh "${opts[@]}" root@${LEAP_SSH_HOST:-172.16.42.1})
+say() { printf '\e[1m==> %s\e[0m\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+"${ssh[@]}" true || die "no phone at root@${LEAP_SSH_HOST:-172.16.42.1}"
+[[ $("${ssh[@]}" 'tr "\0" "\n" < /proc/device-tree/compatible | head -n 1') == motorola,leap ]] || die "that is not leap"
+
+say "1. kernel modules"
+rel=$(cat "$KERNEL_OUT/include/config/kernel.release")
+tarball=$KERNEL_OUT/modules-$rel.tar.zst
+[[ -f $tarball ]] || die "no $tarball (DEVICE=leap bin/omamobile modules)"
+sum=$(sha256sum < "$tarball" | cut -d' ' -f1)
+"${ssh[@]}" "set -e; cat > /tmp/mods.tar.zst; echo '$sum  /tmp/mods.tar.zst' | sha256sum -c --quiet
+  zstd -dc /tmp/mods.tar.zst | tar -C /usr/lib/modules -xf -; depmod '$rel'; rm /tmp/mods.tar.zst; sync" < "$tarball"
+echo "installed for $rel (the phone runs $("${ssh[@]}" uname -r))"
+
+say "2. firmware"
+"$HERE/install-firmware" "$img"
+
+say "3. device package"
+# The image's [omamobile] index is signed with the local build key, which a
+# fresh phone does not know: pacman refuses every transaction until it does.
+if [[ -f $ROOT/keys/leap/public.asc ]]; then
+  fp=$(head -1 "$ROOT/keys/leap/fingerprint")
+  "${ssh[@]}" "cat > /tmp/leap.asc; pacman-key --add /tmp/leap.asc >/dev/null 2>&1; pacman-key --lsign-key $fp >/dev/null 2>&1" < "$ROOT/keys/leap/public.asc"
+fi
+pkg=$(ls -t "$ROOT"/out/leap/repo/aarch64/omamobile-device-leap-*.pkg.tar.zst 2>/dev/null | head -1)
+if [[ -n $pkg ]]; then
+  "${ssh[@]}" 'cat > /tmp/leap.pkg.tar.zst && pacman -U --noconfirm /tmp/leap.pkg.tar.zst 2>&1 | grep -E "upgrading|installing|reinstalling|error" ; rm -f /tmp/leap.pkg.tar.zst
+    systemctl daemon-reload; systemctl enable --now omamobile-leap-guard >/dev/null 2>&1; systemctl restart omamobile-leap-guard' < "$pkg"
+else
+  echo "no package in out/leap/repo: tools/build-packages --local leap packages/omamobile-device-leap"
+fi
+
+say "4. Mesa with Freedreno"
+if "${ssh[@]}" 'test -e /usr/lib/dri/msm_dri.so'; then
+  echo "already there"
+else
+  ssh "${opts[@]}" -N -R 1080 -o ExitOnForwardFailure=yes "root@${LEAP_SSH_HOST:-172.16.42.1}" &
+  tunnel=$!
+  trap 'kill "$tunnel" 2>/dev/null || true' EXIT
+  sleep 3
+  "${ssh[@]}" 'export ALL_PROXY=socks5h://127.0.0.1:1080
+    pacman -Sy >/dev/null 2>&1; pacman -S --noconfirm extra/mesa extra/vulkan-freedreno 2>&1 | grep -E "upgrading|installing|error"
+    test -e /usr/lib/dri/msm_dri.so'
+fi
+
+say "5. patched Aquamarine"
+if "${ssh[@]}" 'test -e /usr/local/lib/leap/libaquamarine.so.15'; then
+  echo "already there"
+else
+  "$HERE/build-aquamarine"
+fi
+
+say "done: reboot the phone (reboot bootloader, then device/leap/bringup/boot)"

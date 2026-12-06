@@ -1,0 +1,255 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# stock-access: take leap to stock Android for app testing and back again,
+# with the Linux root restored exactly (device/leap/STOCK-ACCESS-PLAN.md).
+#
+#   stock-access [--dry-run] backup [DIR]
+#       Linux running: stop the session, stream the whole root to DIR on
+#       this computer (default ~/android/reference/leap-root-YYYYMMDD-HHMM),
+#       verify it, start the session again. Reads from the phone only.
+#   stock-access [--dry-run] to-stock [--backup DIR]
+#       Linux running, a verified backup from the last 24 h: send the phone
+#       to the bootloader and print the bootloader erases for the owner.
+#   stock-access [--dry-run] to-linux [--backup DIR] [--image IMG] [--erased leap]
+#       Phone in the bootloader after the owner's erases: RAM boot IMG,
+#       make the root in the initramfs and restore DIR into it, boot it,
+#       re-apply capabilities and ACLs, check the NV partitions.
+#   stock-access status
+#       Read-only: where the phone is, and the newest backups.
+#
+# This script never writes through fastboot: the bootloader erases of
+# userdata and metadata are printed for the owner to type (AGENTS.md §1:
+# metadata is not ours, and an unsuffixed fastboot write of userdata goes
+# through tools/install-phone only). Linux writes userdata only from the
+# RAM-booted initramfs, whose storage guard leaves every other partition
+# read-only; the restore checks that first.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+REF="$HOME/android/reference"
+IMAGE_DEFAULT="$HOME/omamobile-kernel/out-leap-haptics/chain-leap/images/boot-chain.img"
+HOST=172.16.42.1
+dry=0
+
+say() { printf '\e[1m==> %s\e[0m\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+die() { printf '\e[31mstock-access:\e[0m %s\n' "$*" >&2; exit 1; }
+# Plain ssh for the initramfs (no host key to trust: it changes per image);
+# tools/phone-ssh for the Arch root.
+issh() { ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o ConnectTimeout=5 -o ServerAliveInterval=10 -o LogLevel=ERROR "root@$HOST" "$@"; }
+pssh() { OMAMOBILE_SSH_CONFIG=/dev/null "$ROOT/tools/phone-ssh" --fresh "$@"; }
+run() { if ((dry)); then note "(dry run) $*"; else "$@"; fi; }
+
+newest_backup() {
+  local d
+  d=$(ls -1d "$REF"/leap-root-* 2>/dev/null | sort | tail -1)
+  [[ -n $d ]] && printf '%s\n' "$d"
+}
+
+# A backup is usable when its manifest says verified and its archive still
+# matches the recorded sha256.
+check_backup() {
+  local dir=$1 sum
+  [[ -f $dir/MANIFEST && -f $dir/root.tar.zst ]] || die "$dir is not a stock-access backup"
+  grep -qx 'verified: yes' "$dir/MANIFEST" || die "$dir was not verified"
+  sum=$(sed -n 's/^sha256: //p' "$dir/MANIFEST")
+  say "Checking $dir/root.tar.zst against its manifest"
+  [[ $(sha256sum < "$dir/root.tar.zst" | cut -d' ' -f1) == "$sum" ]] || die "$dir/root.tar.zst does not match its manifest"
+}
+
+# The phone in its Arch root: leap, booted from userdata.
+check_arch() {
+  local out
+  out=$(pssh 'tr "\0" "\n" < /proc/device-tree/compatible | head -1; findmnt -no SOURCE,FSTYPE /; cat /proc/sys/kernel/random/boot_id') \
+    || die "no phone over SSH at $HOST"
+  [[ $(sed -n 1p <<<"$out") == motorola,leap ]] || die "the phone over SSH is not leap"
+  [[ $(sed -n 2p <<<"$out") =~ ^/dev/sd[a-z][0-9]+\ ext4$ ]] || die "the phone is not running its Arch root"
+  sed -n 3p <<<"$out"
+}
+
+check_fastboot() {
+  [[ $(fastboot devices | wc -l) == 1 ]] || die "need exactly one phone in fastboot"
+  [[ $(timeout 5 fastboot getvar product 2>&1 | sed -n 's/^product: *//p') == leap ]] || die "the phone in fastboot is not leap"
+}
+
+wait_fastboot() {
+
+  for _ in $(seq 60); do [[ $(fastboot devices | wc -l) == 1 ]] && return 0; sleep 2; done
+  die "no fastboot device after 120 s"
+}
+
+# Wait for SSH; prints "arch" or "initramfs" (no systemd on the root).
+wait_ssh() {
+  local t0=$SECONDS out
+  while ((SECONDS - t0 < 180)); do
+    if out=$(issh 'if [ -x /usr/lib/systemd/systemd ] && [ "$(findmnt -no FSTYPE / 2>/dev/null)" = ext4 ]; then echo arch; else echo initramfs; fi' 2>/dev/null); then
+      echo "$out"; return 0
+    fi
+    sleep 2
+  done
+  die "no SSH within 180 s"
+}
+
+cmd_status() {
+  local b
+  if pssh true 2>/dev/null; then
+    say "Phone: Linux over SSH"; pssh 'uname -r; uptime'
+  elif issh true 2>/dev/null; then
+    say "Phone: SSH answers (initramfs?)"
+  elif [[ $(fastboot devices | wc -l) == 1 ]]; then
+    say "Phone: fastboot"
+  else
+    say "Phone: not reachable (stock Android, off, or no cable)"
+  fi
+  b=$(newest_backup || true)
+  say "Newest root backup: ${b:-none}"
+  [[ -n $b ]] && sed 's/^/    /' "$b/MANIFEST"
+  say "NV backups:"; ls -1d "$REF"/leap-nv-* 2>/dev/null | sed 's/^/    /' || true
+}
+
+cmd_backup() {
+  local dir=${1:-$REF/leap-root-$(date +%Y%m%d-%H%M)} boot entries sum
+  [[ ! -e $dir ]] || die "$dir exists"
+  boot=$(check_arch)
+  say "Backing up the Linux root (boot $boot) into $dir"
+  note "This stops the phone's session (the screen goes to the console) until the backup is done."
+  if ((dry)); then
+    pssh 'du -sh --one-file-system / 2>/dev/null | cut -f1' | sed 's/^/    (dry run) root size: /'
+    note "(dry run) would stop display-manager, stream tar | zstd, verify, start display-manager"
+    return 0
+  fi
+  mkdir -p "$(dirname "$dir")" && mkdir -m 0700 "$dir"
+  pssh 'systemctl stop display-manager' || die "could not stop the session"
+  trap 'pssh "systemctl start display-manager" >/dev/null 2>&1 || true' EXIT
+  pssh 'sync'
+  say "Lists: file capabilities, ACLs, packages"
+  pssh 'getcap -r /usr /opt /etc /var 2>/dev/null' > "$dir/capabilities.txt" || true
+  pssh 'cd / && getfacl -R -s -p --one-file-system . 2>/dev/null' > "$dir/acls.txt" || true
+  pssh 'pacman -Q' > "$dir/packages.txt"
+  say "Streaming the root (about 10 GB; several minutes)"
+  # GNU tar on the phone; numeric owners and no xattrs, so busybox tar in
+  # the initramfs restores it as written (capabilities and ACLs are the
+  # lists above). The other mounts (/proc, /sys, /dev, /run, /tmp) are
+  # left out by --one-file-system; the package cache is not needed.
+  pssh 'cd / && tar --one-file-system --numeric-owner --no-xattrs --no-acls --exclude=./var/cache/pacman/pkg -cpf - . | zstd -T0 -3 -q' \
+    > "$dir/root.tar.zst"
+  say "Verifying the archive"
+  entries=$(zstd -dc "$dir/root.tar.zst" | tar -tf - | wc -l)
+  ((entries > 100000)) || die "only $entries entries in the archive; something went wrong"
+  sum=$(sha256sum < "$dir/root.tar.zst" | cut -d' ' -f1)
+  {
+    echo "device: leap"
+    echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "kernel: $(pssh 'uname -r')"
+    echo "boot: $boot"
+    echo "entries: $entries"
+    echo "bytes: $(stat -c %s "$dir/root.tar.zst")"
+    echo "capabilities: $(wc -l < "$dir/capabilities.txt")"
+    echo "sha256: $sum"
+    echo "verified: yes"
+  } > "$dir/MANIFEST"
+  pssh 'systemctl start display-manager' && trap - EXIT
+  say "Done: $dir ($entries entries); the session is back"
+}
+
+cmd_to_stock() {
+  local dir="" age
+  while (($#)); do case $1 in --backup) dir=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
+  dir=${dir:-$(newest_backup || true)}
+  [[ -n $dir ]] || die "no backup: run stock-access backup first"
+  check_backup "$dir"
+  age=$(( $(date +%s) - $(stat -c %Y "$dir/MANIFEST") ))
+  ((age < 86400)) || die "$dir is older than 24 h: take a new backup first"
+  check_arch >/dev/null
+  say "NV partitions against the newest NV backup"
+  local nv; nv=$(ls -1d "$REF"/leap-nv-* 2>/dev/null | sort | tail -1)
+  [[ -n $nv ]] || die "no NV backup in $REF (tools/nv-backup -d leap DIR)"
+  run env OMAMOBILE_SSH_CONFIG=/dev/null "$ROOT/tools/nv-backup" -d leap --check "$nv"
+  say "Sending the phone to the bootloader"
+  run pssh 'systemd-run --quiet --unit=stock-access-reboot --on-active=2s /usr/local/bin/reboot-to bootloader'
+  ((dry)) || { wait_fastboot; check_fastboot; }
+  cat <<EOF
+
+  The phone is in the bootloader. Type these yourself, in this order:
+
+      fastboot erase userdata
+      fastboot erase metadata
+      fastboot reboot
+
+  Stock Android then starts fresh (sign-in, apps). To come back:
+  boot to the bootloader (adb reboot bootloader, or Volume Down + Power),
+  erase both again, then run: $0 to-linux --backup $dir
+
+EOF
+}
+
+cmd_to_linux() {
+  local dir="" image=$IMAGE_DEFAULT where open blank answer=""
+  while (($#)); do
+    case $1 in
+      --backup) dir=$2; shift 2 ;;
+      --image) image=$2; shift 2 ;;
+      --erased) answer=$2; shift 2 ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  dir=${dir:-$(newest_backup || true)}
+  [[ -n $dir ]] || die "no backup"
+  check_backup "$dir"
+  [[ -f $image ]] || die "no image $image"
+  ((dry)) || check_fastboot
+  cat <<EOF
+
+  Before this step, in the bootloader, you have typed:
+      fastboot erase userdata
+      fastboot erase metadata
+  This step makes the Linux root on userdata and restores $dir into it.
+EOF
+  if ((!dry)); then
+    [[ -n $answer ]] || read -r -p "  Type leap when both erases are done: " answer
+    [[ $answer == leap ]] || die "stopped"
+  fi
+  say "RAM boot $image"
+  run "$ROOT/device/leap/bringup/boot" "$image"
+  ((dry)) && { note "(dry run) would wait for the initramfs, mkfs, restore, boot, fix up"; return 0; }
+  where=$(wait_ssh)
+  [[ $where == initramfs ]] || die "the phone booted an Arch root: userdata was not erased? Nothing written."
+  say "Initramfs: checking the storage guard and that userdata is blank"
+  open=$(issh 'for b in /sys/block/sd*/sd*; do [ "$(cat $b/ro)" = 0 ] && sed -n s/PARTNAME=//p $b/uevent; done' | tr '\n' ' ')
+  [[ $open == "userdata " ]] || die "writable partitions are [$open], not only userdata: stopping"
+  blank=$(issh 'd=/dev/$(grep -lx PARTNAME=userdata /sys/class/block/*/uevent | sed "s|/sys/class/block/||;s|/uevent||"); blkid "$d" >/dev/null 2>&1 && echo has-fs || echo blank')
+  [[ $blank == blank ]] || die "userdata still holds a filesystem: erase it in the bootloader first. Nothing written."
+  say "mkfs.ext4 omamobile-root on userdata"
+  issh 'set -e; d=/dev/$(grep -lx PARTNAME=userdata /sys/class/block/*/uevent | sed "s|/sys/class/block/||;s|/uevent||"); mkfs.ext4 -q -L omamobile-root "$d"; mkdir -p /mnt/r; mount -t ext4 "$d" /mnt/r'
+  say "Restoring $(sed -n 's/^entries: //p' "$dir/MANIFEST") entries (several minutes)"
+  zstd -dc "$dir/root.tar.zst" | issh 'tar -C /mnt/r -xpf -'
+  issh 'set -e; for p in proc sys dev run tmp var/cache/pacman/pkg; do mkdir -p /mnt/r/$p; done; chmod 1777 /mnt/r/tmp; sync; umount /mnt/r'
+  issh 'd=/dev/$(grep -lx PARTNAME=userdata /sys/class/block/*/uevent | sed "s|/sys/class/block/||;s|/uevent||"); e2fsck -fn "$d" >/dev/null 2>&1 && echo fsck-clean' | grep -qx fsck-clean \
+    || die "e2fsck reports problems on the restored root; stopping before boot"
+  say "Rebooting into the restored root"
+  issh 'reboot-to bootloader >/dev/null 2>&1 &' || true
+  wait_fastboot; check_fastboot
+  "$ROOT/device/leap/bringup/boot" "$image"
+  where=$(wait_ssh)
+  [[ $where == arch ]] || die "the restored root did not start (still in the initramfs)"
+  say "Re-applying file capabilities and ACLs, then tmpfiles"
+  pssh 'while read -r path caps; do [ -e "$path" ] && setcap "$caps" "$path"; done' < "$dir/capabilities.txt" || note "some capabilities failed"
+  pssh 'cd / && setfacl --restore=- 2>/dev/null' < "$dir/acls.txt" || note "some ACLs failed"
+  pssh 'systemd-tmpfiles --create >/dev/null 2>&1 || true'
+  "$ROOT/device/leap/bringup/trial-check.sh" || true
+  say "NV partitions: stock rewrote persist; a new NV backup"
+  local nv; nv=$(ls -1d "$REF"/leap-nv-* 2>/dev/null | sort | tail -1)
+  env OMAMOBILE_SSH_CONFIG=/dev/null "$ROOT/tools/nv-backup" -d leap --check "$nv" || die "NV partitions differ beyond persist: stop and look"
+  env OMAMOBILE_SSH_CONFIG=/dev/null "$ROOT/tools/nv-backup" -d leap "$REF/leap-nv-$(date +%Y%m%d-%H%M)"
+  say "Back on Linux, restored from $dir"
+}
+
+[[ ${1:-} == --dry-run ]] && { dry=1; shift; }
+case ${1:-} in
+  backup) shift; cmd_backup "$@" ;;
+  to-stock) shift; cmd_to_stock "$@" ;;
+  to-linux) shift; cmd_to_linux "$@" ;;
+  status) cmd_status ;;
+  *) sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
