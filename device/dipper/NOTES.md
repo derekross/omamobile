@@ -16,14 +16,19 @@ install stopped before any write. The later development writer on
 maintainer approval required in the plan's L3; the maintainer is reviewing
 those writes in #714 and has requested no further phone writes meanwhile.
 
-Retrospective write ledger, based on the retained install plan, dry-run
-receipt, image artifacts and public test reports. "Not retained" means the
+Retrospective minimum write ledger, based on the retained install plan,
+December 3 installer log, dry-run receipt, image artifacts and public test
+reports. The December 2 installed-root smoke implies an earlier install;
+its execution log is not retained, so the exact number of writes cannot be
+certified. "Not retained" means the
 particular value cannot be proven from those records; a filesystem/label
 check is not a full-partition readback hash. No serial value is published.
 
 | Date | Target and action | Image SHA-256 | Tool and commit | Dry run / pinned serial | Readback SHA-256 |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-02–03 (exact time not retained) | `userdata`: initial sparse-image write, followed by a product-query timeout before `boot` | Uncompressed image hash not retained | Dipper writer on `codex/dipper-root-identity`, introduced at `6ae7e5c2`; exact checked-out commit at execution not retained | Dry run reported in install plan; writer requires pinned serial; receipt retained, serial omitted here | Not available through fastboot; subsequent rescue checked ext4 and label, not a full hash |
+| 2026-12-02 (exact time not retained) | `userdata`: earlier development-root install, inferred from the December 2 installed-system smoke | Image hash not retained | Exact command and commit not retained; Dipper writer was introduced at `6ae7e5c2` | Dry run and serial pinning for this specific write not retained | No full-partition hash retained |
+| 2026-12-02 (exact time not retained) | `boot`: earlier development-root install, inferred from the December 2 installed-system smoke | Image hash not retained | Exact command and commit not retained | Dry run and serial pinning for this specific write not retained | No full-partition hash retained |
+| 2026-12-03 (installer log ended 17:55 local time) | `userdata`: fd6 sparse-image write, followed by a product-query timeout before `boot` | Flashed sparse image hash not retained | Dipper writer on `codex/dipper-root-identity`, introduced at `6ae7e5c2`; exact checked-out commit at execution not retained | Retained log shows a preceding dry run and pinned serial (value omitted); matching receipt retained | Not available through fastboot; subsequent rescue checked ext4 and label, not a full hash |
 | 2026-12-03 (exact time not retained) | `boot`: post-interruption write after re-entering fastboot and rechecking product, unlock state and capacity | Exact input image hash not retained | The record says the matching image was written after the guarded recheck; whether this used a second full writer run or a single command is not retained. Writer commit at execution not retained | Recheck reported; a separate dry-run receipt and pinned serial for this specific command are not retained | Full padded 64 MiB image matched rescue readback; numerical hash not retained in the public record |
 | 2026-12-03 (exact time not retained) | `boot`: later GPIO I²C audio image | Exact input image hash not retained | Command and checked-out commit not retained | Dry run and serial pinning for this specific write not retained | Full padded 64 MiB image matched rescue readback; numerical hash not retained in the public record |
 | 2026-12-04 (exact time not retained) | `userdata`: rescue edited the pending marker and restored `omamobile-dipper-ssh-ready.service` after the package update stranded the next boot in rescue | No whole-partition image; edited-file hashes not retained | Rescue shell and local development service; command and commit not retained | Not an installer run; serial pinning and dry run not retained | No full-partition hash; following normal boot reached the installed root |
