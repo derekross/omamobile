@@ -628,6 +628,18 @@ Item {
       }
     }
   }
+  Loader {
+    id: wakeLink
+    source: Qt.resolvedUrl("../omamobile.bar/WakeLinkClient.qml")
+  }
+  readonly property bool wakeWaking: !!(wakeLink.item && wakeLink.item.waking)
+  Connections {
+    target: wakeLink.item
+    function onWakingChanged() {
+      if (wakeLink.item && wakeLink.item.waking) blPower.reload()
+    }
+  }
+
   // The app drawer covers it once fully open (its surface is always mapped,
   // so it has no openlayer event to go by; drawerProgress below).
   readonly property bool homeShown: HomeModel.homeShown(owlPanelOff, appOnScreen, coveringLayers) && drawerProgress < 1
@@ -1562,8 +1574,10 @@ Item {
         item.home = root
         item.entry = Qt.binding(function() { return cell.modelData })
         item.editing = Qt.binding(function() { return root.editing })
-        // Widgets stop their timers while nobody can see them.
-        if ("shown" in item) item.shown = Qt.binding(function() { return cell.shown })
+        // Widgets stop their timers while nobody can see them, and pulse off
+        // on logind wake so SystemClock re-reads wall time without dropping
+        // Home's Back handler or pausing Owl.
+        if ("shown" in item) item.shown = Qt.binding(function() { return cell.shown && !root.wakeWaking })
       }
     }
 
