@@ -5,6 +5,27 @@ Facts only, each read off the phone. Captures remain outside the repository
 because they contain device identifiers and Wi-Fi keys; this file records only
 the facts needed for review.
 
+## 2026-12-06 — rebooted development root and WLED warning
+
+After an owner-approved reboot, the local development kernel
+`7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty` mounted ext4 `userdata` and
+reached a running Hyprland session. A read-only smoke from this PR's tree
+(`5cc8733f`) exited 0: all 85 named partitions were guarded except the root
+`userdata`, touch and display were present, Bluetooth was powered, and the X8
+sound card existed. At 38 seconds Wi-Fi had no interface; kernel logs show
+ath10k firmware initialization and association about two minutes after boot,
+and the later smoke found `wlan0` linked. This is the local persistent
+development descriptor and SSH guard, not this PR's RAM-only install path.
+
+The kernel logged one warning, `Unbalanced enable for IRQ 183`, from
+`wled_ovp_work` in `qcom-wled`; it also logged audio route errors. The WLED
+warning matches the already accepted upstream fix
+[`5eda6b514619`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/lee/backlight/+/5eda6b51461932f9fd835ef9e4574650c69c4fe8).
+That commit applies cleanly to the kernel project's `omamobile` branch and
+passes its `W=1` touched-file check, but no image containing it has booted on
+this phone. Battery, sensors, cameras, audio playback and microphone quality
+are still unverified on this boot.
+
 ## 2026-12-05 — microphone capture on the installed development kernel
 
 With no playback started for this test, `arecord` captured two seconds of
