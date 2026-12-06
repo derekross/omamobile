@@ -14,7 +14,7 @@ authorize another phone operation. The phone owner authorized the development
 work and later the reboot tests, but L3 also required maintainer approval for
 the install writes. The maintainer had not given that approval for the
 December 2–3 writes and has requested no further writes while he reviews
-their retrospective [record](NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop).
+their retrospective [record](https://github.com/quatrixone/omarchy-mobile/blob/dipper-device-package/device/dipper/NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop).
 
 ## 1. Goal and constraints
 
@@ -61,7 +61,7 @@ unsuffixed write through a generic command-line partition argument.
   write. The later development writes used the Dipper-specific writer
   introduced at `6ae7e5c2` on `codex/dipper-root-identity`, which has not
   been proposed upstream; the exact execution commit and post-interruption
-  `boot` command are not retained in the [write ledger](NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop). The verified rescue image
+  `boot` command are not retained in the [write ledger](https://github.com/quatrixone/omarchy-mobile/blob/dipper-device-package/device/dipper/NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop). The verified rescue image
   remains on the laptop for RAM boot recovery.
 - The earlier NFS/overlay smoke did not prove a persistent install. The
   2026-12-02 installed-system smoke reached ext4 `userdata`, Hyprland, touch,
@@ -327,7 +327,7 @@ The interrupted write recovery still needs an end-to-end rerun before a
 release. These development images use privately supplied firmware and local
 kernel changes.
 The per-write ledger and its unretained fields are in
-[NOTES.md](NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop).
+[NOTES.md](https://github.com/quatrixone/omarchy-mobile/blob/dipper-device-package/device/dipper/NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop).
 
 ### 2026-12-01 — L2 stopped at the root-label gate
 
@@ -338,7 +338,7 @@ partitions were captured into a new private off-repository backup; byte
 counts and raw SHA-256 values matched a second read on the phone, gzip
 integrity checks passed, and the compressed manifest was verified. The
 current whole `boot` hash still matches the 2026-11-21 audit. See
-[NOTES.md](NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop).
+[NOTES.md](https://github.com/quatrixone/omarchy-mobile/blob/dipper-device-package/device/dipper/NOTES.md#2026-12-01--read-only-rescue-and-single-slot-install-stop).
 
 Read-only `dumpe2fs -h` found the existing `userdata` label is already
 `omamobile-root`, recorded in the private backup's mode-600
