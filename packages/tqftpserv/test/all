@@ -6,5 +6,5 @@ bash -n PKGBUILD
 grep -q '^depends=(qrtr zstd)$' PKGBUILD
 [[ $(grep -c '^makedepends=' PKGBUILD) == 1 ]]
 grep -q 'linux-msm/tqftpserv/tree/v1.2' PKGBUILD
-! grep -Eq '^(conflicts|groups)=' PKGBUILD
+! grep -Eq '^(conflicts|groups)=' PKGBUILD || exit 1
 echo 'ok - tqftpserv dependencies and provenance'
