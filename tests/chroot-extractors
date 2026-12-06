@@ -299,6 +299,33 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     else
       cat "$t/log"; fail "extract-vendor-chroot: cheetah build.prop with -d husky -f: extracts"
     fi
+    # Regression test for #1289: a non-ELF file under system/bin or vendor/bin
+    # must not silently abort under set -e + pipefail in interp "$f", and a
+    # truncated ELF must report a clear diagnostic instead of a silent exit.
+    sed -i 's/=cheetah$/=husky/' "$hz/v/build.prop"
+    printf '#!/bin/sh\necho non-elf\n' > "$hz/v/bin/hw/gpsd"
+    chmod +x "$hz/v/bin/hw/gpsd"
+    mkfs.ext4 -q -F -d "$hz/v" "$hz/vendor.img" 8M >/dev/null 2>&1
+    zipimg "$hz/image-nonelf.zip" "$hz/vendor.img" "$hz/system.img"
+    rm -rf "$t/work" "$t/out"
+    if PATH=$t/bin:$PATH "$XVC" -p gnss -d husky -o "$t/out" -w "$t/work" "$hz/image-nonelf.zip" > "$t/log" 2>&1 &&
+       [[ -f $t/out/root/vendor/bin/hw/gpsd ]] &&
+       [[ -s $t/out/MANIFEST && -s $t/out/SOURCE && -f $t/out/STUBS ]]; then
+      pass "extract-vendor-chroot: non-ELF under vendor/bin skips PT_INTERP and writes manifests"
+    else
+      cat "$t/log"; fail "extract-vendor-chroot: non-ELF under vendor/bin skips PT_INTERP and writes manifests"
+    fi
+    printf '\x7fELFcorrupt' > "$hz/v/bin/hw/gpsd"
+    mkfs.ext4 -q -F -d "$hz/v" "$hz/vendor.img" 8M >/dev/null 2>&1
+    zipimg "$hz/image-badelf.zip" "$hz/vendor.img" "$hz/system.img"
+    rm -rf "$t/work" "$t/out"
+    if PATH=$t/bin:$PATH "$XVC" -p gnss -d husky -o "$t/out" -w "$t/work" "$hz/image-badelf.zip" > "$t/log" 2>&1; then
+      cat "$t/log"; fail "extract-vendor-chroot: corrupt ELF under vendor/bin: refused"
+    elif [[ $(sed -n '/^error: /,$p' "$t/log") != "error: vendor/bin/hw/gpsd: failed to read ELF headers" ]]; then
+      cat "$t/log"; fail "extract-vendor-chroot: corrupt ELF under vendor/bin: reports diagnostic"
+    else
+      pass "extract-vendor-chroot: corrupt ELF under vendor/bin: reports diagnostic"
+    fi
   else
     fail "husky gnss zip: building the made-up images"
   fi
