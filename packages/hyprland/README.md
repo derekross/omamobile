@@ -15,6 +15,7 @@ reported the screen off, but the CRTC never turned off. See
 | `0001-dpms-keep-retrying-a-refused-dpms-commit.patch` | The Omamobile change to `src/output/Monitor.cpp` |
 | `0002-render-hold-the-last-frame-across-a-rotation.patch` | The Omamobile change to `src/render/Renderer.cpp` and `src/render/OpenGL.cpp` (the rotation hold, below) |
 | `0003-session-lock-configure-the-lock-surface-on-a-turn.patch` | The Omamobile change to `src/protocols/SessionLock.cpp` and `SessionLock.hpp` (a turned monitor configures its lock surface, below) |
+| `0004-input-drop-a-touch-that-nothing-can-take.patch` | The Omamobile change to `src/managers/input/Touch.cpp` and `src/managers/SeatManager.cpp` (the dropped touch, below) |
 
 ## What differs from Omarchy's `hyprland` 0.57.0-2
 
@@ -48,6 +49,14 @@ reported the screen off, but the CRTC never turned off. See
   no longer the one it was last told. A turn made while the display is off
   is applied by Hyprland at the next wake, and the lock surface is
   configured then. Hyprland's main branch had the same gap on 2026-11-13.
+- The dropped touch (0004). With the session locked and no lock surface on
+  the monitor, a touch-down went on with the window and surface of the last
+  touch before the lock. When that surface was gone, Hyprland crashed
+  (`CSeatManager::sendTouchDown` on an empty surface) and the session went
+  with it: on a Pixel 9a a touch on the locked screen left the phone
+  with no shell until a reboot. When it was still there, the touch went to
+  a window behind the lock. Such a touch is dropped now, and so is any
+  touch-down with no surface.
 - `pkgrel=3.4`: the higher of Omarchy's (0.57.0-2) and Arch Linux ARM's
   (`extra/hyprland` 0.57.0-3, a rebuild for aquamarine 0.16.0 and
   hyprgraphics 0.6.0) release, plus `.1`, so it sorts above both; `.2` for
@@ -59,7 +68,7 @@ reported the screen off, but the CRTC never turned off. See
   since moved on to 0.57.2-2, so 3.4 no longer sorts above its build; ours
   is the one installed because `[omamobile]` comes first in `pacman.conf`
   (Pinning, below), not because of the version; `.5` for the lock surface
-  (0003), since 3.4 is published.
+  (0003), since 3.4 is published; `.6` for the dropped touch (0004).
 - `arch=(aarch64)` only.
 - `build()` runs the two cmake steps of `make release` itself:
   - with Arch's `-DCMAKE_SKIP_RPATH=ON` (Arch's PKGBUILD seds it into the
@@ -143,7 +152,21 @@ phone's own system; see "Building on the phone" below. It took about
 depends on `libaquamarine.so=15` and `libhyprgraphics.so=5`; its soname
 list is the same as `extra/hyprland` 0.57.0-3's.
 
-Checked offline:
+**0.57.0-3.6: 3.5 with 0004 (the dropped touch).** The dropped touch has
+run on a Pixel 9a since 2026-11-23, as this patch on 3.4's sources and from
+2026-11-25 on the rebuild's (0001, 0002 and the dropped touch, without the
+lock surface patch). There, with the session locked and the shell's
+Quickshell ended so that no lock surface was drawn, 28 touch-downs each
+logged `The session is locked but can't find a lock surface` and Hyprland
+kept running; on 3.3 the same state ended in the `sendTouchDown` crash.
+3.6 itself, the two patches together, is built and not installed on a
+phone yet: natively in an Arch Linux ARM container on an arm64 build host
+(aquamarine 0.16.0, hyprgraphics 0.6.0, hyprutils 0.14.4, the versions that
+Pixel 9a runs), 4 min at `-j8`, all seven patches applying with `--fuzz=0`.
+The two patches touch different files (`SessionLock.cpp` and
+`SessionLock.hpp`; `Touch.cpp` and `SeatManager.cpp`).
+
+Checked offline (for 0.57.0-3.1):
 
 - The source tarball's sha256 matches Arch's and Omarchy's (`82d006ba…`).
 - All four patches apply to it with `--fuzz=0`, in the PKGBUILD's order.
