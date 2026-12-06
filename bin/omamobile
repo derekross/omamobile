@@ -1204,6 +1204,14 @@ cmd_kexec() {
   [[ -f "$boot/Image" && -f "$KERNEL_OUT/initramfs.cpio.lz4" ]] || die "build the kernel and initramfs first"
   "$ssh" true || die "phone not reachable at 172.16.42.1"
 
+  # The staged kexec is Alpine's, linked against musl. The installed Arch root
+  # has no musl loader, and its own libz is glibc's, so run it through the
+  # staged loader with the staged libraries. (Run directly, the installed
+  # root says "required file not found", and the old code then went on to
+  # report success because the phone's old kernel still answered.)
+  local ldso="$stage/lib/ld-musl-aarch64.so.1"
+  [[ -f $ldso ]] || die "no musl loader in $stage: build the initramfs first"
+
   say "Copying kernel, initramfs and kexec to the phone"
   "$ssh" 'rm -rf /run/kexec && mkdir -p /run/kexec/lib'
   # dropbear has no sftp/scp server, so stream each file over ssh
@@ -1211,19 +1219,29 @@ cmd_kexec() {
   for f in "$boot/Image" "$KERNEL_OUT/initramfs.cpio.lz4" "$stage/usr/sbin/kexec"; do
     "$ssh" "cat > /run/kexec/${f##*/}" < "$f"
   done
-  for f in "$stage"/usr/lib/liblzma.so.5 "$stage"/usr/lib/libzstd.so.1; do
+  for f in "$ldso" "$stage"/usr/lib/liblzma.so.5 "$stage"/usr/lib/libzstd.so.1 "$stage"/usr/lib/libz.so.1; do
     "$ssh" "cat > /run/kexec/lib/${f##*/}" < "$(readlink -f "$f")"
   done
-  "$ssh" 'chmod 755 /run/kexec/kexec'
+  "$ssh" 'chmod 755 /run/kexec/kexec /run/kexec/lib/ld-musl-aarch64.so.1'
+
+  local run='cd /run/kexec && ./lib/ld-musl-aarch64.so.1 --library-path /run/kexec/lib ./kexec'
+  say "Loading the kernel"
+  "$ssh" "$run -l Image --initrd=initramfs.cpio.lz4 --reuse-cmdline --append=fbcon=font:TER16x32" \
+    || die "kexec could not load the kernel; the phone has not moved and still runs its own"
+  local booted
+  booted=$("$ssh" 'cat /proc/sys/kernel/random/boot_id') || die "cannot read the phone's boot id"
 
   say "Jumping into the new kernel (keeps the bootloader's device tree and command line)"
-  "$ssh" 'cd /run/kexec && LD_LIBRARY_PATH=/run/kexec/lib ./kexec -l Image --initrd=initramfs.cpio.lz4 --reuse-cmdline --append=fbcon=font:TER16x32 \
-    && sync && (sleep 1; LD_LIBRARY_PATH=/run/kexec/lib ./kexec -e) >/dev/null 2>&1 &' || true
+  "$ssh" "sync; (sleep 1; $run -e) </dev/null >/dev/null 2>&1 &" 2>/dev/null || true
   say "Waiting for the phone to come back"
-  local i
+  # The old kernel answers until the jump: only a new boot id counts
+  local i now
   for i in $(seq 1 60); do
     sleep 2
-    if "$ssh" 'uname -v; cat /proc/uptime' 2>/dev/null; then return 0; fi
+    now=$("$ssh" 'cat /proc/sys/kernel/random/boot_id; uname -v; cat /proc/uptime' 2>/dev/null) || continue
+    [[ ${now%%$'\n'*} != "$booted" ]] || continue
+    printf '%s\n' "${now#*$'\n'}"
+    return 0
   done
   die "phone did not come back after kexec"
 }
