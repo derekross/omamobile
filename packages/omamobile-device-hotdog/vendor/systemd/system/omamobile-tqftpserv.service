@@ -3,11 +3,14 @@
 # the Wi-Fi firmware (wlanmdsp.mbn) and its configuration this way, from
 # the directory of the modem's own remoteproc firmware under /usr/lib/firmware.
 # Files the modem writes land in the state directory, never on a partition.
+# tqftpserv is the shared package; its own tqftpserv.service must not run
+# beside this unit (two servers would publish the one QRTR service).
 [Unit]
 Description=QRTR TFTP server for the modem
+Conflicts=tqftpserv.service
 
 [Service]
-ExecStart=/usr/lib/omamobile/hotdog/tqftpserv
+ExecStart=/usr/bin/tqftpserv
 Restart=always
 RestartSec=2
 StateDirectory=tqftpserv

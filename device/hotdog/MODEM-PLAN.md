@@ -176,6 +176,7 @@ done | diff - ~/android/reference/hotdog/nv-2026-11-14/SHA256SUMS && echo same
 | `overlays/voice.dtso` | turns on MVM, CVS, CVP and the `VoiceMMode1` link |
 | kernel `omamobile-hotdog-voice` @ `ce58cc9c3759` | upstream 743b5c86276b, cherry-picked: the QRTR core replays the remote's HELLO to the name service once our HELLO is out, so the modem learns the local services (R9) |
 | `omamobile-device-hotdog` 0.1.10 | `omamobile-rmtfs` ends rmtfs with SIGKILL, so it no longer stops the modem at shutdown; `omamobile-hotdog-modem-recovery` turns the modem's recovery off before that and on again at start (R9) |
+| `omamobile-device-hotdog` 0.1.30 | rmtfs and tqftpserv from the shared `rmtfs` and `tqftpserv` packages (#1215), no longer built here: the package `depends` on them and its own units run `/usr/bin/rmtfs -r -P -s` and `/usr/bin/tqftpserv`, each with `Conflicts=` on the shared package's unit. The same rmtfs and qrtr releases as before (1.3, 1.2); tqftpserv is the shared package's release |
 
 Not done: VoLTE
 (the modem's carrier configurations, MCFG, are served but none is selected:

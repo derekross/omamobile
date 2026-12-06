@@ -9,7 +9,7 @@ each part is described in the plan it came from under
 | Part | Installed as | What it does |
 | --- | --- | --- |
 | `vendor/udev/rules.d/10-omamobile-storage.rules` | `/usr/lib/udev/rules.d/` | Keeps every partition but `userdata` read-only, by the kernel's `PARTNAME` (the initramfs removes `/dev/sda`, so udev reads no partition table), and names the radio's `oem_stanvbk`/`oem_dycnvbk` for rmtfs |
-| `omamobile-rmtfs.service`, `omamobile-tqftpserv.service` | system units | The modem's file services, built from linux-msm's rmtfs and tqftpserv. rmtfs runs read-only (`-r`): the modem's NV writes stay in RAM, and its stop never stops the modem (MODEM-PLAN R9) |
+| `omamobile-rmtfs.service`, `omamobile-tqftpserv.service` | system units | The modem's file services, from the shared `rmtfs` and `tqftpserv` packages with the 7T Pro's own units and flags (`rmtfs -r -P -s`); each conflicts with the shared package's unit of the same service. rmtfs runs read-only (`-r`): the modem's NV writes stay in RAM, and its stop never stops the modem (MODEM-PLAN R9) |
 | `ModemManager.service.d/omamobile-hotdog.conf`, wants link | system | ModemManager (qcom-soc over QRTR) after rmtfs and tqftpserv |
 | `libexec/omamobile-hotdog-sim-select`, `omamobile-hotdog-sim-select.service` | system | Activates the first USIM's provisioning session, which this dual-SIM modem leaves "detected" (MODEM-PLAN R4) |
 | `libexec/omamobile-hotdog-call-audio`, `omamobile-hotdog-call-audio.service` | user | Call audio on the ADSP's voice path, behind callaudiod's D-Bus interface, which omatel uses (MODEM-PLAN V1-V4) |
@@ -66,6 +66,6 @@ The kernel pull requests open one at a time, each once the one before has
 landed ([linux-omamobile#282](https://github.com/derekross/linux-omamobile/pull/282)
 lists the order).
 
-`build` compiles rmtfs and tqftpserv; `test/all` checks that the scripts
-parse, every wants link has its unit, the modem services never run
-read-write, and the staged install.
+Nothing is compiled here: rmtfs and tqftpserv come from their shared
+packages. `test/all` checks that the scripts parse, every wants link has
+its unit, the modem services never run read-write, and the staged install.

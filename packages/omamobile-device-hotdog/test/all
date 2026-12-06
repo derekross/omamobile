@@ -5,7 +5,7 @@
 # the phone needs.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-for f in PKGBUILD build install bin/* lib/omamobile-fp-hotdog-chroot libexec/omamobile-hotdog-sim-select \
+for f in PKGBUILD install bin/* lib/omamobile-fp-hotdog-chroot libexec/omamobile-hotdog-sim-select \
     libexec/omamobile-hotdog-modem-recovery libexec/omamobile-hotdog-sleep \
     libexec/omamobile-hotdog-sensors-root libexec/omamobile-hotdog-sensors-ready; do bash -n "$f"; done
 python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' libexec/omamobile-hotdog-call-audio
@@ -270,9 +270,20 @@ grep -c "^depends=(.* modemmanager[ )]" PKGBUILD >/dev/null || { echo "not ok - 
 [[ ! -e vendor/systemd/user/default.target.wants/mmsd-tng.service ]] && ! grep -c "^depends=(.* mmsd-tng[ )]" PKGBUILD >/dev/null ||
   { echo "not ok - mmsd-tng is an optdepends without a wants link until #936"; exit 1; }
 echo "ok - wants links"
-grep -cx 'ExecStart=/usr/lib/omamobile/hotdog/rmtfs -r -P -s' vendor/systemd/system/omamobile-rmtfs.service >/dev/null ||
+grep -cx 'ExecStart=/usr/bin/rmtfs -r -P -s' vendor/systemd/system/omamobile-rmtfs.service >/dev/null ||
   { echo "not ok - rmtfs must run read-only (-r)"; exit 1; }
 echo "ok - rmtfs read-only"
+# The modem's file services come from the shared packages (#1215): this
+# package ships no copy of its own, runs them from /usr/bin with its own
+# units, and never beside the shared packages' units
+grep -c "^depends=(.* rmtfs .*tqftpserv[ )]" PKGBUILD >/dev/null &&
+  grep -cx 'ExecStart=/usr/bin/tqftpserv' vendor/systemd/system/omamobile-tqftpserv.service >/dev/null &&
+  grep -cx 'Conflicts=rmtfs.service' vendor/systemd/system/omamobile-rmtfs.service >/dev/null &&
+  grep -cx 'Conflicts=tqftpserv.service' vendor/systemd/system/omamobile-tqftpserv.service >/dev/null &&
+  [[ ! -e build && ! -e vendor/systemd/system/multi-user.target.wants/rmtfs.service && \
+     ! -e vendor/systemd/system/multi-user.target.wants/tqftpserv.service ]] ||
+  { echo "not ok - the modem's file services must be the shared packages, run by this package's units only"; exit 1; }
+echo "ok - rmtfs and tqftpserv from the shared packages"
 # Shutdown: rmtfs -s stops the modem on SIGTERM, and that stop sent the SoC
 # to its crash dump with the root file system read-write (MODEM-PLAN R9).
 # The unit ends rmtfs with SIGKILL after turning the modem's recovery off,
@@ -311,11 +322,10 @@ awk '/^If\.mic \{/ { inmic = 1 } !inmic && !/^[[:space:]]*#/ && /AIF1_CAP|AMIC|A
     ucm2/OnePlus/hotdog/HiFi.conf ||
   { echo "not ok - a codec control in HiFi.conf outside If.mic"; exit 1; }
 echo "ok - UCM capture half conditional"
-stage=$(mktemp -d) build=$(mktemp -d)
-trap 'rm -rf "$stage" "$build"' EXIT
-: > "$build/rmtfs"; : > "$build/tqftpserv"
-./install "$stage" "$build" >/dev/null
-for f in usr/lib/omamobile/hotdog/rmtfs usr/lib/omamobile/hotdog/tqftpserv usr/bin/omamobile-hotdog-bt-addr \
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+./install "$stage" >/dev/null
+for f in usr/bin/omamobile-hotdog-bt-addr \
     usr/lib/systemd/system/multi-user.target.wants/omamobile-rmtfs.service \
     usr/lib/udev/rules.d/10-omamobile-storage.rules etc/pacman.d/omamobile-mirrorlist \
     "usr/share/alsa/ucm2/conf.d/sm8150/OnePlus 7T Pro.conf" usr/share/alsa/ucm2/OnePlus/hotdog/HiFi.conf \
