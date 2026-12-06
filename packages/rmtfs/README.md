@@ -2,13 +2,24 @@
 
 # rmtfs — remotefs service for the r8q's flashless SDX55M
 
+**This is a shared Qualcomm package.** Any phone whose modem asks the
+host for files over QRTR can use it. The unit shipped here keeps the
+S20 FE's read-only shadow default (`-r -v -P -o /var/lib/rmtfs`, never
+`-s`); a different phone does not edit this package but overrides
+`ExecStart=` with a systemd drop-in from its own device package.
+
 Upstream [linux-msm/rmtfs](https://github.com/linux-msm/rmtfs) v1.3. The
 r8q's SDX55M is flashless: its AMSS boots from RAM and then asks the host,
 over QRTR, for the file system it has no flash for. Without an answer it
 reboots — the modem cycles SBL → AMSS → SBL forever
 ([MODEM-PLAN](../../device/r8q/MODEM-PLAN.md) run 6).
 
-## Flags (safety invariants, enforced by test/all)
+## Flags (safety invariants of the shipped unit, enforced by test/all)
+
+These are the invariants of the unit this package ships — the S20 FE
+default. A different phone that needs different flags overrides
+`ExecStart=` with a drop-in of its own device package; it never edits
+this unit, and test/all keeps checking the shipped one.
 
 - **`-r` always.** Every modem write lands in a RAM shadow and
   `storage_sync()` is a no-op; the storage files are only ever read.
