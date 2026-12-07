@@ -5,7 +5,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
-for f in lib/omamobile-fp-chroot install; do bash -n "$f" || fail "syntax: $f"; done
+for f in lib/omamobile-fp-chroot lib/omamobile-fp-chroot-r8q install; do bash -n "$f" || fail "syntax: $f"; done
 # The copy checks: a missing or failing cmp stops the start with its own
 # reason, never a false "differs"; only cmp's 1 means different.
 grep -c 'diffutils' PKGBUILD >/dev/null || fail "depends lacks diffutils (cmp)"
@@ -181,39 +181,55 @@ for _ in $(seq 1 20); do [[ -s $nsd/ns.pid ]] && break; sleep 0.1; done
 wait "$nsp"; rm -rf "$nsd"
 echo "ok - ns.pid names the runner, so ns and run can enter its namespace"
 
-if [[ ! -f prebuilt/omamobile-fp-shim.so ]]; then
+if [[ ! -f prebuilt/omamobile-fp-shim.so && ! -f prebuilt/omamobile-fp-shim-r8q.so ]]; then
   echo "ok - the rest # SKIP no bionic prebuilts in this checkout (built on the computer)"
   exit 0
 fi
-for f in prebuilt/omamobile-fp-shim.so prebuilt/omamobile-fp-bridge; do
+# r8q checkouts carry only the r8q prebuilts (Pixel ones are optional); the
+# ELF checks apply to whichever shim/bridge is present.
+shim=prebuilt/omamobile-fp-shim.so; [[ -f $shim ]] || shim=prebuilt/omamobile-fp-shim-r8q.so
+bridge=prebuilt/omamobile-fp-bridge; [[ -f $bridge ]] || bridge=prebuilt/omamobile-fp-bridge-r8q
+for f in $shim $bridge; do
   [[ -f $f ]] || fail "$f missing: build it on the computer first (fingerprint/Makefile)"
   [[ $(head -c 20 "$f" | od -An -tx1 | tr -d ' \n') == 7f454c46020101* ]] || fail "$f is not a 64-bit ELF"
   [[ $(od -An -tx1 -j18 -N2 "$f" | tr -d ' \n') == b700 ]] || fail "$f is not aarch64"
 done
-grep -c /system/bin/linker64 prebuilt/omamobile-fp-bridge >/dev/null ||
+grep -c /system/bin/linker64 $bridge >/dev/null ||
   fail "the bridge is not a bionic executable"
 # The prebuilt is built by hand, so it can be older than its source: a
 # bridge from before --panel rejects it and exits, and fingerprint stops on
 # every phone. It must know every option the runner passes it.
 opts=$(sed -n '/spawn bridge /,/^ *fi$/p' lib/omamobile-fp-chroot | grep -o -- '--[a-z][a-z-]*' | sort -u)
 [[ -n $opts ]] || fail "no bridge options found in lib/omamobile-fp-chroot"
-for o in $opts; do
-  grep -a -c -- "$o" prebuilt/omamobile-fp-bridge >/dev/null ||
-    fail "prebuilt/omamobile-fp-bridge doesn't know $o, which the runner passes: rebuild it (fingerprint/Makefile)"
-done
+# The options check applies to the Pixel bridge: it is the one the Pixel
+# runner passes those flags to. The r8q bridge is driven by the r8q runner
+# with its own options.
+if [[ $bridge == prebuilt/omamobile-fp-bridge ]]; then
+  for o in $opts; do
+    grep -a -c -- "$o" "$bridge" >/dev/null ||
+      fail "$bridge doesn't know $o, which the runner passes: rebuild it (fingerprint/Makefile)"
+  done
+fi
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
 ./install "$stage"
-for f in usr/lib/omamobile-fp/omamobile-fp-chroot usr/lib/omamobile-fp/omamobile-tipc-probe \
+for f in usr/lib/omamobile-fp/omamobile-fp-chroot usr/lib/omamobile-fp/omamobile-fp-chroot-r8q \
+         usr/lib/omamobile-fp/omamobile-tipc-probe \
          usr/lib/omamobile-fp/omamobile-fp-ctl \
-         usr/lib/omamobile-fp/props.conf usr/lib/omamobile-fp/omamobile-fp-shim.so \
+         usr/lib/omamobile-fp/props.conf \
          usr/lib/omamobile-fp/props-cheetah.conf usr/lib/omamobile-fp/props-tegu.conf \
          usr/lib/omamobile-fp/props-stallion.conf \
          usr/lib/omamobile-fp/props-panther.conf \
          usr/lib/omamobile-fp/props-husky.conf \
-         usr/lib/omamobile-fp/omamobile-fp-bridge usr/lib/systemd/system/omamobile-fp.service \
+         usr/lib/systemd/system/omamobile-fp.service \
          usr/lib/systemd/system/fprintd.service.d/omamobile-udfps.conf; do
   [[ -e $stage/$f ]] || fail "not staged: $f"
 done
+# The staged prebuilts depend on which checkout is present: Pixel prebuilts
+# or the r8q pair (either may be staged, never nothing).
+[[ -e $stage/usr/lib/omamobile-fp/omamobile-fp-shim.so || -e $stage/usr/lib/omamobile-fp/omamobile-fp-shim-r8q.so ]] ||
+  fail "not staged: an fp shim"
+[[ -e $stage/usr/lib/omamobile-fp/omamobile-fp-bridge || -e $stage/usr/lib/omamobile-fp/omamobile-fp-bridge-r8q ]] ||
+  fail "not staged: an fp bridge"
 # nothing Google's may be staged
 [[ -z $(find "$stage" -path '*/root/*' -print -quit) ]] || fail "vendor files staged"
 # the modprobe file reached the stage
