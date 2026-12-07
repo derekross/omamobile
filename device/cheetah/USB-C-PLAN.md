@@ -433,7 +433,7 @@ knob.
 | `tcpci_maxim` probe drops the link | bring-up (B4): sink-only port, no DRP toggling; the PHY keeps VBUS valid until TCPM reports; dead-man undo forces VBUS valid, unloads TCPM, closes the switch (since B5 the undo must also restart `omamobile-usb-rescue`, §10) |
 | The port toggles (B5), so contaminant detection runs | as on stock: `tcpci_maxim`'s detection runs while the port toggles, and a port it finds wet or dirty stops attaching until it reads clean; not seen in B5's runs. A port that stops attaching: `dmesg | grep -i contaminant` first |
 | The phone sources VBUS into another source (B5) | try-sink, so a charger or powered hub keeps the phone a sink; TCPM sources only after it sees Rd and vSafe0V. A dual-role dock presenting Rd first got about 30 ms of VBUS before it attached as source, with no overlap (its VBUS came 800 ms after vSafe0V). Never plug the phone into a laptop while it reads `[source]` |
-| VBUS left on across a reboot or crash (B5) | `tcpci_maxim`'s shutdown hook opens the load switch and turns the boost off; an emergency restart or crash skips it, and then the next boot's regulator probe (enable GPIO low) and the TCPC probe (switch open) end it |
+| VBUS left on across a reboot or crash (B5) | `tcpci_maxim`'s shutdown hook opens the load switch and turns the boost off; an emergency restart or crash skips it: then VBUS stays up through the reset until the bootloader ends it (it was off by the time fastboot showed, S7), and the next boot's regulator probe (enable GPIO low) and the TCPC probe (switch open) leave it off |
 | Overlay DTB breaks USB at boot | nothing loads TCPM at boot (blacklist), PHY change keeps VBUS forced; worst case the initramfs crash -> slot A path |
 | `dr_mode = "otg"` changes the boot path | separate gate (B4b), after B4a passed |
 | Watchdog cannot be armed (in use) | the tool refuses; `--no-watchdog` falls back to a crash reboot |
@@ -1159,7 +1159,7 @@ charger conf differs from this branch in comments only):
 - Not tested: a powered hub other than the G5, USB 3 devices on a hub of their own behind the
   unpowered hub, sleep with a hub attached, the boost's light-load (FCCM) mode (not ported).
 
-### S7: the review changes of linux-omamobile#376 (2026-12-07): laptop pass
+### S7: the review changes of linux-omamobile#376 (2026-12-07): pass
 
 The review's changes, the same diff on the daily base (with the TPU), release
 `7.3.0-rc6-omamobile-push1-gaf204502c3a8`: `tcpci_maxim` records the load switch's state,
@@ -1174,9 +1174,20 @@ isolated.
   `normal`, gadget configured, EXTBST_CTRL (0x92) reads 0, TPU module loaded; no oops or PHY
   error. A `systemctl reboot` through the new shutdown hook ended cleanly (journal to
   `systemd-shutdown`, empty pstore) and the next boot came up the same.
-- **To run on the hub, attended:** the unpowered hub and the G5 dock in both orientations again;
-  then, while the phone sources the unpowered hub, a `systemctl reboot` and an `echo b >
-  /proc/sysrq-trigger`, watching the hub's light (VBUS) until the drivers load.
+- **Unpowered USB 2 hub (reversed plug):** `[source]` `[host]`, EXTBST_CTRL 01, `vbus-ext-boost`
+  enabled, charger offline; the hub, its RTL8152 and card reader at 480M, a USB 3 flash drive
+  at 5000M. One `unexpected setup context command completion code 0x11`, recovered.
+- **`systemctl reboot` while sourcing the hub:** the hub's light went off at shutdown (the new
+  hook) and stayed off.
+- **`echo b > /proc/sysrq-trigger` while sourcing (EXTBST_CTRL 01 logged just before):** no
+  shutdown hook, so the light stayed on through the reset and went off when the bootloader
+  reached fastboot: the bootloader ends VBUS itself, before Linux.
+- **G5 dock, `normal` then flipped to `reverse`:** each time `[sink]` `[host]`, EXTBST_CTRL 00,
+  two hubs and the RTL8153 at 5000M, the USB 2 side (hubs, audio, HID, billboard) at 480M/12M,
+  Ethernet up, charger input limit 3 A. One recovered `device not accepting address 2` on the
+  SuperSpeed hub; no HC died or Host System Error, no tcpm error, no oops.
+- Each reboot and the reset landed in fastboot (the known landing on this phone), then
+  `fastboot reboot` after the identity check.
 - `tools/kernel-pr-check --build --merge` on #376's updated branch: all ok (dtschema not
   installed here, so the binding and dtbs checks are left to CI).
 
