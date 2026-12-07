@@ -149,7 +149,9 @@ if [ -n "$b" ] && command -v readelf >/dev/null; then
 fi
 # The compiler patch knows every build tools/tpu-provision accepts, each pinned
 # to its library's SHA-256
-for v in $(grep -oE 'cheetah:17/[A-Z0-9.]+/' ../../tools/tpu-provision 2>/dev/null | cut -d/ -f2); do
+builds=$(grep -oE 'cheetah:17/[A-Z0-9.]+/' ../../tools/tpu-provision 2>/dev/null | cut -d/ -f2)
+[ -n "$builds" ] || fail "tools/tpu-provision lists the builds it accepts"
+for v in $builds; do
   grep -cE "\{\"$v\", \"[0-9a-f]{64}\",$" bionic/tpu-compile.c >/dev/null || fail "tpu-compile has no hash-pinned patch for $v"
 done
 # tpu-compile's SHA-256 agrees with sha256sum, across the padding boundaries
