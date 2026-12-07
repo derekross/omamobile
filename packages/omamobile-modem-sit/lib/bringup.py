@@ -52,7 +52,7 @@ import data_call
 from data_call import paths as bearer_paths
 from ims import register, start_stack
 from isim import bearer_dns, ipv6_pcscf, resolve_on_bearer, resolve_system
-from radio_settings import SAVED_NR, nr_mode
+from radio_settings import NR_MODE_NSA, SAVED_NR, nr_mode, nsa_radio_on
 from sit import ModemError
 
 
@@ -429,6 +429,11 @@ def start(service, settings, stopped=lambda: False):
     if profiles:
         provision_profiles(client, profiles)
     lte = net.get('nr', 'off') == 'off'
+    # nr = nsa: NR mode 1 and EN-DC as stock (nsa_radio_on below); LTE
+    # anchors with 5G NSA, the phone attaches as EN-DC capable.
+    nsa = net.get('nr', 'off') == 'nsa'
+    set_nr = lte or nsa
+    nr_target = NR_MODE_NSA if nsa else 0
     nr_after_radio = False
     try:
         after_on = net.getboolean('nr_after_radio_on', False)
@@ -438,7 +443,7 @@ def start(service, settings, stopped=lambda: False):
         print(f"nr_after_radio_on = {net.get('nr_after_radio_on')!r} isn't yes or no; "
               'the NR mode is set as by default', flush=True)
         after_on = False
-    if lte and not already_on and after_on:
+    if set_nr and not already_on and after_on:
         # [network] nr_after_radio_on = yes: never with the radio off. On a
         # second Pixel 7 Pro this modem sometimes accepted SET_NR_MODE with
         # the radio off (reading 0) instead of refusing it, put the mode back
@@ -449,13 +454,13 @@ def start(service, settings, stopped=lambda: False):
         # the reference 7 Pro registers with the order below.
         nr_after_radio = True
         print('NR mode: set right after radio on (nr_after_radio_on)', flush=True)
-    elif lte:
+    elif set_nr:
         # Before radio on, as stock sets its network type: changed after
         # registration it made the CP register again. This modem refuses
         # SET_NR_MODE with the radio off (error 2, 2026-11-02), so then it is
         # set right after radio on, still before registration.
         try:
-            nr_mode(client)
+            nr_mode(client, mode=nr_target)
         except ModemError as error:
             if already_on:
                 raise
@@ -463,7 +468,9 @@ def start(service, settings, stopped=lambda: False):
             nr_after_radio = True
             print(f'NR mode refused with the radio off ({error}); setting it after radio on', flush=True)
     service.pump()
-    if not already_on and net.get('carrier_manifest', '').strip():
+    # With nr = nsa also when the radio was already on: the SIT radio power
+    # in nsa_radio_on must follow the carrier config.
+    if (not already_on or nsa) and net.get('carrier_manifest', '').strip():
         # Stock applies the carrier profile before the radio comes on; with
         # the radio switched on first (2026-11-02) the modem confirmed the
         # profile 11 s later and then stopped searching. Wait for its status
@@ -480,7 +487,9 @@ def start(service, settings, stopped=lambda: False):
         radio(True)
         began = time.monotonic()
         if nr_after_radio:
-            nr_mode(client)
+            nr_mode(client, mode=nr_target)
+    if nsa:
+        nsa_radio_on(client)
     service.stage('registering')
     print('Startup: waiting for packet registration' + (' on LTE' if lte else ''), flush=True)
     timeout = net.getint('register_timeout', 180)

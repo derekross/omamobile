@@ -78,6 +78,11 @@ def show(status):
                if 'pin_retries' in sim else '')
     print(f"SIM: {sim.get('state', 'unknown')}{retries}; radio: {m.get('radio', 'unknown')}")
     print(f"network: {m.get('registration')} {m.get('tech')} {m.get('operator')}".rstrip())
+    nr = [c for c in m.get('carriers') or [] if c.get('rat') == 'NR']
+    if nr:
+        print('5G NSA: connected (' + ', '.join(f"NR-ARFCN {c['channel']} {c['bandwidth_mhz']} MHz" for c in nr) + ')')
+    elif m.get('nr_available'):
+        print('5G NSA: available')
     print(f"IMS voice: {'yes' if m.get('voice') else 'no'}, SMS: {'yes' if m.get('sms') else 'no'}, "
           f"data bearer: {'up' if m.get('data') else 'down'} (IMS {m.get('ims', 'unknown')})")
     for call in status.get('calls', []):

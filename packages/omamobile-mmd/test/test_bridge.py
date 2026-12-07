@@ -76,6 +76,19 @@ class Derive(unittest.TestCase):
         self.assertEqual(bridge.derive(registered_status(signal=None))['signal'], 0)
         self.assertEqual(bridge.derive(blank_status(sim='ready', radio='on', signal=40))['signal'], 0)
 
+    def test_nsa_adds_5gnr_to_lte(self):
+        lte = bridge.derive(registered_status(tech='LTE'))['access']
+        self.assertEqual(lte, mm.ACCESS['LTE'])
+        status = registered_status(tech='LTE')
+        status['modem']['nr_available'] = True
+        self.assertEqual(bridge.derive(status)['access'], mm.ACCESS['LTE'] | mm.ACCESS['NR'])
+        status = registered_status(tech='LTE-CA')
+        status['modem']['nr'] = True
+        self.assertEqual(bridge.derive(status)['access'], mm.ACCESS['LTE'] | mm.ACCESS['NR'])
+        status = registered_status(registration='searching')
+        status['modem']['nr_available'] = True
+        self.assertEqual(bridge.derive(status)['access'], 0)
+
     def test_details(self):
         d = bridge.derive(blank_status(sim='pin'))
         self.assertEqual((d['unlock'], d['emergency_only'], d['sim_object'], d['interfaces']),

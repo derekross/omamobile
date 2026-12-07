@@ -88,6 +88,29 @@ def lte_rsrp(payload):
     return -rsrp if 44 <= rsrp <= 140 else None
 
 
+def physical_channels(payload):
+    """IND_PHYSICAL_CHANNEL_CONFIG (0x0742), as stock's
+    FillPhysicalChannelConfigV1_6 reads it: u32 count, then 62-byte records:
+    status (1 primary, 2 secondary), u32 bandwidth in kHz, the RAT (14 LTE,
+    20 LTE-CA, 21/22 NR), one byte, u32 channel (EARFCN, or NR-ARFCN for NR).
+    With 5G NSA the registration stays on LTE; the NR carrier shows only
+    here, as on Android (its 5G connected state)."""
+    if len(payload) < 4:
+        return []
+    count = struct.unpack_from('<I', payload)[0]
+    carriers = []
+    for i in range(min(count, 16)):
+        offset = 4 + 62 * i
+        if offset + 11 > len(payload):
+            break
+        rat = payload[offset + 5]
+        carriers.append(dict(rat='NR' if rat in (21, 22) else 'LTE' if rat in (14, 20) else str(rat),
+                             channel=struct.unpack_from('<I', payload, offset + 7)[0],
+                             bandwidth_mhz=struct.unpack_from('<I', payload, offset + 1)[0] // 1000,
+                             primary=payload[offset] == 1))
+    return carriers
+
+
 def signal_percent(rsrp):
     """-140..-44 dBm onto 0..100 (ModemManager's SignalQuality), 0 unknown."""
     if rsrp is None:
@@ -318,9 +341,10 @@ class Service:
         except ValueError:
             self.follow = False
         self.indication_counts = {}
-        self.net = dict(reg='unknown', rat='', operator='', plmn='')
+        self.net = dict(reg='unknown', rat='', operator='', plmn='', nr_available=False, dcnr_restricted=False)
         self.last_registration = None
         self.signal = 0
+        self.carriers = []
         # The carrier profile: the configured manifest ID ('' off), whether
         # the one reply went out, and the modem's 0x4601 (status, cause).
         self.manifest_setting = self.settings['network'].get('carrier_manifest', '').strip()
@@ -495,6 +519,14 @@ class Service:
                 self.network_time = dict(nitz, received=int(time.time()))
                 print('Network time zone (NITZ): UTC%+d min, DST %d, network %s'
                       % (nitz['offset_minutes'], nitz['dst'], nitz['plmn'] or 'unknown'), flush=True)
+                self.publish()
+        elif ident == 0x0742:
+            carriers = physical_channels(packet[8:])
+            if carriers != self.carriers:
+                self.carriers = carriers
+                print('carriers:', '; '.join(f"{c['rat']} {c['channel']} {c['bandwidth_mhz']} MHz"
+                                              + (' primary' if c['primary'] else '') for c in carriers) or 'none',
+                      flush=True)
                 self.publish()
         elif ident == 0x0906:
             # IND_SIGNAL_STRENGTH, every second or two: publish on a change only.
@@ -701,10 +733,21 @@ class Service:
                 self.net['reg'] = {0: 'not-registered', 1: 'home', 2: 'searching', 3: 'denied',
                                    5: 'roaming'}.get(ps[0], 'unknown')
                 self.net['rat'] = RATS.get(ps[3], str(ps[3]))
-                # Each change of state, reject cause or RAT, codes only.
-                if (ps[0], ps[1], ps[3]) != self.last_registration:
-                    self.last_registration = (ps[0], ps[1], ps[3])
-                    print('Packet registration:', f"{self.net['reg']} (state {ps[0]}), reject {ps[1]}, RAT {ps[3]}",
+                # The NR indicators, at the payload offsets stock's
+                # ProtocolNetDataRegStateAdapter reads (IsDcNrRestricted 0x28,
+                # IsNrAvailable 0x29, in replies of at least 0x2a bytes): the
+                # LTE cell offers 5G NSA and this phone may use it. Android's
+                # 5G icon.
+                if len(ps) >= 0x2a:
+                    self.net['dcnr_restricted'] = ps[0x28] == 1
+                    self.net['nr_available'] = ps[0x29] == 1
+                # Each change of state, reject cause, RAT or NR availability, codes only.
+                key = (ps[0], ps[1], ps[3], self.net['nr_available'], self.net['dcnr_restricted'])
+                if key != self.last_registration:
+                    self.last_registration = key
+                    print('Packet registration:', f"{self.net['reg']} (state {ps[0]}), reject {ps[1]}, RAT {ps[3]}"
+                          + (', NR available' if self.net['nr_available'] else '')
+                          + (', DCNR restricted' if self.net['dcnr_restricted'] else ''),
                           flush=True)
             if ps and ps[0] in (1, 5):
                 self.net.update(operator_name(self.client.request(0x0702, timeout=5)))
@@ -790,7 +833,9 @@ class Service:
                      ims='registered' if voice or sms else self.ims_state,
                      apn=dict(self.apn), data_available=self.apn.get('source') != 'none',
                      emergency_numbers=list(EMERGENCY + (EMERGENCY_NO_SIM if self.sim['state'] == 'absent' else ())),
-                     network_time=self.network_time)
+                     network_time=self.network_time,
+                     nr=any(c['rat'] == 'NR' for c in self.carriers), carriers=list(self.carriers),
+                     nr_available=self.net['nr_available'] and not self.net['dcnr_restricted'])
         calls = [{k: v for k, v in c.items() if k != 'modem_id'} for c in self.calls.values()]
         if public:
             # No numbers in the world-readable copy.
