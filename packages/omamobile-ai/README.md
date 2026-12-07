@@ -52,9 +52,9 @@ with a missing or wrong token get `401 Unauthorized`.
 
 The unit runs unprivileged (`DynamicUser`, `ProtectSystem=strict`,
 `ProtectHome`, `PrivateTmp`, `NoNewPrivileges`, and loopback-only
-`IPAddressAllow=localhost`). The `IPAddressAllow=localhost` restriction
-means the default unit cannot listen on the USB address or reach the network
-on purpose.
+`IPAddressDeny=any` with `IPAddressAllow=localhost`). The unit can bind
+addresses, but answers only localhost: with that pair it cannot serve on the
+USB address or reach the network on purpose.
 
 If you enable USB listening (`LISTEN_HOST=172.16.42.1`), you need a systemd
 drop-in for `omamobile-ai.service` that widens the network allow-list, e.g.:

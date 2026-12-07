@@ -17,6 +17,7 @@ license=(MIT)
 depends=(bash systemd)
 optdepends=(
   'omamobile-llama: the inference backend (llama-server)'
+  'power-profiles-daemon: USB_BOOST=1 raises the power profile over D-Bus'
 )
 makedepends=(cargo pkgconf)
 install=omamobile-ai.install
