@@ -43,6 +43,12 @@ assert sar.sar_rf_request(5, 8) == bytes.fromhex("0005000100070001040008000000")
 assert sar.wifi_command("phy0", 14) == ["iw", "phy", "phy0", "set", "sar_specs", "power", "0:56", "1:56"]
 assert sar.wifi_command("phy0", 0)[-2:] == ["0:0", "1:0"]
 
+# The backoff is the owner's choice: off unless OMAMOBILE_SAR_BACKOFF=yes
+assert not sar.backoff_enabled({})
+assert not sar.backoff_enabled({"OMAMOBILE_SAR_BACKOFF": "no"})
+assert not sar.backoff_enabled({"OMAMOBILE_SAR_BACKOFF": ""})
+assert sar.backoff_enabled({"OMAMOBILE_SAR_BACKOFF": "yes"})
+
 # Near sends the backoff once, far gives it back, a new phy while near gets
 # the limit, and the exit clears it
 sent = []
@@ -62,4 +68,4 @@ del sent[:]; b.clear()
 assert sent == [], sent
 b.apply(True); del sent[:]; b.clear()
 assert sent == [("modem", False), ("wifi", False, ("phy0", "phy1"))], sent
-print("ok - SAR requests ask for non-wakeup delivery; replies decode; near lowers the modem and Wi-Fi, far and exit give it back")
+print("ok - SAR requests ask for non-wakeup delivery; replies decode; the backoff is off unless turned on; with it, near lowers the modem and Wi-Fi, far and exit give it back")

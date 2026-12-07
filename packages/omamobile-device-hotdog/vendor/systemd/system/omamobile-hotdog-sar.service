@@ -3,9 +3,10 @@
 # near/far state in /run/omamobile/sar/ (device/hotdog/SENSORS-PLAN.md
 # section 6). It subscribes once over QMI with non-wakeup delivery, so a grip
 # never wakes the phone, and follows SLPI restarts through the QRTR name
-# service. While near, the modem gets QMI SAR state 8 and Wi-Fi a 14 dBm
-# limit (CAP_NET_ADMIN, for nl80211); far gives both back.
-#   /etc/omamobile/sar.conf               OMAMOBILE_SAR_BACKOFF=no, ..._MODEM_STATE, ..._WIFI_DBM
+# service. By default it only reports near/far. With the owner's
+# OMAMOBILE_SAR_BACKOFF=yes, the modem gets QMI SAR state 8 and Wi-Fi a
+# 14 dBm limit while near (CAP_NET_ADMIN, for nl80211); far gives both back.
+#   /etc/omamobile/sar.conf               OMAMOBILE_SAR_BACKOFF=yes, ..._MODEM_STATE, ..._WIFI_DBM
 #   systemctl mask omamobile-hotdog-sar   keeps it off
 [Unit]
 Description=OnePlus 7T Pro SAR sensor state (SX9324 through the Sensor Core)

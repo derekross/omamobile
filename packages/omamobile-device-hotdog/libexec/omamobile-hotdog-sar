@@ -18,7 +18,10 @@ at that moment, so the daemon subscribes once and keeps the subscription. It
 asks for non-wakeup delivery: a grip never wakes the phone from sleep, and the
 state catches up at the next wake.
 
-While the state is near, the radios transmit less (section 6, R4-R5):
+The radio backoff is off unless the owner turns it on
+(OMAMOBILE_SAR_BACKOFF=yes): stock sends nothing, and it costs signal most of
+the time the phone is held. With it on, the radios transmit less while the
+state is near (section 6, R4-R5):
 
   modem    QMI SAR RF state 8 (QRTR service 17 on the modem); the modem's
            own tables take 2-3 dB off LTE bands 3 and 7 and nothing off
@@ -31,7 +34,8 @@ Far gives both back. An unknown state (the Sensor Core restarting) keeps
 the last one, and the daemon's exit clears them. Settings, read from the
 unit's environment (/etc/omamobile/sar.conf):
 
-  OMAMOBILE_SAR_BACKOFF=no        report the state only
+  OMAMOBILE_SAR_BACKOFF=yes       lower the radios while near (default:
+                                  no, report the state only)
   OMAMOBILE_SAR_MODEM_STATE=8     the modem's RF state while near
   OMAMOBILE_SAR_WIFI_DBM=14       the Wi-Fi limit while near (0: none)
 
@@ -65,7 +69,14 @@ QMI_SAR_SERVICE, QMI_SAR_RF_SET_STATE = 17, 0x0001
 MODEM_NODE = 0
 
 RUN = os.environ.get("OMAMOBILE_SAR_DIR", "/run/omamobile/sar")
-BACKOFF = os.environ.get("OMAMOBILE_SAR_BACKOFF", "yes") != "no"
+
+
+def backoff_enabled(env):
+    """The backoff runs only when the owner turned it on."""
+    return env.get("OMAMOBILE_SAR_BACKOFF", "no") == "yes"
+
+
+BACKOFF = backoff_enabled(os.environ)
 NEAR_MODEM_STATE = int(os.environ.get("OMAMOBILE_SAR_MODEM_STATE", "8"))
 NEAR_WIFI_DBM = float(os.environ.get("OMAMOBILE_SAR_WIFI_DBM", "14"))
 IEEE80211 = "/sys/class/ieee80211"
@@ -345,6 +356,8 @@ def main():
     signal.signal(signal.SIGINT, stop)
     if not once:
         publish("unknown")
+        log("radio backoff %s" % ("on (OMAMOBILE_SAR_BACKOFF=yes)" if backoff
+                                  else "off: reporting near/far only"))
     deadline = time.monotonic() + 30 if once else None
     try:
         while running:
