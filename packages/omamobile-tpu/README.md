@@ -136,7 +136,9 @@ few quantization steps apart), about 1 ms per frame on the TPU.
 Google's files are used as they are on disk. One exception happens in
 memory: Google's compiler picks its configuration by a runtime version that a
 plain TFLite model doesn't carry, and `tpu-compile` changes the two
-instructions that load it, for each supported build only (`bionic/tpu-compile.c`).
+instructions that load it, only in a library whose SHA-256 is that of a
+supported build; any other library is refused before it is loaded
+(`bionic/tpu-compile.c`).
 
 ## Turning it off and removing it
 

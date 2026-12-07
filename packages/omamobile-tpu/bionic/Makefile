@@ -80,7 +80,7 @@ $(SVCWAIT): tpu-svcwait.c $(STUBLIBS)
 
 # The compiler finds ashmem through dlsym(RTLD_DEFAULT): tpu-compile exports
 # memfd-backed versions, so they must be in its dynamic symbol table.
-$(COMPILE): tpu-compile.c $(STUBLIBS)
+$(COMPILE): tpu-compile.c sha256.h $(STUBLIBS)
 	@mkdir -p $(@D)
 	$(CLANG) $(FREE) -Wl,--export-dynamic -L$(STUBS) -o $@ $< -lc -lm -ldl
 
