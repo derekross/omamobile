@@ -299,7 +299,7 @@ grep -qx 'ConditionPathExists=/sys/bus/platform/devices/154b0000.aoc' vendor/sys
 grep -q '^After=.*omamobile-stallion-trusty.service' vendor/systemd/system/omamobile-stallion-aoc.service \
   || fail "the AoC start comes after the Trusty start"
 # The speaker tuning: after the AoC start, at every boot, only with the
-# owner's file; the loader parses stock's layout and refuses another, and
+# owner's file and the owner's switch; the loader parses stock's layout and refuses another, and
 # sends nothing off a 10a.
 [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-stallion-speaker-tuning.service") == ../omamobile-stallion-speaker-tuning.service ]] \
   || fail "the speaker tuning's wants link"
@@ -307,6 +307,10 @@ grep -qx 'ConditionPathExists=/usr/lib/firmware/updates/ti_sp_tuning-stallion.bi
   || fail "the speaker tuning is skipped without the owner's file"
 grep -qx 'After=omamobile-stallion-aoc.service' vendor/systemd/system/omamobile-stallion-speaker-tuning.service \
   || fail "the speaker tuning comes after the AoC start"
+grep -qx 'ConditionPathExists=/etc/omamobile/speaker-tuning-enable' vendor/systemd/system/omamobile-stallion-speaker-tuning.service \
+  || fail "the speaker tuning is opt-in: off without the owner's switch"
+grep -qx 'ConditionPathExists=/etc/omamobile/modem-svc-enable' vendor/systemd/system/omamobile-stallion-modem-svc.service \
+  || fail "the modem service platform is opt-in: off without the owner's switch"
 grep -c '"google,zumapro-stallion"' src/stallion-speaker-tuning.c >/dev/null || fail "the speaker tuning runs on the 10a's compatible only"
 # stock's layout: two channels of 2412 bytes (0x020012d8 at offset 76), data from 88
 head -c $((88 + 2 * 2412)) /dev/zero > "$tmp/tuning.bin"
