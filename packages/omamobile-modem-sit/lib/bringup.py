@@ -105,6 +105,80 @@ def sim_ready(payload):
         for i in range(3, 3 + payload[2] * 63, 63))
 
 
+# GET_SLOT_STATUS (stock fillSlotStatusDataFromModemData, port layout): a
+# count, then 105-byte records, one per physical slot: card state (0 absent,
+# 1 present, 2 error), ATR length and 33 ATR bytes, EID length (0 for a plain
+# tray) and 16 EID bytes, a port count, then 13-byte ports: ICCID length and
+# 10 ICCID bytes, the logical slot (0xff unmapped), port active. Only the
+# card state, the two lengths and the port's logical slot are read here:
+# the ATR, EID and ICCID bytes are never kept or logged.
+SLOT_RECORD = 105
+PORT = 0x35
+SLOT_MODES = ('auto', 'tray', 'esim')
+SLOT_RECHECK = 10
+
+
+def slot_status(payload):
+    """[(physical slot, card state, is eUICC, profile on port 0, logical slot of port 0)]."""
+    if not payload or not 1 <= payload[0] <= 4 or len(payload) < 1 + payload[0] * SLOT_RECORD:
+        raise ValueError('Unexpected slot status layout')
+    slots = []
+    for index in range(payload[0]):
+        record = payload[1 + index * SLOT_RECORD:1 + (index + 1) * SLOT_RECORD]
+        has_port = record[PORT - 1] >= 1
+        slots.append((index, record[0], record[0x23] > 0,
+                      has_port and record[PORT] > 0, record[PORT + 11] if has_port else 0xff))
+    return slots
+
+
+def slot_target(slots, mode):
+    """The physical slot the SIM stack should use, or None to leave it.
+    tray: the first slot without an EID; esim: the first eUICC. auto: the
+    tray when it holds a card, else an eUICC with an enabled profile, else
+    nothing (a single-slot phone, or nothing to use)."""
+    tray = next((s for s in slots if not s[2]), None)
+    euicc = next((s for s in slots if s[2]), None)
+    if mode == 'tray':
+        return tray
+    if mode == 'esim':
+        return euicc
+    if tray and tray[1] == 1:
+        return tray
+    if euicc and euicc[1] == 1 and euicc[3]:
+        return euicc
+    return None
+
+
+def choose_slot(client, net):
+    """[network] sim_slot: map logical slot 0 (this service's SIM stack) to
+    the tray or the eUICC before the SIM wait, with stock's one-entry
+    SET_LOGICAL_TO_PHYSICAL_SLOT_MAPPING (count, then physical slot and port
+    pairs, four of them). A modem without slot status keeps its mapping."""
+    mode = net.get('sim_slot', 'auto').strip().lower()
+    if mode not in SLOT_MODES:
+        raise ValueError('[network] sim_slot must be auto, tray or esim')
+    try:
+        slots = slot_status(client.request(0x024d))
+    except (ModemError, TimeoutError, ValueError) as error:
+        print(f'SIM slots: no slot status ({error}); keeping the modem\'s mapping', flush=True)
+        return
+    print('SIM slots (physical, card state, eUICC, profile, logical):', slots, flush=True)
+    target = slot_target(slots, mode)
+    if target is None:
+        print(f'SIM slots: {mode}: nothing to switch to; keeping the modem\'s mapping', flush=True)
+        return
+    name = 'eUICC' if target[2] else 'tray'
+    if target[4] == 0:
+        print(f'SIM slots: the {name} (physical {target[0]}) is already this stack\'s SIM', flush=True)
+        return
+    try:
+        client.request(0x0250, bytes([1, target[0], 0]) + bytes(6))
+    except (ModemError, TimeoutError) as error:
+        print(f'SIM slots: switching to the {name} (physical {target[0]}) refused ({error})', flush=True)
+        return
+    print(f'SIM slots: this stack now uses the {name} (physical {target[0]})', flush=True)
+
+
 # AOSP RIL_AppState values that need the user (the RIL has no PIN entry):
 # PIN, PUK and subscription personalisation (a network lock).
 LOCKS = {2: 'PIN', 3: 'PUK', 4: 'network'}
@@ -349,12 +423,22 @@ def start(service, settings, stopped=lambda: False):
     previous = None
     locked = None
     last = b''
+    slot_check = None
 
     def usim_ready():
-        nonlocal previous, locked, last
+        nonlocal previous, locked, last, slot_check
         payload = client.request(0x0200)
         ready = sim_ready(payload)
         last = payload
+        # Still no card SLOT_RECHECK s into the wait: the slot status read
+        # before it may have been stale (a mapping still settling), or the
+        # eUICC was slow to come up. Choose once more.
+        if payload[:1] == b'\0' and slot_check != 'done':
+            if slot_check is None:
+                slot_check = time.monotonic()
+            elif time.monotonic() - slot_check >= SLOT_RECHECK:
+                slot_check = 'done'
+                choose_slot(client, net)
         # Card state and application type/state only: never AIDs or labels.
         state = (payload[0], tuple((payload[i], payload[i + 1])
                  for i in range(3, 3 + payload[2] * 63, 63)))
@@ -372,6 +456,7 @@ def start(service, settings, stopped=lambda: False):
             raise RuntimeError('SIM not usable: ' + LOCK_ADVICE[lock])
         return ready
     service.stage('sim')
+    choose_slot(client, net)
     print('Startup: waiting for physical USIM ready', flush=True)
     timeout = net.getint('sim_timeout', 120)
     try:

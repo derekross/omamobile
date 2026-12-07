@@ -16,6 +16,19 @@ import paths
 import service as app_service
 import sit
 
+
+# These fake modems don't answer GET_SLOT_STATUS; the slot choice has its
+# own tests (test_bringup.SlotTests).
+SLOT_PATCH = patch.object(bringup, 'choose_slot')
+
+
+def setUpModule():
+    SLOT_PATCH.start()
+
+
+def tearDownModule():
+    SLOT_PATCH.stop()
+
 FAKE = '0123456789abcdef0123456789abcdef01234567'
 
 
