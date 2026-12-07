@@ -37,7 +37,7 @@ run() { # NAME [env...]: a fresh scratch root, then the script
   : > "$r/calls"
   env -i PATH="$F:/usr/bin:/bin" T="$r" OMAMOBILE_MODEM_TEST=1 OMAMOBILE_MODEM_STOP_WITNESS_VERSION="$t/stop-witness-version" OMAMOBILE_SYS="$r/sys" OMAMOBILE_DT="$r/dt" \
     OMAMOBILE_MODEM_LATCH="$r/latch" OMAMOBILE_MODEM_CP="$t/cp" \
-    OMAMOBILE_VENDOR_CHROOT="$t/chroot" OMAMOBILE_MODEM_LOG="$r/log" OMAMOBILE_MODEM_POLL=0 OMAMOBILE_MODEM_SVC_IMAGE="$t/no-svc-image" "$@" \
+    OMAMOBILE_VENDOR_CHROOT="$t/chroot" OMAMOBILE_MODEM_LOG="$r/log" OMAMOBILE_MODEM_POLL=0 OMAMOBILE_MODEM_SVC_IMAGE="$t/no-svc-image" OMAMOBILE_MODEM_SVC_ENABLE="$t/svc-enable" "$@" \
     bash bin/omamobile-stallion-modem-up --phone > "$r/out" 2>&1
 }
 
@@ -47,7 +47,7 @@ run() { # NAME [env...]: a fresh scratch root, then the script
 run_tree() { local r=$t/$1; shift; rm -rf "$r"; mkdir -p "$r/sys/module/pcie_aspm/parameters" "$r/dt/cpif" "$r/log"; : > "$r/calls"
   env -i PATH="$F:/usr/bin:/bin" T="$r" OMAMOBILE_MODEM_TEST=1 OMAMOBILE_MODEM_STOP_WITNESS_VERSION="$t/stop-witness-version" OMAMOBILE_SYS="$r/sys" OMAMOBILE_DT="$r/dt" \
     OMAMOBILE_MODEM_LATCH="$r/latch" OMAMOBILE_MODEM_CP="$t/cp" \
-    OMAMOBILE_VENDOR_CHROOT="$t/chroot" OMAMOBILE_MODEM_LOG="$r/log" OMAMOBILE_MODEM_POLL=0 OMAMOBILE_MODEM_SVC_IMAGE="$t/no-svc-image" "$@" \
+    OMAMOBILE_VENDOR_CHROOT="$t/chroot" OMAMOBILE_MODEM_LOG="$r/log" OMAMOBILE_MODEM_POLL=0 OMAMOBILE_MODEM_SVC_IMAGE="$t/no-svc-image" OMAMOBILE_MODEM_SVC_ENABLE="$t/svc-enable" "$@" \
     bash bin/omamobile-stallion-modem-up --phone > "$r/out" 2>&1; }
 run_tree k2 IN_TREE=1 MMD=1 || { cat "$t/k2/out"; fail "a start with the kernel's drivers succeeds"; }
 c=$t/k2/calls
@@ -61,9 +61,17 @@ grep -q '^insmod' "$c" && fail "nothing is insmodded: the kernel's drivers only"
 grep -q 'drivers: the running kernel' "$t/k2/out" || fail "the start says which drivers it used"
 # Google's modem service platform: started after the profile's check (the
 # drivers are loaded then) and before the CP boots, when its image is there
-grep -q 'start --no-block omamobile-stallion-modem-svc' "$c" && fail "no service platform start without its image"
-grep -q 'no modem service platform image' "$t/k2/out" || fail "a missing service platform image is said"
+# when its image is there and the owner has created the switch (opt-in)
+grep -q 'start --no-block omamobile-stallion-modem-svc' "$c" && fail "no service platform start without its switch"
+grep -q 'modem service platform is off (opt-in' "$t/k2/out" || fail "a service platform left off is said"
 mkdir -p "$t/svc/vendor/bin"; printf '#!/bin/true\n' > "$t/svc/vendor/bin/shared_modem_platform"; chmod +x "$t/svc/vendor/bin/shared_modem_platform"
+run_tree koff IN_TREE=1 OMAMOBILE_MODEM_SVC_IMAGE="$t/svc" || { cat "$t/koff/out"; fail "a start with the image but no switch succeeds"; }
+grep -q 'start --no-block omamobile-stallion-modem-svc' "$t/koff/calls" && fail "the service platform's image alone doesn't start it: the switch is off"
+grep -q 'modem service platform is off (opt-in' "$t/koff/out" || fail "the image without the switch says it is off"
+: > "$t/svc-enable"
+run_tree kni IN_TREE=1 || { cat "$t/kni/out"; fail "a start with the switch but no image succeeds"; }
+grep -q 'start --no-block omamobile-stallion-modem-svc' "$t/kni/calls" && fail "no service platform start without its image"
+grep -q 'no modem service platform image' "$t/kni/out" || fail "a missing service platform image is said"
 run_tree ks IN_TREE=1 OMAMOBILE_MODEM_SVC_IMAGE="$t/svc" || { cat "$t/ks/out"; fail "a start with the service platform image succeeds"; }
 cs=$t/ks/calls
 n_svc=$(grep -n 'systemctl start --no-block omamobile-stallion-modem-svc.service' "$cs" | cut -d: -f1)
