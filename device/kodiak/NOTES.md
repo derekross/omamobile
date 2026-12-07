@@ -3,19 +3,26 @@
 
 Tracking issue: https://github.com/derekross/omamobile/issues/199
 
-## Stock facts
+## Verified Stock-D1 + M1/G7/G8 bringup findings (2026-12-03 / 2026-12-04)
+
+- `[V]` **2026-12-03 — Stock D1 (`CP4A.261105.040.D1`) DTB & DTBO:** `vendor_kernel_boot.img` carries two separate base DTBs with `/soc_compatible` `A0` (`0x06:0:0:0`) and `B0` (`0x06:1:0:0`); a second retail unit (originally `CD1A.260905.001.A1`, updated to `CP4A.261105.040.D1`) reports `B0`. `dtbo.img` carries two `kodiak` (`board_id=0x80406`) overlays: entry `37` (`board_rev=0x10000`, `google,malibu-kodiak`) and entry `48` (`board_rev=0x10001`, `google,malibu-kodiak_2`).
+- `[V]` **2026-12-03 — Dual-slot D1 sync & fresh read-only NV backup (G3):** Both slots were synced to `CP4A.261105.040.D1` (`spacecraft-17.4-16729013` on both slots A and B), then Slot B booted a Stock-D1 read-only NV-rescue RAM image (all 108 UFS disk/partition nodes kernel-locked `ro=1`) to pull a fresh read-only `dd` backup of all 13 calibration/recovery partitions (`persist`, `nvdata`, `nvram`, `protect_f`, `protect_s`, `modemdp`, `modem_a`, `modem_b`, `devinfo`, `trusty_persist`, `trusty_userdata`, `metadata`, `mfg_data`) with SHA-256 verification on the phone and across two independent host disks.
+- `[V]` **2026-12-03 — Mainline `v73` (`7.3.0-rc6-omamobile-push1-ge69bee18cf7c`) on Slot B (M1/G7/G8):** Written to Slot B via `fastboot flash` of the five Slot-B images (`boot_b`, `dtbo_b`, `init_boot_b`, `vendor_boot_b`, `vendor_kernel_boot_b`) plus `fastboot set_active b`; `userdata` was not flashed. The booted mainline DTB carried only `/soc_compatible/B0` (`0x06:1:0:0`), and ABL accepted it on this retail B0 unit (`device.conf` lists `b0:0x06:1:0:0` alone until an A0 unit is booted). Verified USB gadget (`1d6b:0104`, NCM + CDC-ACM) and SSH (M1), read-only 512 GB Micron UFS 4.1 Hibern8/42-partition GPT scan + `boot_b` `ret=0` (G7), and read-only tmpfs `/dev/loop0` Omarchy `systemd` PID 1 + OpenSSH handoff (G8).
+- `[V]` **2026-12-04 — Stock-D1 peripheral RAM bring-up:** Slot B then booted a Stock-D1 kernel + RAM-overlay image set (same five `*_b` partitions via `fastboot flash` + `fastboot set_active b`, all 108 UFS nodes + `loop0` kept `ro=1`, Slot A untouched); detailed subsystem, bus, GPIO, and LWIS findings are recorded in [`BRINGUP-NOTES.md`](BRINGUP-NOTES.md).
+
+## Stock facts (build CD1A.260905.001.B1 baseline)
 
 - Model: Pixel 11 Pro XL (`adb shell getprop ro.product.model`)
 - Codename: kodiak (`adb shell getprop ro.product.device`)
 - SoC: Tensor G6 / platform malibu (`adb shell getprop ro.boot.hardware.platform`, `ro.soc.model`)
 - Root compatible: `google,mbu` (stock DTB from `vendor_kernel_boot.img`)
-- `/soc_compatible` node present with one child:
-  - A0: product_id=0x06, major=0x00, minor=0x00, pkg_mode=0x00 (no `/soc_id`)
+- `/soc_compatible` node in `CD1A.260905.001.B1`'s DTB had one child:
+  - A0: product_id=0x06, major=0x00, minor=0x00, pkg_mode=0x00 (no `/soc_id`; see `CP4A.261105.040.D1` above for separate `B0` DTB)
 - GPU: PowerVR (`adb shell getprop ro.hardware.egl` / `ro.hardware.vulkan`)
 - RAM: 16 GB Samsung LPDDR5 (`adb shell getprop ro.boot.hardware.ddr`)
 - Storage: 512 GB Micron UFS 4.1
 - Build: CD1A.260905.001.B1 (`adb shell getprop ro.build.id`)
-- Bootloader: spacecraft-17.4-16238327 on both slots (`fastboot getvar version-bootloader`, confirmed with `--set-active=b`)
+- Bootloader (`CD1A.260905.001.B1` baseline): spacecraft-17.4-16238327 on both slots (`fastboot getvar version-bootloader`, confirmed with `--set-active=b`; updated to `spacecraft-17.4-16729013` on both slots under `CP4A.261105.040.D1` above)
 - Kernel: 6.12.69-android16-6-g5c5f2fea42dd-ab15835541-4k (`adb shell uname -a`)
 - CPU: 6× 0xd8b (rev 1) + 1× 0xd8c (rev 0) (`/proc/cpuinfo`)
 - Boot image header: v4 (`unpack_bootimg` on `init_boot.img` and `boot.img`)
@@ -46,10 +53,10 @@ Tracking issue: https://github.com/derekross/omamobile/issues/199
 - Partition names and by-name → block mapping: from recovery (sysfs/by-name)
 - AVB values: see Stock facts above (factory `vbmeta.img`)
 
-## Hardware from stock DTB (vendor_kernel_boot)
+## Hardware from stock DTB (CD1A.260905.001.B1 vendor_kernel_boot)
 
 - Root compatible: `google,mbu` (no `soc_id`)
-- `/soc_compatible` → A0 (see above)
+- `/soc_compatible` → A0 (`CD1A.260905.001.B1`; see Stock facts above)
 - Watchdogs: `google,wdt` @ 0x200c4000 and 0x200c5000
 - UARTs: `goog,goog-dw-apb-uart` (uart0–10, serial0/1)
 - Display subsystem: `verisilicon,display-subsystem` + `verisilicon,dc9x00` DPU
@@ -71,8 +78,7 @@ Tracking issue: https://github.com/derekross/omamobile/issues/199
 
 ## Status
 
-Stock facts collected and both slots restored to factory. On 2026-11-01 OrangeFox’s recovery replaced slot B’s vendor_boot (stock copy saved by the installer at backup/20261101-151204/vendor_boot_b before the rebuild).
+- **2026-11-01 (`CD1A.260905.001.B1` unit):** Stock facts collected and both slots restored to factory. On 2026-11-01 OrangeFox’s recovery replaced slot B’s vendor_boot (stock copy saved by the installer at backup/20261101-151204/vendor_boot_b before the rebuild).
 Device descriptor added in `device/kodiak/device.conf`.  
 Critical calibration partitions backed up off-device with SHA-256 checksums (persist, modem_a/b, nvdata, nvram, devinfo, trusty_userdata). Taken from OrangeFox recovery on slot B (contents at that time; recovery may have mounted persist/metadata). Not a clean stock baseline.
-
-Next calibration backup will be taken from the Omarchy initramfs on first slot B boot (read-only dd). Checksums and file/folder timestamps will be compared with the OrangeFox backup to see if persist or other calibration partitions changed.
+- **2026-12-03 / 2026-12-04 (`CP4A.261105.040.D1` B0 unit):** Slot A holds untouched stock `CP4A.261105.040.D1` and bootloader `spacecraft-17.4-16729013` on both slots A and B. A fresh read-only backup of all 13 calibration/recovery partitions was taken from the Slot-B Stock-D1 NV-rescue RAM boot after the D1 update (`ro=1` across all 108 UFS nodes). Slot B subsequently booted the five `fastboot flash *_b` images for mainline `v73` M1/G7/G8 (read-only tmpfs `/dev/loop0` Omarchy root, `userdata` untouched) and the Stock-D1 RAM-overlay bring-up session (`BRINGUP-NOTES.md`).

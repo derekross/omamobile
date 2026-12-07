@@ -131,6 +131,29 @@ class CarrierApnTests(unittest.TestCase):
         self.assertIn('https://www.verizon.com/support/', text)
         self.assertNotIn('attach_apn = vzwims', text)
 
+    def test_shipped_overrides_give_vodafone_italy_its_own_apn(self):
+        """222/10 is shared in the database by Vodafone and two resellers,
+        none primary; the reseller listing two codes would win the rank.
+        The override gives Vodafone's own APN; a CoopVoce SIM (222/53)
+        still gets CoopVoce's from the database."""
+        path = os.path.join(self.dir, 'it.xml')
+        Path(path).write_text('''<?xml version="1.0"?>
+<serviceproviders format="2.0"><country code="it">
+  <provider><name>Vodafone</name><gsm><network-id mcc="222" mnc="10"/>
+    <apn value="mobile.vodafone.it"><usage type="internet"/></apn></gsm></provider>
+  <provider><name>WEB CoopVoce</name><gsm>
+    <network-id mcc="222" mnc="10"/><network-id mcc="222" mnc="53"/>
+    <apn value="internet.coopvoce.it"><usage type="internet"/></apn></gsm></provider>
+</country></serviceproviders>
+''')
+        self.assertEqual(carrier_apn.lookup(imsi('222', '10'), path, self.none)['apn'], 'internet.coopvoce.it')
+        found = carrier_apn.lookup(imsi('222', '10'), path, str(OVERRIDES))
+        self.assertEqual((found['apn'], found['attach_apn'], found['carrier'], found['source']),
+                         ('mobile.vodafone.it', '', 'Vodafone', 'override'))
+        found = carrier_apn.lookup(imsi('222', '53'), path, str(OVERRIDES))
+        self.assertEqual((found['apn'], found['source']), ('internet.coopvoce.it', 'carrier-database'))
+        self.assertIn('https://www.vodafone.it/', OVERRIDES.read_text())
+
     def test_override_keys_are_checked_and_like_is_one_hop(self):
         path = os.path.join(self.dir, 'overrides.conf')
         Path(path).write_text(
@@ -176,6 +199,10 @@ class SystemDatabaseTests(unittest.TestCase):
 
     def test_t_mobile(self):
         self.assertEqual(self.look('310', '260')['apn'], 'fast.t-mobile.com')
+
+    def test_vodafone_italy_not_a_reseller(self):
+        found = self.look('222', '10')
+        self.assertEqual((found['apn'], found['carrier']), ('mobile.vodafone.it', 'Vodafone'))
 
     def test_att_operator_not_a_reseller(self):
         found = self.look('310', '410')
