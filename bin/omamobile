@@ -86,7 +86,10 @@ Usage: [DEVICE=<codename>] omamobile <command>
   kexec            Send the freshly built kernel and initramfs to the running phone
                    and jump into them (no reboot or fastboot). Device tree changes
                    still need: omamobile images, then flash the image holding the
-                   DTB (vendor_kernel_boot, or vendor_boot without it)
+                   DTB (vendor_kernel_boot, or vendor_boot without it). On the
+                   installed system the modem must be stopped and fingerprint
+                   not started this boot; the new boot starts without them and
+                   without the AoC
   fastboot         Get the phone into fastboot without buttons (adb or reboot-to;
                    fallback behavior follows the device's boot method)
   flash            Flash the experiment images to slot B and boot them
@@ -1199,6 +1202,26 @@ avb_footers() {
   done
 }
 
+# A kexec resets nothing below the kernel. From the installed system the modem
+# keeps running unless it was stopped, and Trusty keeps its secure-storage
+# state, while the marker that allows one storage proxy per boot lives in /run
+# and goes with the old kernel. Refuse unless neither can carry over. Every
+# question that fails to get an answer refuses too.
+kexec_installed_preflight() {
+  local ssh=$1 marker modem
+  # The fingerprint first: only a reboot clears it, and that restarts the modem
+  marker=$("$ssh" 'if [ -e /run/omamobile-fp/storageproxyd-started ]; then echo yes; else echo no; fi') \
+    || die "cannot check the phone's fingerprint marker; nothing sent"
+  [[ $marker == no ]] || die "fingerprint's secure storage already ran this boot, and Trusty keeps its state over a kexec. Reboot with it masked: tools/phone-ssh 'systemctl mask omamobile-fp.service && systemctl reboot' (unmask it when you're done)"
+  # "failed" is stopped too: for now the modem's clean stop ends that way (#532)
+  modem=$("$ssh" 'systemctl show -p ActiveState --value omamobile-modem.service') \
+    || die "cannot ask the phone about its modem; nothing sent"
+  case $modem in
+    inactive | failed) ;;
+    *) die "the modem is not stopped (omamobile-modem.service: ${modem:-no answer}), and a kexec doesn't reset it. Stop it first: tools/phone-ssh 'systemctl stop omamobile-modem' (about 40 s; don't start it again, reboot instead)" ;;
+  esac
+}
+
 cmd_kexec() {
   local boot="$KERNEL_OUT/arch/arm64/boot" stage="$KERNEL_OUT/initramfs" ssh="$ROOT/tools/phone-ssh"
   [[ -f "$boot/Image" && -f "$KERNEL_OUT/initramfs.cpio.lz4" ]] || die "build the kernel and initramfs first"
@@ -1211,6 +1234,23 @@ cmd_kexec() {
   # report success because the phone's old kernel still answered.)
   local ldso="$stage/lib/ld-musl-aarch64.so.1"
   [[ -f $ldso ]] || die "no musl loader in $stage: build the initramfs first"
+
+  # The installed system (systemd runs it) has things up that the initramfs
+  # never starts; the new boot must not start them a second time.
+  local system append=fbcon=font:TER16x32 unit
+  system=$("$ssh" 'if [ -d /run/systemd/system ]; then echo installed; else echo initramfs; fi') \
+    || die "cannot tell what the phone is running; nothing sent"
+  case $system in
+    installed)
+      kexec_installed_preflight "$ssh"
+      for unit in omamobile-modem-boot.target omamobile-aoc.service omamobile-fp.service; do
+        append+=" systemd.mask=$unit"
+      done
+      say "The new boot starts without the modem, the AoC (sound, sensors) and fingerprint"
+      ;;
+    initramfs) ;;
+    *) die "unexpected answer from the phone: $system; nothing sent" ;;
+  esac
 
   say "Copying kernel, initramfs and kexec to the phone"
   "$ssh" 'rm -rf /run/kexec && mkdir -p /run/kexec/lib'
@@ -1226,7 +1266,7 @@ cmd_kexec() {
 
   local run='cd /run/kexec && ./lib/ld-musl-aarch64.so.1 --library-path /run/kexec/lib ./kexec'
   say "Loading the kernel"
-  "$ssh" "$run -l Image --initrd=initramfs.cpio.lz4 --reuse-cmdline --append=fbcon=font:TER16x32" \
+  "$ssh" "$run -l Image --initrd=initramfs.cpio.lz4 --reuse-cmdline --append='$append'" \
     || die "kexec could not load the kernel; the phone has not moved and still runs its own"
   local booted
   booted=$("$ssh" 'cat /proc/sys/kernel/random/boot_id') || die "cannot read the phone's boot id"

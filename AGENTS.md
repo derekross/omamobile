@@ -83,7 +83,7 @@ tools/phone-ssh CMD    -> run anything; stream files with  ssh 'cat > f' < f
 | Tool | Use |
 | --- | --- |
 | `bin/omamobile capture` | Stock facts over adb/fastboot (live DT, dmesg, iomem with root) into `~/android/reference` (never commit) |
-| `bin/omamobile kexec` | Try a kernel without flashing (USB does not come back after kexec on cheetah) |
+| `bin/omamobile kexec` | Try a kernel without flashing (USB does not come back after kexec on cheetah). From the installed system: stop the modem first and boot with `omamobile-fp.service` masked; the new boot starts without the modem, the AoC and fingerprint |
 | `bin/omamobile fastboot` | Reach fastboot without buttons: adb, `reboot-to bootloader`, or a crash that falls back to slot A |
 | `tools/wifi-w1-capture`, `acpm-stage`, `aoc-stage`, `fingerprint-capture` | Staged bring-up: kmsg streamed to `logs/` first, optional `--watchdog` feeder, `--pstore` afterwards |
 | `tools/usbc-deadman` (+ `usbc-deadman-phone`) | USB-C/charger steps under a dead-man switch; `dump` is read-only |
