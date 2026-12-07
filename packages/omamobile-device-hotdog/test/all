@@ -276,7 +276,7 @@ echo "ok - rmtfs read-only"
 # The modem's file services come from the shared packages (#1215): this
 # package ships no copy of its own, runs them from /usr/bin with its own
 # units, and never beside the shared packages' units
-grep -c "^depends=(.* rmtfs .*tqftpserv[ )]" PKGBUILD >/dev/null &&
+grep -c "^depends=(.* rmtfs 'tqftpserv>=1.3'[ )]" PKGBUILD >/dev/null &&
   grep -cx 'ExecStart=/usr/bin/tqftpserv' vendor/systemd/system/omamobile-tqftpserv.service >/dev/null &&
   grep -cx 'Conflicts=rmtfs.service' vendor/systemd/system/omamobile-rmtfs.service >/dev/null &&
   grep -cx 'Conflicts=tqftpserv.service' vendor/systemd/system/omamobile-tqftpserv.service >/dev/null &&
@@ -284,6 +284,14 @@ grep -c "^depends=(.* rmtfs .*tqftpserv[ )]" PKGBUILD >/dev/null &&
      ! -e vendor/systemd/system/multi-user.target.wants/tqftpserv.service ]] ||
   { echo "not ok - the modem's file services must be the shared packages, run by this package's units only"; exit 1; }
 echo "ok - rmtfs and tqftpserv from the shared packages"
+# tqftpserv runs as root and takes requests from any local QRTR socket: 1.3
+# keeps a path inside its read-write directory, and the sandbox leaves only
+# that directory writable
+for line in ProtectSystem=strict ReadWritePaths=/var/lib/tqftpserv NoNewPrivileges=yes; do
+  grep -cx "$line" vendor/systemd/system/omamobile-tqftpserv.service >/dev/null ||
+    { echo "not ok - omamobile-tqftpserv.service must have $line"; exit 1; }
+done
+echo "ok - tqftpserv 1.3 or later, sandboxed"
 # Shutdown: rmtfs -s stops the modem on SIGTERM, and that stop sent the SoC
 # to its crash dump with the root file system read-write (MODEM-PLAN R9).
 # The unit ends rmtfs with SIGKILL after turning the modem's recovery off,

@@ -9,8 +9,10 @@ url="https://github.com/derekross/omamobile"
 # Apache-2.0.
 license=(MIT Apache-2.0)
 # The modem's file services are the shared rmtfs and tqftpserv packages;
-# this package runs them with the 7T Pro's own units and flags.
-depends=(bash systemd systemd-libs util-linux bluez-utils python modemmanager python-gobject alsa-lib alsa-utils e2fsprogs rmtfs tqftpserv hexagonrpc libssc iio-sensor-proxy iw)
+# this package runs them with the 7T Pro's own units and flags. tqftpserv
+# 1.3 refuses an empty path component, which 1.2 let through as an absolute
+# path outside its read-write directory.
+depends=(bash systemd systemd-libs util-linux bluez-utils python modemmanager python-gobject alsa-lib alsa-utils e2fsprogs rmtfs 'tqftpserv>=1.3' hexagonrpc libssc iio-sensor-proxy iw)
 backup=(etc/pacman.d/omamobile-mirrorlist etc/pam.d/omarchy-lock-fingerprint etc/geoclue/conf.d/92-omamobile-hotdog.conf)
 optdepends=('mmsd-tng: MMS through ModemManager (packaged with the MMS pull request, #936; start it in the session with systemctl --user enable mmsd-tng)'
             'feedbackd: the alert slider sets its profile (Silent, Vibrate, Ring)'
