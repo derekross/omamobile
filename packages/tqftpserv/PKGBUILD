@@ -6,12 +6,12 @@
 
 pkgname=tqftpserv
 pkgver=1.3
-pkgrel=1
+pkgrel=2
 pkgdesc='QRTR TFTP service for Qualcomm modems (serves firmware files, writes only to its state directory)'
 arch=(aarch64)
 url='https://github.com/linux-msm/tqftpserv'
 license=(BSD-3-Clause)
-depends=(glibc qrtr zstd)
+depends=(glibc qrtr zstd xz)
 makedepends=(meson ninja)
 source=("$pkgname-$pkgver.tar.gz::https://github.com/linux-msm/tqftpserv/archive/refs/tags/v$pkgver.tar.gz"
         tqftpserv.service
@@ -32,6 +32,10 @@ build() {
 
 package() {
   meson install -C build --destdir "$pkgdir"
+  # Drop upstream's populate-readwrite helper and its unit: they mount the
+  # persist partition, which this device must never mount (AGENTS.md §1).
+  rm -f "$pkgdir/usr/bin/populate-readwrite.sh" \
+        "$pkgdir/usr/lib/systemd/system/tqftpserv-populate-readwrite.service"
   # Replace upstream's unit with ours: identical content, but pinned here
   # so the package owns it, and so test/all can check it.
   install -Dm644 tqftpserv.service "$pkgdir/usr/lib/systemd/system/tqftpserv.service"
