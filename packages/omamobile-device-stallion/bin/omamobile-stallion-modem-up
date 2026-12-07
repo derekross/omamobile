@@ -61,8 +61,11 @@ SYS=${OMAMOBILE_SYS:-/sys}
 DT=${OMAMOBILE_DT:-/proc/device-tree}
 LOG=${OMAMOBILE_MODEM_LOG:-/var/log/omamobile}
 # Google's modem service platform's image (tools/extract-vendor-chroot -p
-# modem-svc -d stallion), started by its own unit before the CP boots.
+# modem-svc -d stallion), started by its own unit before the CP boots. A
+# closed daemon run as root, so opt-in, off by default, as on the 7 Pro:
+# only when the owner has created the switch (derekross/omamobile#1189).
 SVC_IMAGE=${OMAMOBILE_MODEM_SVC_IMAGE:-/usr/lib/omamobile-vendor/modem-svc/root}
+SVC_ENABLE=${OMAMOBILE_MODEM_SVC_ENABLE:-/etc/omamobile/modem-svc-enable}
 say() { printf 'omamobile-stallion-modem-up: %s\n' "$*"; }
 gnss=0 phone=0 stopped=0
 for a in "$@"; do
@@ -218,7 +221,10 @@ $CHROOT modem check
 # it CPIF drops those requests ("oem_ipc3 is not opened"); with it the 10a's
 # eSIM carried data (MODEM-PLAN M6.1). Its own unit, after the drivers (its
 # channels exist then): a failure there leaves the modem's start alone.
-if [[ -x $SVC_IMAGE/vendor/bin/shared_modem_platform ]]; then
+# Off unless the owner has created $SVC_ENABLE.
+if [[ ! -e $SVC_ENABLE ]]; then
+  say "the modem service platform is off (opt-in: $SVC_ENABLE): the modem's capability requests go unanswered, and the eSIM didn't register without it (device/stallion/MODEM-PLAN.md, 2026-12-03)"
+elif [[ -x $SVC_IMAGE/vendor/bin/shared_modem_platform ]]; then
   systemctl start --no-block omamobile-stallion-modem-svc.service ||
     say "the modem service platform didn't start: the modem's capability requests go unanswered"
 else
