@@ -47,7 +47,9 @@ taskset -c 4-6 llama-bench \
 ```
 
 The big cores (`cpu4-6`) are what `omamobile-ai` uses; the little cores
-(`cpu0-3`) stay off the inference path.
+(`cpu0-3`) stay off the inference path. The model path above is an example:
+this package ships no model, and `omamobile-ai` fetches the GGUF into
+`/usr/share/omamobile-ai/models/`; point `-m` at whichever file you have.
 
 ## License
 
