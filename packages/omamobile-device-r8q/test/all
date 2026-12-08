@@ -246,6 +246,22 @@ sudo_cmd=$(grep '10-alarm' ../../tools/r8q-install | grep 'printf' | sed "s|> /e
 sh -c "$sudo_cmd"
 grep -qx '%wheel ALL=(ALL:ALL) ALL' "$sudo_tmp"
 rm -f "$sudo_tmp"
+# The installer populates the keyring before the first pacman -Sy: a clean
+# phone trusts nothing, and omamobile-keyring's own signature can't be
+# verified before its package is installed. The repo's keyring files are
+# staged into /usr/share/pacman/keyrings first; Omarchy's comes from
+# tools/lib/alarm.sh's verified fetch.
+inst=../../tools/r8q-install
+grep -q 'omamobile-trusted' "$inst"
+grep -q '/usr/share/pacman/keyrings' "$inst"
+grep -q 'alarm_omarchy_keyring' "$inst"
+grep -q 'pacman-key --init' "$inst"
+grep -q 'pacman-key --populate archlinuxarm omamobile omarchy' "$inst"
+# Skip comment lines: the step's own comment names pacman -Sy, and the
+# check is about the commands that run, in order.
+pop=$(grep -n 'pacman-key --populate' "$inst" | grep -v '^[0-9]*:#' | sed -n '1p' | cut -d: -f1)
+syn=$(grep -n 'pacman -Sy' "$inst" | grep -v '^[0-9]*:#' | sed -n '1p' | cut -d: -f1)
+[[ -n $pop && -n $syn && $pop -lt $syn ]] || exit 1
 # Boot tool hygiene.
 ! grep -q 'flash-recovery\|restore-recovery' ../../tools/r8q-boot || exit 1
 ! grep -q 'root::' ../../tools/r8q-boot || exit 1

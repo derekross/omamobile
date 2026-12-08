@@ -55,11 +55,34 @@ with open('/etc/pacman.conf', 'w') as f:
 fi
 EOF
 
-say "3. Installing keyrings..."
+say "3. Staging keyrings and installing keyring packages..."
+# A clean phone trusts nothing: pacman -Sy of omamobile-keyring would fail
+# signature verification before the keyring package itself is installed.
+# Stage this repo's Omamobile keyring files (packages/omamobile-keyring, the
+# same ones tools/lib/alarm.sh stages into its build image) and Omarchy's
+# into /usr/share/pacman/keyrings, populate them, and only then sync.
+here=$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+omamobile_keyring=$here/packages/omamobile-keyring
+for f in omamobile.gpg omamobile-trusted omamobile-revoked; do
+  [[ -f $omamobile_keyring/$f ]] || die "$omamobile_keyring/$f is missing"
+done
+# Omarchy's keyring files are not in this repo: tools/lib/alarm.sh fetches
+# them from Omarchy's repository, checked against its index and a detached
+# signature by Omarchy's pinned packaging key, and caches them (or uses the
+# laptop's own /usr/share/pacman/keyrings when it has all three).
+# shellcheck source=tools/lib/alarm.sh
+source "$here/tools/lib/alarm.sh"
+omarchy_keyring=$(alarm_omarchy_keyring) || die "could not obtain Omarchy's keyring"
+ssh "$REMOTE" 'mkdir -p /usr/share/pacman/keyrings'
+tar -C "$omamobile_keyring" -cf - omamobile.gpg omamobile-trusted omamobile-revoked |
+  ssh "$REMOTE" 'tar -C /usr/share/pacman/keyrings -xf -'
+tar -C "$omarchy_keyring" -cf - omarchy.gpg omarchy-trusted omarchy-revoked |
+  ssh "$REMOTE" 'tar -C /usr/share/pacman/keyrings -xf -'
 ssh "$REMOTE" 'bash -s' << 'EOF'
+set -eu
 if [[ -z "$(pacman-key --list-keys 2>/dev/null)" ]]; then pacman-key --init; fi
-pacman -Sy --noconfirm --needed omamobile-keyring omarchy-keyring
 pacman-key --populate archlinuxarm omamobile omarchy
+pacman -Sy --noconfirm --needed omamobile-keyring omarchy-keyring
 pacman -Sy
 EOF
 
