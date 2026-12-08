@@ -7,6 +7,8 @@ Type=simple
 ExecStart=/usr/bin/omamobile-ai
 Restart=on-failure
 RestartSec=10
+# EX_CONFIG: a missing MODEL_PATH is a configuration problem; do not restart-loop.
+RestartPreventExitStatus=78
 Environment=OMAMOBILE_AI_CONFIG=/etc/omamobile-ai.conf
 DynamicUser=yes
 NoNewPrivileges=yes

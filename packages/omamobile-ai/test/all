@@ -58,46 +58,8 @@ done
 main_rs=rust/src/main.rs
 [[ -f "$main_rs" ]] || fail "missing: $main_rs"
 
-# --- Private method naming ---
-# Private methods must start with underscore and be snake_case.
-private_count=$(grep -cE '^\s*fn\s+_[a-z]' "$main_rs" || true)
-[[ $private_count -ge 5 ]] || fail "need at least 5 private methods (found $private_count)"
-
-# --- Public methods must be small ---
-# Each public fn must be ≤ 20 lines (handlers are allowed more, but still
-# should delegate to private helpers rather than containing logic).
-while IFS= read -r match; do
-  lineno=$(echo "$match" | cut -d: -f1)
-  # Count lines until the next top-level fn at the same or lesser indent.
-  total=0
-  while IFS= read -r line; do
-    total=$((total + 1))
-    ((total > 20)) && fail "public method too long (>$total lines) at line $lineno"
-    # Stop at next top-level fn.
-    echo "$line" | grep -cE '^\s*(pub\s+)?fn\s+[a-z]' >/dev/null && break
-  done < <(tail -n +"$lineno" "$main_rs")
-done < <(grep -n '^\s*pub\s\+fn\|^\s*fn\s\+[a-z]' "$main_rs" | grep -v '^\s*[0-9]*:.*fn\s\+_')
-
-# --- Each handler delegates to private helpers ---
-# handle_chat must call _ensure_llama.
-grep -q '_ensure_llama' "$main_rs" || fail "handle_chat must call _ensure_llama"
-grep -q '_proxy_chat' "$main_rs" || fail "handle_chat must call _proxy_chat"
-
-# The llama.cpp router surface Pi's /login validates must exist.
-for route in /models /props /models/load /models/unload; do
-  grep -qF ".route(\"$route\"" "$main_rs" || fail "missing router route: $route"
-done
-grep -q '"status": { "value"' "$main_rs" || fail "router catalog must report status.value"
-
-# handle_health must call _system_stats.
-grep -q '_system_stats' "$main_rs" || fail "handle_health must call _system_stats"
-
-# The supervisor owns the public port and spawns llama-server behind it.
-grep -q 'listen_port' "$main_rs" || fail "the supervisor binds the configured listen port"
-grep -q 'llama_port' "$main_rs" || fail "llama-server runs on a private internal port"
-grep -q 'idle_timeout_secs' "$main_rs" || fail "the idle timeout must be enforced"
-grep -q 'USB_BOOST' "$main_rs" || fail "USB_BOOST setting must be supported"
-grep -q 'powerprofilesctl' "$main_rs" || fail "powerprofilesctl boost support missing"
+# The Rust behaviour is checked by cargo test below, not by grepping the
+# source's shape; only the file's existence is a packaging fact here.
 if command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ]; then
   if ! PATH="$HOME/.cargo/bin:$PATH" cargo metadata --offline --manifest-path rust/Cargo.toml >/dev/null 2>&1; then
     echo "skip: cargo present but crates not cached offline; not running cargo test"
@@ -132,6 +94,9 @@ for line in DynamicUser=yes NoNewPrivileges=yes ProtectSystem=strict ProtectHome
             IPAddressDeny=any IPAddressAllow=localhost; do
   grep -qF "$line" "$unit" || fail "service missing sandbox line: $line"
 done
+
+# A missing model exits 78 (EX_CONFIG) and must not restart-loop the unit.
+grep -qx 'RestartPreventExitStatus=78' "$unit" || fail "service must set RestartPreventExitStatus=78"
 
 # LICENSE must be non-empty.
 [[ -s LICENSE ]] || fail "LICENSE is empty"

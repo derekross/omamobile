@@ -37,6 +37,10 @@ use tracing::{error, info, warn};
 const WATCHDOG_TICK: Duration = Duration::from_secs(5);
 // How long llama-server gets to open its port before we give up.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
+// EX_CONFIG (sysexits.h): a configuration problem, not a crash. The unit's
+// RestartPreventExitStatus=78 keeps an enabled unit without a model from
+// restarting every 10 s.
+const EX_CONFIG: i32 = 78;
 
 // ─── Configuration ───────────────────────────────────────────────────
 
@@ -240,6 +244,11 @@ fn _validate_config(config: &Config) -> Result<(), String> {
     Ok(())
 }
 
+/// True when the error is the missing-model one from `_validate_config`.
+fn _is_missing_model(e: &str) -> bool {
+    e.starts_with("model not found:")
+}
+
 // ─── Shared state ────────────────────────────────────────────────────
 
 /// Runtime state: config, llama-server child, boost hold child, and last request time.
@@ -275,7 +284,10 @@ pub fn main() {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     if let Err(e) = runtime.block_on(_serve()) {
         error!("fatal: {e}");
-        std::process::exit(1);
+        // A missing model is a configuration problem: exit EX_CONFIG so the
+        // unit's RestartPreventExitStatus=78 stops the restart loop.
+        let code = if _is_missing_model(&e.to_string()) { EX_CONFIG } else { 1 };
+        std::process::exit(code);
     }
 }
 
