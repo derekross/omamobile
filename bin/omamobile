@@ -869,9 +869,9 @@ cmd_initramfs() {
   mkdir -p "$stage/usr/local/bin"
   if [[ -f $ROOT/packages/$DEV_PACKAGE/src/omamobile-bootctl.c ]]; then
     [[ -n ${CLANG_DIR:-} && -d $CLANG_DIR ]] || die "no clang found: run tools/fetch-toolchain (or 'lineage-ref sync', or set CLANG_DIR)"
+    sysroot=$(alpine_sysroot)
     "$CLANG_DIR/bin/clang" --version >/dev/null 2>&1 ||
       die "$CLANG_DIR/bin/clang does not run on this host: set CLANG_DIR to an LLVM built for it (clang, ld.lld and compiler-rt's aarch64 builtins)"
-    sysroot=$(alpine_sysroot)
     builtins=$(find "$CLANG_DIR/lib/clang" -name 'libclang_rt.builtins-aarch64-android.a' | sed -n 1p)
     # A clang that is not Android's (an arm64 builder's own LLVM) ships
     # compiler-rt's generic Linux builtins instead, often behind a symlink
