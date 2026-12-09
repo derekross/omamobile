@@ -202,12 +202,13 @@ revert() {
       force_vbus
       log "modprobe -r tcpci_maxim tcpci tcpm"
       modprobe -r tcpci_maxim tcpci tcpm
-      # The package's rescue stands aside while TCPM owns the port, and
-      # does not start watching again on its own once TCPM is gone: the
-      # link stayed down after this undo until it was restarted (#1315).
+      # The package's rescue exits once TCPM binds the port and, with
+      # Restart=on-failure, does not come back when TCPM is gone: in
+      # #1315's record the link stayed down until it was restarted (by
+      # hand, with force_vbus_valid). --no-block keeps the undo's timing.
       if systemctl cat omamobile-usb-rescue.service >/dev/null 2>&1; then
         log "systemctl restart omamobile-usb-rescue"
-        systemctl restart omamobile-usb-rescue.service || log "omamobile-usb-rescue restart failed"
+        systemctl restart --no-block omamobile-usb-rescue.service || log "omamobile-usb-rescue restart failed"
       fi ;;
     k1b-autoibus-on|k1b-autoibus-off)
       local v
