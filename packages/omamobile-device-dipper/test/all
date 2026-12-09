@@ -48,6 +48,12 @@ grep -q 'printf 1 > /sys/devices/system/cpu/cpu0/cpuidle/state1/disable' "$tmp/r
 for service in rmtfs tqftpserv; do
   [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/$service.service") == "/usr/lib/systemd/system/$service.service" ]] || fail "$service starts with the device package"
 done
+grep -q '^blacklist ath10k_snoc$' "$tmp/root/usr/lib/modprobe.d/omamobile-dipper-wlan.conf" || fail "udev does not load the WLAN driver before the modem"
+grep -q '^After=rmtfs.service$' "$tmp/root/usr/lib/systemd/system/omamobile-dipper-wlan.service" || fail "the WLAN service waits for rmtfs"
+grep -q '^ExecStart=/usr/bin/omamobile-dipper-wlan-up$' "$tmp/root/usr/lib/systemd/system/omamobile-dipper-wlan.service" || fail "the WLAN service runs the loader"
+grep -q 'exec modprobe ath10k_snoc' "$tmp/root/usr/bin/omamobile-dipper-wlan-up" || fail "the loader loads the WLAN driver"
+[[ -x "$tmp/root/usr/bin/omamobile-dipper-wlan-up" ]] || fail "the WLAN loader is executable"
+[[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-dipper-wlan.service") == ../omamobile-dipper-wlan.service ]] || fail "the WLAN service is enabled by vendor link"
 [[ ! -e "$tmp/root/usr/lib/systemd/system/omamobile-dipper-identity.service" ]] || fail "identity service stays disabled"
 [[ ! -e "$tmp/root/usr/lib/systemd/system/omamobile-tailscale-join.service" ]] || fail "tailnet service is not included"
 printf 'ok - Dipper package files and dependencies\n'

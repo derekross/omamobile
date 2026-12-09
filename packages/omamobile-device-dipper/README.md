@@ -29,6 +29,20 @@ The kernel's SDM845 protection-domain mapper replaces the `pd-mapper` service.
 The package starts `rmtfs` in read-only mode and `tqftpserv` at boot. On the
 test phone, both had stopped after an upgrade to a package without their
 service links; starting them brought Wi-Fi back and it associated again.
+`rmtfs` is a hard dependency for that reason: the WCN3990's firmware lives in
+the modem image on this SoC, so Wi-Fi needs the modem, and the modem needs
+`rmtfs`. With it masked, `4080000.remoteproc` stays offline and no `wlan0`
+appears at all.
+
+For the same reason the package loads the WLAN driver itself rather than
+leaving it to udev. `ath10k_snoc` probes as soon as its device appears, before
+the modem has started, and when the QMI lookup fails it gives up instead of
+retrying, so Wi-Fi is missing until the next reboot; the modem restarts under
+this phone's read-only EFS, so that race is lost often.
+`omamobile-dipper-wlan.service` waits for the modem's remoteproc to stay
+running and then loads the driver, and a `modprobe.d` entry keeps udev from
+loading it first. If the modem never settles the driver is loaded anyway, so a
+phone without one is no worse off.
 
 The package installs the same device descriptor used by the build tools.
 
