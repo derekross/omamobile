@@ -81,9 +81,11 @@
 };
 
 /*
- * The picture's rotation: with 270 the owner sees all three cameras
- * upright in omacam with the phone in portrait (2026-11-27; found with the
- * app's lens table, 90 came out upside down on the back).
+ * The picture's rotation: with 270 the owner sees the main and front
+ * cameras upright in omacam with the phone in portrait (2026-11-27; found
+ * with the app's lens table). The ultrawide came out upside down at 270
+ * and upright at 90 (2026-12-09): it is the same part as the front camera
+ * (an IMX712), mounted the other way round.
  */
 &cam_front {
 	rotation = <270>;
@@ -94,5 +96,5 @@
 };
 
 &cam_uw {
-	rotation = <270>;
+	rotation = <90>;
 };
