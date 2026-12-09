@@ -32,6 +32,8 @@ service links; starting them brought Wi-Fi back and it associated again.
 `rmtfs` is a hard dependency for that reason: the WCN3990's firmware lives in
 the modem image on this SoC, so Wi-Fi needs the modem, and the modem needs
 `rmtfs`. With it masked, `4080000.remoteproc` stays offline and no `wlan0`
+
+Main's `rmtfs` 1.3 unit (#1215) runs without `-s`; a `rmtfs.service.d/10-omamobile-dipper.conf` drop-in restores `/usr/bin/rmtfs -r -P -s` so the modem, and with it Wi-Fi, still comes up.
 appears at all.
 
 For the same reason the package loads the WLAN driver itself rather than

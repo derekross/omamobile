@@ -37,6 +37,62 @@ The exact boot command after the interrupted `userdata` run still needs
 corroboration from an original execution log. These gaps must not be filled
 by assuming that a retained build artifact was the flashed image.
 
+## 2026-12-09 — Wi-Fi ordering, speaker, and 1 MHz touch
+
+Three results from the development root, kernel
+`7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty`. `rmtfs` was 1.2-1
+(`pacman -Qi rmtfs`) for the 12-01 to 12-04 tests.
+
+**Wi-Fi comes up on every boot (device-dipper 0.1.18).** The WCN3990's
+firmware lives in the modem image, so `ath10k_snoc` needs the modem's QMI
+services. udev autoloads the driver at boot before the modem is up, and when
+the QMI lookup fails the driver gives up for good, so Wi-Fi was missing until a
+manual reload. With `rmtfs` masked, `4080000.remoteproc` stayed offline and no
+`wlan0` appeared; unmasking it brought both back. 0.1.18 blacklists the early
+autoload and loads `ath10k_snoc` from a service ordered after `rmtfs`, once the
+modem has stayed up five seconds. Four reboots after 0.1.18 — two with the
+drop-ins by hand, two with the installed package — brought `wlan0` up every
+time, and the smoke reports Wi-Fi `ok`.
+
+**Speaker plays through the normal PipeWire sink (device-dipper 0.1.19).** The
+TAS2557 smart amplifier sits on `QUAT_MI2S_RX` (q6afe port 22), driven by the
+in-tree `snd-soc-tas2557` codec. The UCM routed the speaker through
+MultiMedia1, which does not reach the QUAT_MI2S backend on this card ("no
+backend DAIs enabled for MultiMedia1"); it now routes through MultiMedia3 and
+moves the microphone to MultiMedia2 so the sink and source no longer share one
+PCM (WirePlumber otherwise builds no sink). A WirePlumber drop-in pins the
+speaker node to `S16_LE`, because PipeWire opened it at `S24_LE` and the path
+was silent at 24-bit. Loudness: a 440 Hz tone and a full-scale WAV, played
+through the default sink, were clearly audible. The amplifier exposes no mixer
+or gain control, so there is no hardware ceiling to set in the UCM; only the
+software volume applies.
+
+**Touch at 1 MHz.** At 400 kHz a swipe floored at ~11 reports/s with stalls up
+to 284 ms (visibly laggy, dropped PIN taps); at 1 MHz the median is ~8.8 ms
+between reports, with no `geni` or GPI transfer errors over the test. The
+compiled dtb's touch-bus clock is byte-identical to the hand-tested boot.
+
+**How the 1 MHz DTB reached the phone (boot write).** The DTB is in the kernel
+image, so it reached the phone by writing `boot`. During this session's
+bring-up `boot` was written with `fastboot flash boot` several times (each
+image was tried first as a RAM boot, `fastboot boot`); the kernel that survives
+reboot is the one on the partition. The merged single-slot writer (#964) does
+not exist yet, so these writes were outside the merged tools. They touched only
+`boot`; no other partition was written, and `userdata` stayed the only
+writable partition. The per-image sha256 of each intermediate flash was not
+recorded at the time — the same kind of gap accepted in the 12-01 ledger — but
+the current `boot` readback is authoritative: `/dev/sde45`, 64 MiB,
+sha256 `84a4f12ffb60b4c59ff9f9133e147e5ab6dd64ff04f0800c8b7a037c1a9414a1`.
+
+**Smoke.** 16 checks `ok` (Wi-Fi, X8 sound, touch, display, GPU, session,
+Bluetooth). Two `not ok` are known, not regressions: the storage guard reads
+writable because this is the development install (`userdata` plus its disk),
+and the new dmesg errors are 10 CDSP `fastrpc` SMMU context faults (no reserved
+DMA region). Display and GPU work only because the installed kernel carries the
+EA8074 panel driver (#218) and Freedreno (#500), which are not on main; the
+published RAM-only package cannot claim them. Report:
+https://github.com/derekross/omamobile/pull/714#issuecomment-7548413657
+
 ## 2026-12-06 — rebooted development root and WLED warning
 
 After an owner-approved reboot, the local development kernel

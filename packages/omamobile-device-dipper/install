@@ -28,6 +28,8 @@ for service in rmtfs tqftpserv; do
   ln -s "/usr/lib/systemd/system/$service.service" \
     "$destination/usr/lib/systemd/system/multi-user.target.wants/$service.service"
 done
+install -Dm644 vendor/systemd/system/rmtfs.service.d/10-omamobile-dipper.conf \
+  "$destination/usr/lib/systemd/system/rmtfs.service.d/10-omamobile-dipper.conf"
 install -Dm755 bin/omamobile-dipper-wlan-up "$destination/usr/bin/omamobile-dipper-wlan-up"
 install -Dm644 vendor/modprobe.d/omamobile-dipper-wlan.conf \
   "$destination/usr/lib/modprobe.d/omamobile-dipper-wlan.conf"

@@ -25,7 +25,7 @@ for _ in {1..20}; do
   if btmgmt --index "$index" public-addr "$addr" >/dev/null 2>&1; then
     exit 0
   fi
-  if btmgmt --index "$index" info 2>/dev/null | grep -q '^hci[0-9]*:.*Primary controller'; then
+  if btmgmt --index "$index" info 2>/dev/null | grep -c '^hci[0-9]*:.*Primary controller' >/dev/null; then
     exit 0
   fi
   sleep 0.5
