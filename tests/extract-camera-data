@@ -360,6 +360,12 @@ check("the GN8 in 1264-byte records: pixel rate 0x148, throughput 0x150",
 check("the GN8 in 1432-byte records: pixel rate 0x150, throughput 0x158",
       lambda: (lambda p: (p["rec"], p["link_rec"]))(tool.samsung_layout(GN8, 1432)),
       ((1432, 0x150), 0x158))
+check("the GN8 in the 9a's 1264-byte records: RGGB",
+      lambda: tool.samsung_bayer(GN8, 1264), 0)
+check("the GN8 in the 10a's 1432-byte records: GRBG",
+      lambda: tool.samsung_bayer(GN8, 1432), 1)
+check("a part without bayers keeps its own order",
+      lambda: tool.samsung_bayer(tool.SAMSUNG_PARTS["s5k3j1"], 1432), 1)
 check("a part without layouts keeps its own record size",
       lambda: tool.samsung_layout(tool.SAMSUNG_PARTS["s5k3j1"], 1432) is tool.SAMSUNG_PARTS["s5k3j1"],
       True)

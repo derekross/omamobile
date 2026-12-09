@@ -719,12 +719,19 @@ SAMSUNG_PARTS = {
     # CP4A.261105.040.A1 HAL the records grew to the IMX712's 1432 bytes,
     # the pixel rate and the throughput 8 bytes further on ("layouts":
     # record size to its pixel rate and throughput offsets).
-    # RGGB [V: the colour bars on the Pixel 9a read red at (0,0), blue at (1,1)]
+    # RGGB [V: the colour bars on the Pixel 9a read red at (0,0), blue at
+    # (1,1)]. The sensor draws its bars after binning, though, so they show
+    # the pipeline, not where the binned pixels of a real picture start.
+    # The 10a's modes read out GRBG [V: in raw frames of every mode the two
+    # equal, correlated sites are (0,0) and (1,1), and only GRBG gives a
+    # known orange and purple picture its colours; the picture isn't
+    # mirrored]: "bayers" maps a record size to its HAL's order.
     "s5kgn8": dict(chip=0x08E8, bayer=0, again=(0x20, 0x200), margin=16,
                    out="s5kgn8-main.bin",
                    reset=[(0xFCFC, 0x4000), (0x6010, 0x0001)],
                    rec=(1264, 0x148), link_rec=0x150, trios=3,
-                   layouts={1264: (0x148, 0x150), 1432: (0x150, 0x158)}),
+                   layouts={1264: (0x148, 0x150), 1432: (0x150, 0x158)},
+                   bayers={1432: 1}),
 }
 SAMSUNG_THIS_SIZE = 0x4000
 SAMSUNG_PAGE = 0xFCFC           # direct-access page; 0x4000 holds the CCS registers
@@ -1058,6 +1065,12 @@ def samsung_mode_info(emu, init, rec, regs, part=None):
                 "unknown HAL version")
     return dict(width=w, height=h, fll=fll, llp=llp, binning=view.get(0x0900, 0) & 0xFF,
                 pixel_rate=pixel_rate, fps=fps, rate_hz=rate_hz)
+
+
+def samsung_bayer(p, stride):
+    """A part's Bayer order (0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR) for records
+    stride bytes apart: "bayers" overrides "bayer" per record size."""
+    return p.get("bayers", {}).get(stride, p["bayer"])
 
 
 def samsung_layout(p, stride):
@@ -1961,9 +1974,11 @@ def run_s5kgn1(hal, args, out):
 
 def run_samsung(hal, args, out, part):
     p = SAMSUNG_PARTS[part]
-    init, modes, _, _ = build_samsung(hal, part)
+    init, modes, _, cand = build_samsung(hal, part)
     modes = samsung_dedupe(modes)
-    print(f"{part.upper()} init: {len(init)} register writes")
+    bayer = samsung_bayer(p, cand[2])
+    print(f"{part.upper()} init: {len(init)} register writes, "
+          f"{('RGGB', 'GRBG', 'GBRG', 'BGGR')[bayer]}")
     for info, regs, _ in modes:
         # [I] D-PHY: the output PLL is the lane bit rate; C-PHY: the trio
         # symbol rate. The link frequency is half of it either way.
@@ -1973,7 +1988,7 @@ def run_samsung(hal, args, out, part):
               f"{info['fps']:.1f} fps, link {info['link_freq']} Hz [I], "
               f"binning 0x{info['binning']:02x}")
     if not args.list:
-        write_fw_v2(out, p["chip"], p["bayer"], p["again"], p["margin"], init,
+        write_fw_v2(out, p["chip"], bayer, p["again"], p["margin"], init,
                     [(i, r) for i, r, _ in modes])
         print(f"wrote {out}: install as {FW_DIR}/{p['out']}")
 
