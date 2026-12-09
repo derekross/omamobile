@@ -10,6 +10,7 @@ gone, and stages 2 to 4 run with the SoC watchdog armed, except stage 3's first 
 and so before the watchdog can be armed (only the panics cover it).
 Changed on 2026-11-26: the stage overlays are in `device/husky/overlays/` (the list is under the stages), and the
 watchdog gate has the battery limits of `noop` that @derekross pointed out on #739.
+Changed on 2026-12-06: the real extractor run from the factory zip is at the end (no phone).
 
 [V] = read in source, in a maintainer's comment or in a capture of mine. [I] = inferred, with the step that would
 settle it. [U] = unknown. References like `linux-omamobile#210` are the kernel repository; a bare `#578` is
@@ -227,3 +228,22 @@ The USI3 gate offsets on hardware; the rail state the bootloader leaves; the val
 native chip select works at 26 MHz as it is; whether `swap-mode` and `dma-mode` matter on this bus; whether ssh is
 up before the regulator cleanup; how long the watchdog takes to reset this phone, and whether `husky-deadman`'s
 `noop` checks pass on these images.
+
+## Real run (2026-12-06)
+
+[V] `tools/extract-vendor-chroot -p gnss -d husky` on main, in an Arch container, against Google's
+`husky-cp4a.261105.040.a1-factory-03e02c8b.zip` (build CP4A.261105.040.A1, sha256
+`03e02c8b011c39546f058af2f9195a7ed0494b74e9dd253c37c576adc8b1a277`, the one Google lists). Exit 0, and the
+MANIFEST has 244 entries, the same as the file count below. No phone: this checks the extraction, not the chip.
+
+```
+==> Unpacking husky-cp4a.261105.040.a1/image-husky-cp4a.261105.040.a1.zip from the factory zip
+==> Unpacking vendor.img
+==> Unpacking system.img
+==> Vendor partition: google/husky/husky:17/CP4A.261105.040.A1/16581829:user/release-keys
+==> Reading the vendor partition
+==> Reading the system partition
+==> Reading com.android.runtime
+==> 244 files, 29M, in /s/out/gnss/root
+==> Source: google/husky/husky:17/CP4A.261105.040.A1/16581829:user/release-keys
+```

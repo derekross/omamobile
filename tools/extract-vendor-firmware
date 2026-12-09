@@ -56,6 +56,7 @@
 #   modem/image/{adsp,modem}.mdt                -> qcom/sdm845/Xiaomi/dipper/*.mbn
 #   modem/image/{adsp,modem}.bNN                -> beside the matching .mbn
 #   modem/image/cdsp.{mdt,bNN}                  -> firmware root
+#   modem/image/slpi.{mdt,bNN} (optional)       -> qcom/sdm845/Xiaomi/dipper/
 #   modem/image/venus.{mdt,bNN}                 -> qcom/venus-5.2/
 #   modem/image/mba.mbn                         -> qcom/sdm845/Xiaomi/dipper/mba.mbn
 #   bluetooth/image/crnv21.bin                  -> qca/Xiaomi/dipper/crnv21.bin
@@ -406,7 +407,12 @@ if [[ $DEVICE == dipper ]]; then
   [[ -s $SRC/vendor/build.prop ]] || die "vendor/build.prop is missing from the Dipper backup"
   dev=$(sed -n 's/^ro.product.vendor.device=//p' "$SRC/vendor/build.prop" | sed -n 1p)
   [[ $dev == dipper ]] || die "vendor/build.prop identifies '${dev:-unknown}', not dipper"
-  for name in adsp cdsp modem venus a630_zap ipa_fws; do
+  split_images=(adsp cdsp modem venus a630_zap ipa_fws)
+  if [[ -f $SRC/modem/image/slpi.mdt ]]; then
+    MAP+=("modem/image/slpi.mdt|qcom/sdm845/Xiaomi/dipper/slpi.mbn")
+    split_images+=(slpi)
+  fi
+  for name in "${split_images[@]}"; do
     srcdir=modem/image
     [[ $name != a630_zap && $name != ipa_fws ]] || srcdir=vendor/firmware
     segments=0

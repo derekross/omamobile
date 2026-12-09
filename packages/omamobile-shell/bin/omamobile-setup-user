@@ -706,9 +706,28 @@ menu_rows() {
 menu_hide "these replace the phone's pacman.conf or its phone setup" \
   update.channel update.channel.stable update.channel.rc update.channel.edge update.channel.dev \
   update.config.hyprland update.config.shell
-# Logout leaves a phone at SDDM's password prompt with no keyboard (SDDM's
-# Relogin brings the session back, but the menu shouldn't offer it).
-menu_hide "no logout on a phone" system.logout
+# Logout, Omarchy's row (omarchy-system logout), shows only where SDDM logs
+# in again by itself (Relogin=true, as firstboot writes it): there a fresh
+# session comes straight back, which is how the session re-reads
+# environment.d. Without it, logout would leave the phone at SDDM's password
+# prompt with no keyboard. A reused id replaces Omarchy's entry, so the row
+# carries its label, icon and action. Older setups hid the row outright; that
+# exact line (and its comment) is replaced once, and a row the user set
+# themselves is kept as they set it.
+sddm_conf_d=${OMAMOBILE_SDDM_CONF_D:-/etc/sddm.conf.d}
+logout_row='{"icon": "\xf3\xb0\x8d\x83", "label": "Logout", "when": "grep -qsx Relogin=true '"$sddm_conf_d"'/*.conf", "action": "omarchy-system logout"}'
+logout_row=$(printf '%b' "$logout_row")
+if omarchy-done ensure omamobile-menu-logout; then
+  extension=~/.config/omarchy/extensions/omarchy-menu.jsonc
+  if [[ -f $extension ]] && grep -qx '  "system.logout": {"when": "false"},' "$extension"; then
+    OMAMOBILE_ROW="  \"system.logout\": $logout_row," awk '
+      $0 == "  // Omamobile: no logout on a phone" {next}
+      $0 == "  \"system.logout\": {\"when\": \"false\"}," {print "  // Omamobile: Logout only where SDDM logs in again"; print ENVIRON["OMAMOBILE_ROW"]; next}
+      {print}' "$extension" >"$extension.new"
+    mv -f "$extension.new" "$extension"
+  fi
+fi
+menu_rows "Logout only where SDDM logs in again" system.logout "$logout_row"
 menu_hide "no EFI, no encrypted drive, no trackpad on the phone" \
   setup.direct-boot update.password.drive update.hardware.trackpad
 menu_hide "no keyboard to learn bindings for" learn.keybindings learn.tmux-keybindings learn.herdr-keybindings

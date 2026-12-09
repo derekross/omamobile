@@ -226,6 +226,33 @@ n=$(grep -c 'reconnecting the gadget' "$us/log")
 [[ $(cat "$us/sys/class/udc/11210000.usb/soft_connect") == connect ]] || fail "the USB rescue leaves the gadget's pull-up on"
 [[ ! -e $us/writes ]] || fail "the USB rescue leaves a closed switch alone while reconnecting"
 pass "the USB rescue reconnects a gadget stuck in default, 3 times at most, and leaves it connected"
+# #757: a cold start after a replug while off left the UDC "not attached" at
+# full-speed with VBUS valid and the switch closed: reconnected the same way.
+# The same state at an unknown speed (a wall charger) is left alone.
+rescue_udc() { # dir state speed
+  local d=$1
+  mkdir -p "$d/bin" "$d/sys/bus/i2c/devices" "$d/dev/10cb0000.i2c/i2c-7" "$d/sys/class/udc/11210000.usb"
+  ln -s "$d/dev/10cb0000.i2c/i2c-7" "$d/sys/bus/i2c/devices/i2c-7"
+  echo "$2" >"$d/sys/class/udc/11210000.usb/state"
+  echo "$3" >"$d/sys/class/udc/11210000.usb/current_speed"
+  : >"$d/sys/class/udc/11210000.usb/soft_connect"
+  printf '#!/bin/sh\nexit 0\n' >"$d/bin/udevadm"
+  printf '#!/bin/sh\n[ "$5" = 0xb5 ] && echo 0x60 || echo 0x09\n' >"$d/bin/i2cget"
+  printf '#!/bin/sh\necho "$@" >>%s/writes\n' "$d" >"$d/bin/i2cset"
+  chmod +x "$d/bin/"*
+  PATH="$d/bin:$PATH" OMAMOBILE_USB_RESCUE_SYS="$d/sys" OMAMOBILE_USB_RESCUE_POLL=0.1 OMAMOBILE_USB_RESCUE_STUCK=1 \
+    timeout 6 bash bin/omamobile-usb-rescue >"$d/log" 2>&1 || :
+}
+rescue_udc "$tmp/usbna" 'not attached' full-speed
+grep -q 'UDC not attached (full-speed) for [0-9]* s with VBUS valid: reconnecting the gadget (1/3)' "$tmp/usbna/log" \
+  || fail "the USB rescue reconnects a gadget left not attached at full-speed: $(cat "$tmp/usbna/log")"
+[[ $(cat "$tmp/usbna/sys/class/udc/11210000.usb/soft_connect") == connect ]] || fail "the USB rescue leaves the not-attached gadget's pull-up on"
+[[ ! -e $tmp/usbna/writes ]] || fail "the USB rescue leaves a closed switch alone while reconnecting a not-attached gadget"
+rescue_udc "$tmp/usbwall" 'not attached' UNKNOWN
+grep -q 'udc=not attached' "$tmp/usbwall/log" || fail "the USB rescue logged the not-attached UDC state: $(cat "$tmp/usbwall/log")"
+! grep -q 'reconnecting' "$tmp/usbwall/log" || fail "the USB rescue reconnected a not-attached gadget at an unknown speed (a wall charger): $(cat "$tmp/usbwall/log")"
+[[ ! -s $tmp/usbwall/sys/class/udc/11210000.usb/soft_connect ]] || fail "the USB rescue touched soft_connect on a wall charger"
+pass "the USB rescue reconnects a gadget left not attached at full-speed (#757), not one at an unknown speed"
 # The omarchy-trace Plymouth theme (#266): 30 frames rendered from Omarchy's
 # logo by tools/gen-plymouth-trace.py, and the script and .plymouth file that
 # name them.
