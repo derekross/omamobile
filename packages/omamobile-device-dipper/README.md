@@ -33,7 +33,7 @@ service links; starting them brought Wi-Fi back and it associated again.
 the modem image on this SoC, so Wi-Fi needs the modem, and the modem needs
 `rmtfs`. With it masked, `4080000.remoteproc` stays offline and no `wlan0`
 
-Main's `rmtfs` 1.3 unit (#1215) runs without `-s`; a `rmtfs.service.d/10-omamobile-dipper.conf` drop-in restores `/usr/bin/rmtfs -r -P -s` so the modem, and with it Wi-Fi, still comes up.
+Main's `rmtfs` 1.3 unit (#1215) drops `-s` and warns against it for external MHI modems. The Mi 8's modem is an on-SoC MPSS remoteproc, which does need `-s`, so a `rmtfs.service.d/10-omamobile-dipper.conf` drop-in restores `/usr/bin/rmtfs -r -P -s` and the modem, and with it Wi-Fi, comes up.
 appears at all.
 
 For the same reason the package loads the WLAN driver itself rather than
