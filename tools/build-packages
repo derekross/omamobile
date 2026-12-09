@@ -59,6 +59,13 @@
 # effect), and only after `packages/linux-omamobile/stage --verify` confirms
 # the staged build is a kernel-<date> tag on the published omamobile branch.
 #
+# modemmanager is built from upstream git (gitlab.freedesktop.org), pinned by
+# commit and checksum, and stays off the daily build until the maintainer has
+# reviewed it: built only when named, like the kernel. omamobile-device-hotdog
+# depends on it and on the shared hexagonrpc, and the container installs a
+# package's dependencies before building it, so it is named-only too.
+# out/repo keeps what a named run built.
+#
 # A device package that ships boot files (its install reads
 # OMAMOBILE_BOOT_FILES) refuses to build without its boot-files/; before it
 # is built here, tools/stage-boot-files --check must find them matching this
@@ -77,7 +84,8 @@ SLOW=(mesa hyprland libcamera)
 # outside linux-omamobile: built only when named (#1073). The SM8250
 # userspace (#1215), the S20 FE's device package (#1216) and the
 # on-device llama.cpp runtime (#1221, #1222) are opt-in: named only.
-NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 qrtr pd-mapper rmtfs tqftpserv hexagonrpc omamobile-device-r8q omamobile-llama omamobile-ai)
+# modemmanager awaits review, and omamobile-device-hotdog needs it (#931).
+NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 qrtr pd-mapper rmtfs tqftpserv hexagonrpc omamobile-device-r8q omamobile-llama omamobile-ai modemmanager omamobile-device-hotdog)
 repo=out/repo/aarch64
 # Exit 3 means exactly "built and signed everything but the skipped device
 # packages", which <repo>/../.skipped then lists: any other exit with 3 (a
