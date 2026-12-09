@@ -12,7 +12,7 @@
 # container on the laptop.
 pkgname=omamobile-llama
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=1
+pkgrel=2
 pkgdesc="Omamobile: llama.cpp CPU inference backend (llama-server, llama-cli, llama-bench)"
 arch=(aarch64)
 url="https://github.com/ggml-org/llama.cpp"
