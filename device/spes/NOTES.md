@@ -4,8 +4,8 @@
 Findings for the Redmi Note 11 port, newest first. It is a community port on one retail phone: global
 model `2201117TL`, codename `spes`, SoC SM6225 (Snapdragon 680). It is the variant without NFC,
 although its device tree asks for firmware from the `SPESN` folder. Every fact below was run or read
-on that phone, and the date says when. Dates are Argentina time (UTC−3). Captures stay off the
-repository, and nothing here names the phone: no serial, IMEI, MAC addresses or network names.
+on that phone, and the date says when. Captures stay off the repository, and nothing here names the
+phone: no serial, IMEI, MAC addresses or network names.
 
 **This port does not follow the project's install path yet, and these notes say so plainly:**
 
@@ -13,13 +13,15 @@ repository, and nothing here names the phone: no serial, IMEI, MAC addresses or 
   slot A and puts Omamobile on slot B (CONTRIBUTING.md §3.1). This phone has no §3.1 entry, and
   `tools/install-phone` has never run on it.
 - Only `boot_a`, `vendor_boot_a`, `dtbo_a` and `userdata` were written for the port. `vbmeta_a`/`_b`
-  and `vbmeta_system` are stock with flags = 3. The stock firmware partitions were rewritten once
-  from Xiaomi's V14.0.5 ROM to recover from a broken partition table (2026-12-05, below).
-- The kernel and initramfs are built from the `sm6225-mainline` pmaports tree: Linux
-  `7.2.1-sm6225`, with the Qualcomm SM6225 board files of that tree. They are not linux-omamobile.
-  An init chooser in that initramfs does a `pivot_root` into an Arch Linux ARM root on `userdata`,
-  with Omarchy's and Omamobile's repositories. `rmtfs`, `tqftpserv` and `qbootctl` run from the
-  initramfs root, in a chroot.
+  and `vbmeta_system` are stock with flags = 3. Stock firmware partitions were rewritten once on
+  2026-12-05 from Xiaomi's `V14.0.5.0.TGCMIXM` fastboot ROM to recover from a broken LUN 4 partition
+  table, before the EFS backup was taken; `persist` and the EFS partitions (`modemst1`, `modemst2`,
+  `fsg`, `fsc`) were not written (see 2026-12-05 below).
+- The kernel is built from the [`sm6225-mainline` kernel tree](https://gitlab.postmarketos.org/sm6225-mainline/kernels/linux-v.7.2.1/-/tree/e127de2a6297931b1abce1fb5b13a415163c325e)
+  (Linux `7.2.1-sm6225`, commit `e127de2a6297`), with the Qualcomm SM6225 board files of that tree.
+  It is not `linux-omamobile`. An initramfs whose init chooser does a `pivot_root` into an Arch
+  Linux ARM root on `userdata` (with Omarchy's and Omamobile's repositories) boots the session;
+  `rmtfs`, `tqftpserv` and `qbootctl` run from that initramfs root in a chroot.
 - There is no storage guard: the UFS partitions are not read-only from the first moment.
 
 The upstream path is open work: a §3.1 entry, the board DTS and the panel driver in linux-omamobile,
@@ -49,7 +51,8 @@ a `device.conf`, and `omamobile-device-spes`.
   - A black 1080×2400 wallpaper. The 4267×2400 desktop wallpaper was loaded as four 40 MB GPU
     textures.
   - No resident Python helpers, and `uwsm-app` without its daemon.
-  - Qt Quick without depth and stencil buffers, with the basic render loop.
+  - Qt Quick without depth and stencil buffers, with the basic render loop (the basic render loop
+    was later removed after it segfaulted in Qt Quick window teardown).
   - Qt Quick's texture atlas at 1024×1024 (`QSG_ATLAS_WIDTH`/`QSG_ATLAS_HEIGHT`). By default it
     is the power of two above the screen, 2048×4096: one 40 MB GPU buffer per window with images.
   - The portals started only on demand. The shell (Qt's gtk3 platform theme) and squeekboard
@@ -113,13 +116,33 @@ a `device.conf`, and `omamobile-device-spes`.
   underruns on INTF1 for good; `clk_summary` still reports the cached 300 MHz. The fix: `clocks`
   and `power-domains` on the `simple-framebuffer` node, so the clock stays at 300 MHz.
 - **Slot retries:** if nothing marks the boot successful, every boot uses up one retry, and slot A
-  ends up `unbootable`. `qbootctl -m` runs at every boot now.
-- **Never `qbootctl -s` on this phone:** switching to slot B from Linux broke the partition table of
-  LUN 4 (boot, vendor_boot, abl, dtbo and vbmeta of both slots). The bootloader then fell to
-  fastboot with any image. The recovery was `fastboot flash partition:4` with the GPT from the stock
-  ROM, then `fastboot set_active a`.
-- **GPU:** Adreno 610 renders with freedreno. Arch's `mesa` 26.3.1 and `vulkan-freedreno` are
-  needed: Omamobile's `mesa` package doesn't build freedreno.
+  ends up `unbootable`. On this test phone, `qbootctl -m` runs at every boot to keep slot A from
+  exhausting its retries. Because Qualcomm A/B phones store slot flags in GPT attributes, `qbootctl -m`
+  rewrites LUN 4's partition table at every boot — the same table that `qbootctl -s` broke below. That
+  automatic write is **outside the project's rules and is not an install path**:
+  [CONTRIBUTING.md](../../CONTRIBUTING.md) §3.1 allows marking a Qualcomm A/B slot only as a narrow,
+  per-device named exception, run by hand once per install of slot B's boot image and never from a
+  service or at boot. A future slot-B install would mark the slot by hand under a §3.1 entry instead.
+- **Never `qbootctl -s` on this phone (and the 2026-12-05 ROM recovery):** switching to slot B from
+  Linux broke the partition table of LUN 4 (`boot`, `vendor_boot`, `abl`, `dtbo` and `vbmeta` of both
+  slots). The bootloader then fell to fastboot with any image. Recovery ran manual `fastboot flash`
+  commands with images from Xiaomi's stock `spes_global_images_V14.0.5.0.TGCMIXM` fastboot ROM (not
+  `flash_all.sh`): `fastboot flash partition:4 gpt_both4.bin` and `fastboot set_active a` repaired
+  LUN 4's GPT. Along the way, stock V14.0.5 firmware partitions were written to both slots (`abl_a/b`,
+  `xbl_a/b`, `xbl_config_a/b`, `tz_a/b`, `hyp_a/b`, `rpm_a/b`, `devcfg_a/b`, `keymaster_a/b`,
+  `qupfw_a/b`, `uefisecapp_a/b`, `imagefv_a/b`, `featenabler_a/b`, `dsp_a/b`, `bluetooth_a/b`,
+  `modem_a/b`) plus `storsec`, `metadata`, `rescue`, `cust`, `logfs` and `multiimgoem_a/b`; `super`
+  and `userdata` were left untouched. Neither `persist` nor the modem EFS partitions (`modemst1`,
+  `modemst2`, `fsg`, `fsc`) were written (Xiaomi's own `flash_all.sh` and
+  `flash_all_except_data_storage.sh` also comment out `persist` and never write `modemst*`, `fsg` or
+  `fsc`). This recovery took place **before** the read-only backup of `modemst1`, `modemst2`, `fsg`
+  and `fsc` later that same day (checksum-verified against the partitions, before `rmtfs` and the
+  modem were first started); `persist` was not part of that backup.
+- **Baseline input, USB and battery:** on first boot, the `fts_ts` touchscreen, power and volume keys,
+  USB networking and SSH (`172.16.42.1`), and the battery fuel gauge all worked.
+- **GPU:** Adreno 610 renders with freedreno. Arch's `mesa` 26.3.1 and `vulkan-freedreno` are needed
+  for now: Omamobile's `mesa` package doesn't build freedreno yet
+  ([#1140](https://github.com/derekross/omamobile/pull/1140) proposes adding it).
 - **Wi-Fi and DSPs:** the modem, ADSP and CDSP stay offline until the SPESN firmware is in place and
   `rmtfs` (read-only EFS) and `tqftpserv` run. Then `wlan0` (`ath10k`) and `rmnet` come up. The
   modem's EFS partitions were backed up first, with checksums checked against the partitions.
