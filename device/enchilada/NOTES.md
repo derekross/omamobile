@@ -122,6 +122,8 @@ Nothing on the phone's other partitions was written.
   on Hyprland 0.57.0 runs at 1080x2280, scale 3, with the lock screen
   and on-screen keyboard drawn by the GPU; it stayed up for 40 minutes
   with no msm or GPU-fault messages.
+- **Touch** (Synaptics S3706B) works by hand in that session: unlocking
+  with the PIN pad, swipes, opening the menus and launching apps.
 - **One unexplained crash**: the first session after bring-up aborted
   on Hyprland's graphics-reset check (`glGetGraphicsResetStatus`), with
   no GPU hang in the kernel log, and the watchdog restarted it in safe
