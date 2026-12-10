@@ -20,7 +20,7 @@ mkdir -p "$root"
 eq "$(run get)" '{"available":false}'
 eq "$(run set limit 80)" '{"error":"this phone has no charge limit"}'
 
-# a charger with the threshold but no declaration (the Pixel 7 Pro on a kernel with #266): not available, no write
+# a charger with the threshold but no declaration (a MAX77759 phone whose device package declares none): not available, no write
 mkdir -p "$dir"; echo 100 > "$end"; echo 7 > "$start"
 eq "$(run get)" '{"available":false}'
 eq "$(run set limit 80)" '{"error":"this phone has no charge limit"}'

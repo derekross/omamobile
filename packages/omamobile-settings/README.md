@@ -35,7 +35,9 @@ by its own script) is not declared, so Settings leaves it alone. On husky the
 row stays hidden today: omamobile-device-husky blacklists `max77759_charger`
 (`omamobile-max77759.conf`), so there is no `max77759-charger` power supply
 until that blacklist is lifted on a kernel with
-derekross/linux-omamobile#266.
+derekross/linux-omamobile#266. omamobile-device-cheetah declares
+`max77759-charger` too (0.1.63): the Pixel 7 Pro loads the charger at boot,
+so its row appears on the first kernel release with #266.
 Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.

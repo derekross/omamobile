@@ -141,6 +141,28 @@ grep -qx 'HandlePowerKey=ignore' "$power" || fail "a short press must not power 
 grep -qx 'HandlePowerKeyLongPress=ignore' "$power" || fail "the long press stays the PMIC reset"
 pass "install stages the package"
 
+# The charge limit (0.1.63): the declaration omamobile-settings reads, the udev rule that wants the apply unit on
+# every event of the charger (Wants= is rebuilt per uevent), and a unit that runs once per charger add.
+grep -qx 'supply=max77759-charger' "$tmp/root/usr/share/omamobile/charge-limit.conf" \
+  || fail "the charge limit is declared on max77759-charger"
+rule=$tmp/root/usr/lib/udev/rules.d/75-omamobile-charge-limit.rules
+unit=$tmp/root/usr/lib/systemd/system/omamobile-charge-limit-apply.service
+[[ -f $rule && -f $unit ]] || fail "the charge limit's udev rule and apply unit are staged"
+[[ $(grep -v '^#' "$rule" | grep -c .) -eq 1 ]] \
+  && grep -qx 'SUBSYSTEM=="power_supply", KERNEL=="max77759-charger", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-charge-limit-apply.service"' "$rule" \
+  && ! grep -v '^#' "$rule" | grep -c -e ACTION -e RUN >/dev/null \
+  || fail "one rule, tag and SYSTEMD_WANTS on every event, no ACTION filter and no RUN"
+grep -qx 'ExecStart=/usr/lib/omamobile-settings/charge-limit' "$unit" && grep -qx 'Type=oneshot' "$unit" \
+  && grep -qx 'RemainAfterExit=yes' "$unit" && grep -qx 'StopWhenUnneeded=yes' "$unit" \
+  || fail "the apply unit runs the helper with no argument, once, and stops with the charger"
+! grep -q '^StartLimitIntervalSec=0' "$unit" || fail "systemd's start limit stays on for the apply unit"
+! grep -q '^\[Install\]' "$unit" && [[ -z $(find "$tmp/root/usr/lib/systemd" -name omamobile-charge-limit-apply.service -path '*.wants/*') ]] \
+  || fail "the apply unit is pulled in by udev, not enabled"
+grep -qx 'options max77759_charger default_ilim_ua=500000 temp_guard=1' vendor/modprobe.d/omamobile-charger.conf \
+  && ! grep -qx 'blacklist max77759_charger' vendor/modprobe.d/omamobile-max77759.conf \
+  || fail "the declared charger loads at boot, with the guard work that runs the thresholds"
+pass "the charge limit is declared on max77759-charger; udev applies the saved limit once per charger add"
+
 # The boot files (tools/stage-boot-files): installed where
 # omamobile-boot-update looks when staged and checked; without them the
 # build fails, unless OMAMOBILE_BOOT_FILES=none asks for a development build
