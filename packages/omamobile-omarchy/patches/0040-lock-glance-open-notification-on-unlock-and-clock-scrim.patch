@@ -1,0 +1,133 @@
+# Tapping a notification card on the lockscreen glance view queues its action
+# (execArgv or focus helper) and slides to the PIN keypad; once the user
+# unlocks (Service.finishUnlock), the queued notification action launches
+# automatically. Returning to glance or blanking clears the queued action so
+# nothing ever runs without unlocking.
+#
+# Also adds a theme-matched translucent backdrop behind the glance clock/date
+# header so light-text themes remain legible over bright wallpapers.
+#
+diff --git i/shell/plugins/lock/LockGlance.js w/shell/plugins/lock/LockGlance.js
+index 911acb1..68b31d3 100644
+--- i/shell/plugins/lock/LockGlance.js
++++ w/shell/plugins/lock/LockGlance.js
+@@ -119,7 +119,9 @@ function cards(raw, now, hideText, dnd) {
+       summary: hideText ? name : (String(e.summary || "").trim() || name),
+       body: hideText ? "Unlock to read" : NotificationLogic.sanitizeBody(e.body, e.app, e.appIcon),
+       detail: age(e.timestamp, now),
+-      file: NotificationLogic.popupFileName(e)
++      file: NotificationLogic.popupFileName(e),
++      execArgv: Array.isArray(e.execArgv) && e.execArgv.length > 0 ? e.execArgv : null,
++      rawApp: String(e.app || "")
+     })
+   }
+   return out
+diff --git i/shell/plugins/lock/LockGlance.qml w/shell/plugins/lock/LockGlance.qml
+index 6f8eb5a..501cb82 100644
+--- i/shell/plugins/lock/LockGlance.qml
++++ w/shell/plugins/lock/LockGlance.qml
+@@ -87,6 +87,7 @@ Item {
+     if (!active || (lock && lock.authenticatingPassword)) return
+     shown = true
+     expanded = ({})
++    if (lock && typeof lock.pendingNotifRequested === "function") lock.pendingNotifRequested(null)
+     shellFile.reload()
+     if (lock.passwordText.length > 0) lock.passwordTextEdited("")
+     noteActivity()
+@@ -202,6 +203,17 @@ Item {
+     dismissed = any ? marks : ({})
+   }
+ 
++  function openCardAfterUnlock(data) {
++    var argv = null
++    if (data && Array.isArray(data.execArgv) && data.execArgv.length > 0) {
++      argv = data.execArgv
++    } else if (data && (data.rawApp || data.app)) {
++      argv = ["omarchy-hyprland-focus-app", String(data.rawApp || data.app)]
++    }
++    if (lock && typeof lock.pendingNotifRequested === "function") lock.pendingNotifRequested(argv)
++    reveal()
++  }
++
+   function toggleCard(file) {
+     var next = {}
+     for (var k in expanded) next[k] = expanded[k]
+@@ -426,6 +438,18 @@ Item {
+         y: Math.min(0, swipe.dragY) * 0.4 - Style.space(40) * (1 - glance.progress)
+       }
+ 
++        Rectangle {
++          objectName: "lockGlanceClockBackdrop"
++          anchors.centerIn: header
++          width: header.width + Style.space(28)
++          height: header.height + Style.space(24)
++          radius: Style.cornerRadius
++          color: Util.alpha(Commons.Color.background, 0.62)
++          border.width: 1
++          border.color: Util.alpha(Commons.Color.lock.text, 0.18)
++          visible: header.visible
++        }
++
+       Column {
+         id: header
+         anchors.horizontalCenter: parent.horizontalCenter
+@@ -535,7 +559,7 @@ Item {
+               // for a click that reaches the card), and a card swiped off
+               // its side (the touch area moves it, the card's own
+               // finishSwipe from patch 0017 decides) is forgotten.
+-              onCardClicked: glance.toggleCard(modelData.file)
++              onCardClicked: glance.openCardAfterUnlock(modelData)
+               onCloseRequested: glance.dismiss(modelData.file)
+               onImplicitHeightChanged: Qt.callLater(glance.refit)
+             }
+@@ -674,7 +698,7 @@ Item {
+             return
+           }
+           var card = glance.cardAt(swipe, mouse.x, mouse.y)
+-          if (card) glance.toggleCard(card.modelData.file)
++          if (card) glance.openCardAfterUnlock(card.modelData)
+         }
+       }
+       onCanceled: {
+diff --git i/shell/plugins/lock/LockView.qml w/shell/plugins/lock/LockView.qml
+index 13df4dd..267d5bf 100644
+--- i/shell/plugins/lock/LockView.qml
++++ w/shell/plugins/lock/LockView.qml
+@@ -127,6 +127,7 @@ Item {
+   signal passwordTextEdited(string password)
+   signal clearFailureRequested()
+   signal wakeRequested()
++  signal pendingNotifRequested(var argv)
+ 
+   function forcePasswordFocus() {
+     if (glance.showing) { glance.forceActiveFocus(); return }
+diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
+index de2e339..a641c71 100644
+--- i/shell/plugins/lock/Service.qml
++++ w/shell/plugins/lock/Service.qml
+@@ -54,6 +54,7 @@ Item {
+   property string backgroundPath: ""
+   property string videoPosterPath: ""
+   property int backgroundVersion: 0
++  property var pendingNotifArgv: null
+   property int wakeSerial: 0
+   property int blankSerial: 0
+   property bool displayDark: false
+@@ -250,6 +251,9 @@ Item {
+     idleBlankTimer.stop()
+     sessionLock.locked = false
+     logEvent("unlocked")
++    var _openArgv = root.pendingNotifArgv
++    root.pendingNotifArgv = null
++    if (Array.isArray(_openArgv) && _openArgv.length > 0) Quickshell.execDetached(_openArgv)
+     runWake()
+   }
+ 
+@@ -521,6 +525,7 @@ Item {
+       LockView {
+         id: lockView
+         keypad: root.keypad
++        onPendingNotifRequested: function(argv) { root.pendingNotifArgv = argv }
+         wakeSerial: root.wakeSerial
+         blankSerial: root.blankSerial
+         displayDark: root.displayDark
