@@ -2,7 +2,8 @@
 # OnePlus 6 (enchilada) bring-up notes
 
 Findings from one retail OnePlus 6 (`ONEPLUS A6000`, `oneplus,enchilada`,
-Qualcomm SDM845 / Snapdragon 845), newest first. Claim and discussion:
+Qualcomm SDM845 / Snapdragon 845), newest first, and from a second one in
+the entries whose headings say "second phone". Claim and discussion:
 [#432](https://github.com/derekross/omamobile/issues/432). Captures
 (`fastboot getvar all`, the partition map, command lines) stay off the
 repository; facts from them are quoted here. Dates and times are US Eastern
@@ -100,6 +101,134 @@ tree and goes away if stock is restored.
 **With no USB host**, a `fastboot boot` of the shared init gives up after
 20 s and panics, and `panic=10` reboots the phone. ABL then starts the
 active slot, A, which is the rescue.
+
+## 2026-12-11, second phone: its slots and the writes made by hand
+
+A second retail `ONEPLUS A6000` (OxygenOS 9 firmware; bootloader unlocked
+before this port). Its slot A does not hold stock Android either, a §3.1
+event. Every write was made by hand (the owner at fastboot, the rest over
+SSH with the owner's go); none went through `tools/install-phone` or
+`bin/omamobile`:
+
+- 2026-12-07, before this port, another system's install on the active
+  slot A: `fastboot erase dtbo`, `fastboot flash boot`, `fastboot flash
+  userdata`.
+- 2026-12-11 05:41, this port: `fastboot flash userdata` (a sparse root
+  image, without an erase first: see the `userdata` entry below), then
+  only `fastboot boot`. From the RAM initramfs: that entry's repair, and
+  package installs into the Arch root.
+
+No `--set-active`, and nothing written to slot B, `vbmeta`, the bootloader
+or the radio partitions. The slot flags were not read.
+
+## 2026-12-11, second phone: Wi-Fi through a read-only rmtfs, and the modem is never stopped
+
+**Boots.** Every boot was a `fastboot boot` into RAM of a header-v0 image,
+slot A active, root the Arch root on `userdata`. Kernel
+`7.1.0-rc1-sdm845-omamobile`: the tag and qcom-sdm845 configuration
+(revision `r6`) above, with the two patches packaged with it (a libbpf
+use-after-free fix, dynamic ftrace), plus the six netfilter matches of the
+2026-11-05 entry, Landlock and a built-in NFS client; built with clang.
+Mesa: Arch Linux ARM's, with freedreno, as in the 2026-12-09 entry below.
+The firmware the remote processors load (`qcom/sdm845/OnePlus/enchilada/`:
+`mba.mbn`, `modem.mbn`, `wlanmdsp.mbn` and the DSPs') came from
+sdm845-mainline's `firmware-oneplus-sdm845` repository at `3e31a0c3e5a0`,
+not yet from the phone's own partitions; none of it is committed. With
+these files the ADSP, CDSP and SLPI also come up by themselves, about
+6 s in; audio and sensors were not tried. A read-only `tools/nv-backup`
+ran first (07:52), with the descriptor's `NV_PARTS`.
+
+**What runs.** The shared Qualcomm packages, unchanged: `qrtr` 1.2,
+`rmtfs` 1.3 and `tqftpserv` 1.3, with the kernel's QRTR name service and
+`qcom_pd_mapper` (no pd-mapper in userspace).
+
+- rmtfs runs as shipped, `rmtfs -r -v -P -o /var/lib/rmtfs`: every
+  partition is opened read-only and the modem's writes stay in RAM. The
+  links under `/var/lib/rmtfs` are made at each boot by `PARTNAME`,
+  refused unless each name is found once and reads `ro=1`: `modemst1`,
+  `modemst2`, `fsg`, `fsc` (LUN `sdf`) and OnePlus's `oem_stanvbk` and
+  `oem_dycnvbk`, which rmtfs 1.3's table serves as `/oem/nvbk/static`
+  and `/oem/nvbk/dynamic`. The modem opened all six. It also asked for
+  `/boot/modem_fsg_oem_1` and `_2`, which that table doesn't have
+  (rejected, nothing failed), and tqftpserv answered
+  `/readwrite/ota_firewall/ruleset` with not found.
+- The MPSS is the remoteproc whose device is the `qcom,sdm845-mss-pil`
+  (its `remoteprocN` number changed between boots: 0, 1 and 3 were
+  seen). With rmtfs and tqftpserv published on QRTR (services 14 and
+  4096), `start` written to its `state` booted `mba.mbn` ("MBA booted
+  without debug policy, loading mpss"), and the modem was up about 2.5 s
+  later.
+- `ath10k_snoc` then found the WCN3990 (hw1.0, QMI chip_id `0x30214`,
+  board_id `0xff`, firmware API 5; board data from linux-firmware's
+  `ath10k/WCN3990/hw1.0/board-2.bin`). No MAC address reaches the driver
+  ("invalid MAC address; choosing random"). A scan saw 2.4 and 5 GHz
+  networks, NetworkManager joined the owner's network 8 to 11 s after
+  the modem was up, and the phone's traffic went over it.
+- Started at boot (ordered after `multi-user.target`), the modem was up
+  at 9.6 and 10.5 s and Wi-Fi associated at 17.8 and 18.6 s, in the two
+  boots that did so.
+- The 10:37 boot then ran 14 h 43 min with the MPSS up: Wi-Fi stayed
+  associated throughout (one NetworkManager activation, no disconnect),
+  ath10k reported no firmware crash, and no unit failed. After each of
+  two USB disconnects in it, NCM, ACM and SSH came back within 2 s,
+  without a reboot.
+
+**Never stop the MPSS.** The first try (08:08) used `rmtfs -s`, which
+starts the MPSS once rmtfs serves and stops it when rmtfs exits. At the
+next reboot (08:35, `systemctl reboot --reboot-argument=bootloader`),
+stopping it logged `qcom-q6v5-mss 4080000.remoteproc: port failed halt`,
+and the phone came up in Qualcomm's crash-dump mode ("CrashDump Mode" on
+the screen, USB `05c6:900e`) instead of fastboot; holding the buttons left
+it. The same message appeared in an earlier shutdown of this phone under
+another root with the same kernel version. Since then nothing stops the
+MPSS: it is started through sysfs as above, its remoteproc `recovery` is
+set to `disabled` first (recovering from a crash takes the same stop
+path), at shutdown rmtfs and tqftpserv just exit, and the reboot resets
+the modem with the SoC (`qcom-q6v5-mss` has no shutdown hook). Two reboots
+with the MPSS running (10:01 and 10:25) both reached fastboot, with
+"Rebooting with argument 'bootloader'" and no "port failed halt".
+
+## 2026-12-11, second phone: the PMIC RTC sets the clock back to 1971
+
+Same boots. `rtc-pm8xxx` is a module in this configuration, and
+`RTC_HCTOSYS=y` names `rtc0`, so when the module registers, about 5.7 s
+in, the kernel sets the system clock from the RTC, undoing the time
+systemd and timesyncd had restored moments earlier. The RTC reads
+1971-02-15: it counts from an unset start, and Linux can't set it (its DT
+node has no `allow-set-time`, so `RTC_SYSTOHC=y`'s updates don't change
+it either). Until NTP answers, 8 to 30 s in when there is a network, the
+clock reads 1971: TLS fails, and a daemon here (mihomo) panicked in its
+init. What worked: once timesyncd has synchronized, save wall time minus
+`/sys/class/rtc/rtc0/since_epoch`; when `rtc0` appears, wait for its
+`hctosys` to read 1 and move the clock to the RTC plus that offset,
+forward only. At 10:37 that set the clock at 6.45 s, within the RTC's
+one-second resolution of NTP's answer 24 s later; the offset did not
+change over 20 minutes, and 14 h 43 min into that boot the RTC plus the
+offset was still within 2.5 s of NTP time.
+
+## 2026-12-11, second phone: erase `userdata` before flashing over another install
+
+`userdata` had held another system's root, which keeps a partition table
+of its own inside the partition. The root of this port went on as a
+sparse image without `fastboot erase userdata` first, and a sparse flash
+leaves the blocks it doesn't cover as they were, so that inner table's
+backup copy stayed at the end. Later a primary table was written from
+it over the start of the ext4 file system, group descriptors included
+(the writer was not identified), and the root no longer mounted. Repaired
+from the RAM initramfs (`omamobile.initramfs`), the overwritten blocks
+saved first: the stray table's sectors zeroed, then `e2fsck -fy -b 32768
+-B 4096` with an undo file; clean since, over five boots. Erase
+`userdata` before flashing a root over any other install.
+
+## 2026-12-11, second phone: two failed boots not explained
+
+- 05:49, the first boot of the fresh root reset about 17 s in. The journal
+  on disk ends at 7.4 s, and pstore was empty.
+- 08:52, one boot hung before `sysinit.target`: `plymouth-start` never
+  reached started and `plymouth-read-write` never finished, so nothing of
+  basic or multi-user started and the screen stayed black. Its journal
+  ends 16 s in with no kernel error. The three boots after it didn't
+  repeat it.
 
 ## 2026-12-09: Adreno 630 renders with freedreno
 
