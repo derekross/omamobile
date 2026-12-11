@@ -461,21 +461,19 @@ Item {
       var hint = one("lockGlanceHint")
       var last = cards[2]
       verify(last.mapToItem(harness, 0, last.height).y < hint.mapToItem(harness, 0, 0).y, "the cards stay above the hint")
-      // A tap on a card opens it to more of its text and runs nothing; a
-      // second tap closes it. The PIN view stays away.
+      // A tap on a card queues its action for post-unlock and slides to the PIN
+      // keypad; nothing executes while the lock is still up.
       Quickshell.executed = []
-      var closedHeight = cards[1].height
+      var queuedArgv = null
+      var onQueued = function(argv) { queuedArgv = argv }
+      harness.view.pendingNotifRequested.connect(onQueued)
       mouseClick(cards[1], cards[1].width / 2, 10)
       settle()
-      compare(glance().showing, true, "a tap on a card doesn't show the PIN view")
-      compare(cards[1].summaryLines, 2)
-      compare(cards[1].bodyLines, 4)
-      verify(cards[1].height > closedHeight, "the open card is taller")
-      compare(cards[0].bodyLines, 1, "only that card opens")
+      compare(glance().showing, false, "a tap on a card reveals the PIN view")
+      verify(Array.isArray(queuedArgv) && queuedArgv.length > 0, "the tapped card queues an unlock action")
       compare(Quickshell.executed.filter(function(a) { return a[0] !== "busctl" }), [])
-      mouseClick(cards[1], cards[1].width / 2, 10)
-      settle()
-      compare(cards[1].bodyLines, 1)
+      harness.view.pendingNotifRequested.disconnect(onQueued)
+      blank()
       // A swipe up that starts on a card shows the PIN view.
       var p = cards[0].mapToItem(harness.view, cards[0].width / 2, cards[0].height / 2)
       swipeUp(harness.view, p.x, p.y)
@@ -486,12 +484,16 @@ Item {
     function test_an_open_card_closes_when_the_glance_comes_back() {
       harness.notificationsRaw = entry("Messages", 2 * minute, 1, "Sam", "Hi\nthere") + "\n"
       show()
+      var queuedArgv = "unset"
+      var onQueued = function(argv) { queuedArgv = argv }
+      harness.view.pendingNotifRequested.connect(onQueued)
       var card = byName("lockGlanceCard")[0]
       mouseClick(card, card.width / 2, 10)
       settle()
-      compare(card.bodyLines, 4)
+      verify(Array.isArray(queuedArgv) && queuedArgv.length > 0)
       blank()
-      compare(card.bodyLines, 1)
+      compare(queuedArgv, null, "returning to glance clears the pending unlock action")
+      harness.view.pendingNotifRequested.disconnect(onQueued)
     }
 
     function test_three_from_one_app_are_three_cards() {
