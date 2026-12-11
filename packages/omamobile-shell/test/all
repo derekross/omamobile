@@ -561,7 +561,7 @@ bash -n hooks/theme-set-keyboard || fail "the theme-set hook parses"
 [[ $(grep -c 'device = hw_keys' hypr/phone.lua) == 5 ]] || fail "the five hardware-key binds are limited to real keyboards"
 grep -c 'local osk_devices = { "hl-virtual-keyboard-squeekboard", "hl-virtual-keyboard-tactus" }' hypr/phone.lua >/dev/null &&
   grep -c 'local hw_keys = { inclusive = false, list = osk_devices }' hypr/phone.lua >/dev/null || fail "squeekboard and Tactus are excluded from the hardware-key binds"
-grep -cx 'exec omamobile-keyboard-theme --restart' hooks/theme-set-keyboard >/dev/null || fail "the theme-set hook rewrites and restarts"
+grep -cx 'exec omamobile-keyboard-theme --import --restart' hooks/theme-set-keyboard >/dev/null || fail "the theme-set hook rewrites and restarts"
 rc=0; out=$(python3 -B test/keyboard-layouts.py 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "keyboard layouts # SKIP no PyYAML"

@@ -6,4 +6,4 @@
 # this file there as 50-omamobile-keyboard. It rewrites squeekboard's
 # stylesheet from the new colours and restarts a running squeekboard (GTK 3
 # reads gtk.css only at startup), so the keyboard blinks out for a moment.
-exec omamobile-keyboard-theme --restart
+exec omamobile-keyboard-theme --import --restart
