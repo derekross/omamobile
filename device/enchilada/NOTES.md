@@ -102,6 +102,48 @@ tree and goes away if stock is restored.
 20 s and panics, and `panic=10` reboots the phone. ABL then starts the
 active slot, A, which is the rescue.
 
+## 2026-12-12, second phone: plymouth stalls on a USB serial console the host never configured
+
+Eight boots on 2026-12-11 and 12 used a debug command line with
+`console=ttyGS0 console=tty0`, the kernel console also on the gadget's
+ACM port. In 4 of them the laptop could not read the gadget's
+configuration descriptor (`can't read configurations, error -110`, 5 s
+after the gadget appeared), and each of those 4 went wrong in plymouth.
+Where the laptop's next enumeration worked, `plymouth-start` took 2.75 and
+2.76 s and ended within half a second of that enumeration. Where the port
+never came back (`-71` from then on, also after replugging),
+`plymouth-start` never finished: nothing after `sysinit.target` started,
+the screen stayed black or stopped on the last status line, the journal
+ends 16 to 17 s in, and no start timeout was logged. The 08:52 boot below
+was one of these. The 4 boots whose enumeration went through started
+plymouth in about 0.2 s.
+
+With `plymouth.ignore-serial-consoles` added to the same command line, 3
+of 6 boots met the same `-110`: two enumerated again, and in one the port
+never came back, also after replugging. All six reached
+`graphical.target`, and plymouth started in 0.19 to 0.23 s in the five
+whose journal kept it; the one with the dead port got there at 7.8 s and
+ran until it was restarted by hand. So with `ttyGS0` among its consoles,
+plymouth stalls while the host has not configured the gadget, and for good
+when the host never does; which call it waits in was not found. The
+descriptor's `CMDLINE` has no `ttyGS0`. A debug command line that adds it
+should add `plymouth.ignore-serial-consoles` as well. The USB failure
+itself is in this phone's link (cable, connector or port): the dead port
+stayed dead while the system ran normally.
+
+## 2026-12-12, second phone: a GPU fault, then a reset into crash-dump mode
+
+Once in those 14 boots, 17.3 s in, as Hyprland started: `adreno
+5000000.gpu: [drm:a6xx_irq] *ERROR* gpu fault ring 0 fence ffffff0b status
+00DF05A5`, then `hangcheck recover!` with Hyprland as the offending task,
+and Hyprland crashed. About 6 s later the phone reset into Qualcomm's
+crash-dump mode (`05c6:900e`). Its RAM, read through that mode (read
+only), holds at least 11 kernel records after the last one the consoles
+printed (17.41 s), among them an arm64 register dump, but their text had
+not left the CPU caches, so the header and the call trace are lost;
+ramoops' oops records were empty. The 05:49 reset below also came about
+17 s in, but it went to slot A, not to that mode.
+
 ## 2026-12-11, second phone: its slots and the writes made by hand
 
 A second retail `ONEPLUS A6000` (OxygenOS 9 firmware; bootloader unlocked
@@ -119,7 +161,9 @@ SSH with the owner's go); none went through `tools/install-phone` or
   package installs into the Arch root.
 
 No `--set-active`, and nothing written to slot B, `vbmeta`, the bootloader
-or the radio partitions. The slot flags were not read.
+or the radio partitions. The slot flags, read with `fastboot getvar` on
+2026-12-12: current slot A; A successful, not unbootable, retry count 6;
+B not successful, not unbootable, retry count 0.
 
 ## 2026-12-11, second phone: Wi-Fi through a read-only rmtfs, and the modem is never stopped
 
@@ -184,9 +228,10 @@ another root with the same kernel version. Since then nothing stops the
 MPSS: it is started through sysfs as above, its remoteproc `recovery` is
 set to `disabled` first (recovering from a crash takes the same stop
 path), at shutdown rmtfs and tqftpserv just exit, and the reboot resets
-the modem with the SoC (`qcom-q6v5-mss` has no shutdown hook). Two reboots
-with the MPSS running (10:01 and 10:25) both reached fastboot, with
-"Rebooting with argument 'bootloader'" and no "port failed halt".
+the modem with the SoC (`qcom-q6v5-mss` has no shutdown hook). Eight
+reboots with the MPSS running reached fastboot, 10:01 and 10:25 that day
+and six on 2026-12-12 (one after 15 h 45 min up), each with "Rebooting
+with argument 'bootloader'" and no "port failed halt".
 
 ## 2026-12-11, second phone: the PMIC RTC sets the clock back to 1971
 
@@ -220,15 +265,15 @@ saved first: the stray table's sectors zeroed, then `e2fsck -fy -b 32768
 -B 4096` with an undo file; clean since, over five boots. Erase
 `userdata` before flashing a root over any other install.
 
-## 2026-12-11, second phone: two failed boots not explained
+## 2026-12-11, second phone: two failed boots
 
 - 05:49, the first boot of the fresh root reset about 17 s in. The journal
-  on disk ends at 7.4 s, and pstore was empty.
+  on disk ends at 7.4 s, and pstore was empty. Not explained.
 - 08:52, one boot hung before `sysinit.target`: `plymouth-start` never
   reached started and `plymouth-read-write` never finished, so nothing of
   basic or multi-user started and the screen stayed black. Its journal
-  ends 16 s in with no kernel error. The three boots after it didn't
-  repeat it.
+  ends 16 s in with no kernel error. Explained in the first 2026-12-12
+  entry above: plymouth on the USB serial console.
 
 ## 2026-12-09: Adreno 630 renders with freedreno
 
