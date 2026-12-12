@@ -1,0 +1,560 @@
+diff --git i/hexagonrpcd/adspmsgd_apps.c w/hexagonrpcd/adspmsgd_apps.c
+new file mode 100644
+index 0000000..611c217
+--- /dev/null
++++ w/hexagonrpcd/adspmsgd_apps.c
+@@ -0,0 +1,123 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++/*
++ * Minimal adspmsgd_apps interface: FARF text from a DSP process.
++ *
++ * Once the host has enabled message logging in a DSP process (see farf.c),
++ * the DSP sends its FARF messages back through the listener by calling
++ * adspmsgd_apps.log() with a byte sequence of fixed-size log records. The
++ * record layout follows Qualcomm's FastRPC user library
++ * (src/adspmsgd_printf.c, BSD-3-Clause): a 32-bit level, a 16-bit source
++ * line, a 16-bit thread id, the message and the source file name, packed
++ * into 256 bytes.
++ *
++ * Every field comes from the DSP, so nothing here trusts a terminator or a
++ * length: each string is bounded by its field, and control characters are
++ * replaced before the text reaches the journal.
++ */
++
++#include <libhexagonrpc/hexagonrpc.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "iobuffer.h"
++#include "listener.h"
++
++#define ADSPMSGD_NODE_SIZE 256
++#define ADSPMSGD_FILE_SIZE 30
++#define ADSPMSGD_MSG_SIZE (ADSPMSGD_NODE_SIZE - ADSPMSGD_FILE_SIZE - 8)
++
++struct adspmsgd_node {
++	uint32_t level;
++	uint16_t line;
++	uint16_t thread_id;
++	char str[ADSPMSGD_MSG_SIZE];
++	char file[ADSPMSGD_FILE_SIZE];
++} __attribute__((packed));
++
++_Static_assert(sizeof(struct adspmsgd_node) == ADSPMSGD_NODE_SIZE,
++	       "adspmsgd log record must be 256 bytes");
++
++static const char *const adspmsgd_levels[] = {
++	"LOW", "MEDIUM", "HIGH", "ERROR", "FATAL",
++};
++
++static const struct hrpc_arg_def_interp4 adspmsgd_apps_log_args[] = {
++	{ HRPC_ARG_BLOB_SEQ, sizeof(char) },
++};
++
++static const struct hrpc_method_def_interp4 adspmsgd_apps_log_def = {
++	.msg_id = 0,
++	.n_args = HRPC_ARRAY_SIZE(adspmsgd_apps_log_args),
++	.args = adspmsgd_apps_log_args,
++	.n_inner_types = 0,
++	.inner_types = NULL,
++};
++
++/* Copy a fixed-size DSP field into dst as a printable C string. */
++static void adspmsgd_field(char *dst, const char *src, size_t field)
++{
++	size_t len = strnlen(src, field);
++	size_t i;
++
++	while (len > 0 && (src[len - 1] == '\n' || src[len - 1] == '\r'))
++		len--;
++
++	for (i = 0; i < len; i++) {
++		unsigned char c = (unsigned char) src[i];
++
++		dst[i] = (c < 0x20 || c == 0x7f) ? '?' : (char) c;
++	}
++	dst[len] = '\0';
++}
++
++static uint32_t adspmsgd_apps_log(void *data,
++				  const struct fastrpc_io_buffer *inbufs,
++				  struct fastrpc_io_buffer *outbufs)
++{
++	const struct adspmsgd_node *node = inbufs[1].p;
++	size_t n_nodes = inbufs[1].s / ADSPMSGD_NODE_SIZE;
++	size_t rest = inbufs[1].s % ADSPMSGD_NODE_SIZE;
++	char str[ADSPMSGD_MSG_SIZE + 1];
++	char file[ADSPMSGD_FILE_SIZE + 1];
++	struct adspmsgd_node copy;
++	size_t i;
++
++	(void) data;
++	(void) outbufs;
++
++	for (i = 0; i < n_nodes; i++) {
++		/* The sequence carries no alignment guarantee. */
++		memcpy(&copy, &node[i], sizeof(copy));
++		adspmsgd_field(str, copy.str, sizeof(copy.str));
++		adspmsgd_field(file, copy.file, sizeof(copy.file));
++
++		if (copy.level < HRPC_ARRAY_SIZE(adspmsgd_levels))
++			printf("adsprpc: %s %s:%u:0x%x: %s\n",
++			       adspmsgd_levels[copy.level], file, copy.line,
++			       copy.thread_id, str);
++		else
++			printf("adsprpc: level%u %s:%u:0x%x: %s\n",
++			       copy.level, file, copy.line,
++			       copy.thread_id, str);
++	}
++
++	if (rest)
++		fprintf(stderr, "adspmsgd_apps: ignored %zu trailing bytes\n",
++			rest);
++
++	fflush(stdout);
++
++	return 0;
++}
++
++static const struct fastrpc_function_impl adspmsgd_apps_procs[] = {
++	{ .def = &adspmsgd_apps_log_def, .impl = adspmsgd_apps_log, },
++};
++
++const struct fastrpc_interface adspmsgd_apps_interface = {
++	.name = "adspmsgd_apps",
++	.data = NULL,
++	.n_procs = 1,
++	.procs = adspmsgd_apps_procs,
++};
+diff --git i/hexagonrpcd/farf.c w/hexagonrpcd/farf.c
+new file mode 100644
+index 0000000..41996e7
+--- /dev/null
++++ w/hexagonrpcd/farf.c
+@@ -0,0 +1,175 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++/*
++ * Ask the attached DSP process to send its FARF messages to the host.
++ *
++ * This repeats what Qualcomm's FastRPC user library does when it finds a
++ * runtime .farf file (src/log_config.c): start message logging in the
++ * process with adspmsgd_adsp1.init2() and set the FARF level mask with
++ * adsp_current_process1.set_logging_params2(). Each "1" interface falls
++ * back to its older single-domain form, as the library's stubs do. Method
++ * numbers and argument layouts follow the library's generated stubs
++ * (src/adspmsgd_adsp1_stub.c, src/adspmsgd_adsp_stub.c,
++ * src/adsp_current_process1_stub.c, src/adsp_current_process_stub.c).
++ *
++ * init2 gives the DSP no shared buffer, so it sends its messages back
++ * through the listener's adspmsgd_apps interface. The shared-buffer form
++ * (init3) needs host-mapped DMA memory, which this daemon does not have.
++ *
++ * The calls must not run before the listener serves: opening an interface
++ * the process has not loaded yet can make the DSP call back into the host
++ * (for the skeleton library, for instance) and wait for that answer, while
++ * the host waits for the open. On 2026-12-01 a leap sensor PD hung that way
++ * when the calls came before the listener. Qualcomm's library makes them
++ * from a thread of its own while the listener runs, and so does
++ * farf_on_listener_ready().
++ *
++ * Both calls are best effort: a failure is reported and the daemon goes
++ * on serving files. The handles stay open for the life of the daemon, as
++ * closing them may end the logging they started.
++ */
++
++#include <errno.h>
++#include <pthread.h>
++#include <libhexagonrpc/handle.h>
++#include <libhexagonrpc/hexagonrpc.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "farf.h"
++
++static const struct hrpc_method_def_interp4 adspmsgd_adsp1_init2_def = {
++	.msg_id = 2,
++	.n_args = 0,
++	.args = NULL,
++	.n_inner_types = 0,
++	.inner_types = NULL,
++};
++
++static const struct hrpc_method_def_interp4 adspmsgd_adsp_init2_def = {
++	.msg_id = 1,
++	.n_args = 0,
++	.args = NULL,
++	.n_inner_types = 0,
++	.inner_types = NULL,
++};
++
++/*
++ * set_logging_params2(mask, filesToLog): the primary input holds the mask
++ * and the number of file names, then one buffer of name lengths. With no
++ * file names that buffer is empty, so it is sent as an empty sequence.
++ */
++static const struct hrpc_arg_def_interp4 set_logging_params2_args[] = {
++	{ HRPC_ARG_WORD, sizeof(uint32_t) },
++	{ HRPC_ARG_BLOB_SEQ, sizeof(uint32_t) },
++};
++
++static const struct hrpc_method_def_interp4 adsp_current_process1_set_logging_params2_def = {
++	.msg_id = 8,
++	.n_args = HRPC_ARRAY_SIZE(set_logging_params2_args),
++	.args = set_logging_params2_args,
++	.n_inner_types = 0,
++	.inner_types = NULL,
++};
++
++static const struct hrpc_method_def_interp4 adsp_current_process_set_logging_params2_def = {
++	.msg_id = 6,
++	.n_args = HRPC_ARRAY_SIZE(set_logging_params2_args),
++	.args = set_logging_params2_args,
++	.n_inner_types = 0,
++	.inner_types = NULL,
++};
++
++struct farf_target {
++	const char *name;
++	const struct hrpc_method_def_interp4 *def;
++};
++
++static const struct farf_target msgd_targets[] = {
++	{ "adspmsgd_adsp1", &adspmsgd_adsp1_init2_def },
++	{ "adspmsgd_adsp", &adspmsgd_adsp_init2_def },
++};
++
++static const struct farf_target mask_targets[] = {
++	{ "adsp_current_process1", &adsp_current_process1_set_logging_params2_def },
++	{ "adsp_current_process", &adsp_current_process_set_logging_params2_def },
++};
++
++/*
++ * Open the first interface of the pair that the DSP process knows and call
++ * its method. Returns 0 when a call succeeded.
++ */
++static int farf_call(int fd, const struct farf_target *targets, size_t n,
++		     const char *what, uint32_t mask, bool with_mask)
++{
++	char err[256];
++	uint32_t hdl;
++	size_t i;
++	int ret;
++
++	for (i = 0; i < n; i++) {
++		if (hexagonrpc_open(fd, targets[i].name, &hdl, sizeof(err), err)) {
++			fprintf(stderr, "farf: open %s: %s\n", targets[i].name, err);
++			continue;
++		}
++
++		errno = 0;
++		if (with_mask)
++			ret = hexagonrpc(targets[i].def, fd, hdl,
++					 mask, (uint32_t) 0, (const void *) NULL);
++		else
++			ret = hexagonrpc(targets[i].def, fd, hdl);
++
++		if (ret == 0) {
++			printf("farf: %s %s ok\n", targets[i].name, what);
++			return 0;
++		}
++
++		fprintf(stderr, "farf: %s %s failed: %d (%s)\n",
++			targets[i].name, what, ret,
++			errno ? strerror(errno) : "no errno");
++		hexagonrpc_close(fd, hdl);
++	}
++
++	return -1;
++}
++
++int enable_dsp_farf(int fd, uint32_t mask)
++{
++	int msgd, level;
++
++	printf("farf: requesting DSP FARF, mask 0x%x\n", mask);
++
++	msgd = farf_call(fd, msgd_targets, HRPC_ARRAY_SIZE(msgd_targets),
++			 "init2", 0, false);
++	level = farf_call(fd, mask_targets, HRPC_ARRAY_SIZE(mask_targets),
++			  "set_logging_params2", mask, true);
++
++	fflush(stdout);
++
++	return (msgd || level) ? -1 : 0;
++}
++
++static void *farf_thread(void *arg)
++{
++	struct farf_request *req = arg;
++
++	enable_dsp_farf(req->fd, req->mask);
++
++	return NULL;
++}
++
++void farf_on_listener_ready(void *arg)
++{
++	struct farf_request *req = arg;
++	int ret;
++
++	ret = pthread_create(&req->thread, NULL, farf_thread, req);
++	if (ret) {
++		fprintf(stderr, "farf: could not start the request thread: %s\n",
++			strerror(ret));
++		return;
++	}
++
++	req->started = true;
++}
+diff --git i/hexagonrpcd/farf.h w/hexagonrpcd/farf.h
+new file mode 100644
+index 0000000..5efb47b
+--- /dev/null
++++ w/hexagonrpcd/farf.h
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#ifndef FARF_H
++#define FARF_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#include <pthread.h>
++
++int enable_dsp_farf(int fd, uint32_t mask);
++
++struct farf_request {
++	int fd;
++	uint32_t mask;
++	bool started;
++	pthread_t thread;
++};
++
++/*
++ * Listener-ready hook (run_fastrpc_listener_ready): run enable_dsp_farf()
++ * for the farf_request in arg on a thread of its own, so that the listener
++ * can serve the file calls the DSP makes while it opens the FARF interfaces.
++ */
++void farf_on_listener_ready(void *arg);
++
++#endif
+diff --git i/hexagonrpcd/hexagonrpcd.1 w/hexagonrpcd/hexagonrpcd.1
+index 05add18..91447e4 100644
+--- i/hexagonrpcd/hexagonrpcd.1
++++ w/hexagonrpcd/hexagonrpcd.1
+@@ -16,6 +16,10 @@ Create a new pd running the specified ELF
+ \fB\-d \fIDSP\fP
+ DSP name (default: )
+ .TP
++\fB\-F \fIMASK\fP
++Ask the attached process to send FARF messages at this level mask
++(for example 0x1f001f); they are printed with an "adsprpc:" prefix
++.TP
+ \fB\-f \fIDEVICE\fP
+ FastRPC device node to attach to
+ .TP
+diff --git i/hexagonrpcd/listener.c w/hexagonrpcd/listener.c
+index 46804df..e652e0e 100644
+--- i/hexagonrpcd/listener.c
++++ w/hexagonrpcd/listener.c
+@@ -626,9 +626,10 @@ static int invoke_requested_procedure(size_t n_ifaces,
+ 	return 0;
+ }
+ 
+-int run_fastrpc_listener(int fd,
+-			 size_t n_ifaces,
+-			 struct fastrpc_interface **ifaces)
++int run_fastrpc_listener_ready(int fd,
++			       size_t n_ifaces,
++			       struct fastrpc_interface **ifaces,
++			       void (*ready)(void *arg), void *arg)
+ {
+ 	struct fastrpc_io_buffer *decoded = NULL,
+ 				 *returned = NULL;
+@@ -645,6 +646,9 @@ int run_fastrpc_listener(int fd,
+ 		return ret;
+ 	}
+ 
++	if (ready != NULL)
++		ready(arg);
++
+ 	while (!ret) {
+ 		ret = return_for_next_invoke(fd,
+ 					     result, &rctx, &handle, &sc,
+@@ -669,3 +673,10 @@ int run_fastrpc_listener(int fd,
+ 
+ 	return ret;
+ }
++
++int run_fastrpc_listener(int fd,
++			 size_t n_ifaces,
++			 struct fastrpc_interface **ifaces)
++{
++	return run_fastrpc_listener_ready(fd, n_ifaces, ifaces, NULL, NULL);
++}
+diff --git i/hexagonrpcd/listener.h w/hexagonrpcd/listener.h
+index 476f320..da210f9 100644
+--- i/hexagonrpcd/listener.h
++++ w/hexagonrpcd/listener.h
+@@ -47,9 +47,20 @@ extern const struct fastrpc_interface localctl_interface;
+ extern const struct fastrpc_interface apps_mem_interface;
+ extern const struct fastrpc_interface apps_std_interface;
+ extern const struct fastrpc_interface sns_registry_interface;
++extern const struct fastrpc_interface adspmsgd_apps_interface;
+ 
+ int run_fastrpc_listener(int fd,
+ 			 size_t n_ifaces,
+ 			 struct fastrpc_interface **ifaces);
+ 
++/*
++ * Like run_fastrpc_listener(), and call ready(arg) once the DSP has accepted
++ * the listener, before the first request is fetched. ready must not block:
++ * the DSP may need the listener to answer whatever ready starts.
++ */
++int run_fastrpc_listener_ready(int fd,
++			       size_t n_ifaces,
++			       struct fastrpc_interface **ifaces,
++			       void (*ready)(void *arg), void *arg);
++
+ #endif
+diff --git i/hexagonrpcd/meson.build w/hexagonrpcd/meson.build
+index 02ae897..955c505 100644
+--- i/hexagonrpcd/meson.build
++++ w/hexagonrpcd/meson.build
+@@ -1,6 +1,8 @@
+ executable('hexagonrpcd',
++  'adspmsgd_apps.c',
+   'apps_mem.c',
+   'apps_std.c',
++  'farf.c',
+   'interface/adsp_default_listener.c',
+   'interface/adsp_listener.c',
+   'interface/apps_mem.c',
+@@ -16,6 +18,7 @@ executable('hexagonrpcd',
+   'rpcd_builder.c',
+   'sns_registry.c',
+   c_args : cflags,
++  dependencies : dependency('threads'),
+   include_directories : include,
+   install : true,
+   link_with : libhexagonrpc,
+diff --git i/hexagonrpcd/rpcd.c w/hexagonrpcd/rpcd.c
+index 882b9fa..00669a8 100644
+--- i/hexagonrpcd/rpcd.c
++++ w/hexagonrpcd/rpcd.c
+@@ -29,7 +29,9 @@
+ #include <unistd.h>
+ #include <signal.h>
+ #include <stdbool.h>
++#include <stdint.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+@@ -38,6 +40,7 @@
+ 
+ #include "apps_mem.h"
+ #include "apps_std.h"
++#include "farf.h"
+ #include "hexagonfs.h"
+ #include "interface/adsp_default_listener.h"
+ #include "listener.h"
+@@ -74,6 +77,7 @@ static void print_usage(const char *argv0)
+ 	       "Options:\n"
+ 	       "\t-c SHELL\t\tCreate a new pd running the specified ELF\n"
+ 	       "\t-d DSP\t\tDSP name (default: "")\n"
++	       "\t-F MASK\t\tAsk the attached process for FARF messages at this level mask\n"
+ 	       "\t-f DEVICE\tFastRPC device node to attach to\n"
+ 	       "\t-p PROGRAM\tRun client program with shared file descriptor\n"
+ 	       "\t-R DIR\t\tRoot directory of served files (default: /usr/share/qcom/)\n"
+@@ -190,11 +194,11 @@ static int start_clients(size_t n_progs, const char **progs, pid_t *pids)
+ }
+ 
+ static void *start_reverse_tunnel(int fd, const char *device_dir, const char *dsp,
+-				  bool registry_scratch)
++				  bool registry_scratch, struct farf_request *farf)
+ {
+ 	struct fastrpc_interface **ifaces;
+ 	struct hexagonfs_dirent *root_dir;
+-	size_t n_ifaces = 4;
++	size_t n_ifaces = 5;
+ 	int ret;
+ 
+ 	ifaces = malloc(sizeof(struct fastrpc_interface) * n_ifaces);
+@@ -216,12 +220,17 @@ static void *start_reverse_tunnel(int fd, const char *device_dir, const char *ds
+ 	ifaces[1] = fastrpc_apps_std_init(root_dir);
+ 	ifaces[2] = fastrpc_apps_mem_init(fd);
+ 	ifaces[3] = (struct fastrpc_interface *) &sns_registry_interface;
++	ifaces[4] = (struct fastrpc_interface *) &adspmsgd_apps_interface;
+ 
+ 	ret = register_fastrpc_listener(fd);
+ 	if (ret)
+ 		goto err;
+ 
+-	run_fastrpc_listener(fd, n_ifaces, ifaces);
++	if (farf != NULL)
++		run_fastrpc_listener_ready(fd, n_ifaces, ifaces,
++					   farf_on_listener_ready, farf);
++	else
++		run_fastrpc_listener(fd, n_ifaces, ifaces);
+ 
+ 	fastrpc_localctl_deinit(ifaces[REMOTECTL]);
+ 
+@@ -361,6 +370,10 @@ int main(int argc, char* argv[])
+ 	size_t n_progs = 0;
+ 	int fd, ret, opt;
+ 	bool attach_sns = false, registry_scratch = false, explicit_root = false;
++	bool farf = false;
++	struct farf_request farf_req = { 0 };
++	unsigned long farf_mask = 0;
++	char *end;
+ 
+ 	progs = malloc(sizeof(const char *) * argc);
+ 	if (progs == NULL) {
+@@ -378,7 +391,7 @@ int main(int argc, char* argv[])
+ 	if (guessed_device_dir != NULL)
+ 		device_dir = guessed_device_dir;
+ 
+-	while ((opt = getopt(argc, argv, "c:d:f:p:R:sWh")) != -1) {
++	while ((opt = getopt(argc, argv, "c:d:F:f:p:R:sWh")) != -1) {
+ 		switch (opt) {
+ 			case 'c':
+ 				create_shell = optarg;
+@@ -386,6 +399,16 @@ int main(int argc, char* argv[])
+ 			case 'd':
+ 				dsp = optarg;
+ 				break;
++			case 'F':
++				errno = 0;
++				farf_mask = strtoul(optarg, &end, 0);
++				if (errno || *optarg == '\0' || *end != '\0' ||
++				    farf_mask == 0 || farf_mask > UINT32_MAX) {
++					fprintf(stderr, "Invalid FARF mask: %s\n", optarg);
++					goto err_free_pids;
++				}
++				farf = true;
++				break;
+ 			case 'f':
+ 				fastrpc_node = optarg;
+ 				break;
+@@ -447,7 +470,16 @@ int main(int argc, char* argv[])
+ 	if (ret)
+ 		goto err_close_dev;
+ 
+-	start_reverse_tunnel(fd, device_dir, dsp, registry_scratch);
++	/*
++	 * FARF is requested from its own thread once the listener runs: the
++	 * DSP may call back into the listener while it opens the FARF
++	 * interfaces (see farf.c). A failure is reported and the daemon still
++	 * serves files.
++	 */
++	farf_req.fd = fd;
++	farf_req.mask = (uint32_t) farf_mask;
++	start_reverse_tunnel(fd, device_dir, dsp, registry_scratch,
++			     farf ? &farf_req : NULL);
+ 
+ 	terminate_clients(n_progs, pids);
+ 

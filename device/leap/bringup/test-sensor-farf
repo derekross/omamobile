@@ -1,0 +1,38 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Run the leap FARF additions (adspmsgd_apps, -F) against fakes on the laptop.
+set -eu
+src=$(realpath "${1:?usage: test-sensor-farf PATCHED_HEXAGONRPC_SOURCE}")
+here=$(dirname "$(realpath "$0")")
+trial=$(mktemp -d)
+trap 'rm -rf -- "$trial"' EXIT
+
+cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+  -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,--wrap=ioctl \
+  -I"$src/include" -I"$src/hexagonrpcd" "$here/test-sensor-farf.c" \
+  "$src/hexagonrpcd"/{adspmsgd_apps,farf,iobuffer}.c \
+  "$src/hexagonrpcd"/interface/adsp_listener.c \
+  "$src/libhexagonrpc"/{hexagonrpc,session,handle,error,interface/remotectl}.c \
+  -o "$trial/test"
+UBSAN_OPTIONS=halt_on_error=1 "$trial/test" >"$trial/out"
+
+x218=$(printf 'x%.0s' $(seq 218))
+f30=$(printf 'f%.0s' $(seq 30))
+cat >"$trial/expected" <<OUT
+adsprpc: ERROR sns_lsm6dso.c:412:0x2a: lsm6dso: whoami 0x00
+adsprpc: level9 a.c:7:0x1: ctl??[0m
+adsprpc: LOW $f30:1:0x2: $x218
+adsprpc: MEDIUM :0:0x0: 
+farf: requesting DSP FARF, mask 0x1f001f
+farf: adspmsgd_adsp1 init2 ok
+farf: adsp_current_process1 set_logging_params2 ok
+farf: requesting DSP FARF, mask 0x1f001f
+farf: adspmsgd_adsp init2 ok
+farf: adsp_current_process set_logging_params2 ok
+farf: requesting DSP FARF, mask 0x1f001f
+farf: requesting DSP FARF, mask 0x1f001f
+farf: adspmsgd_adsp1 init2 ok
+farf: adsp_current_process1 set_logging_params2 ok
+OUT
+diff -u "$trial/expected" "$trial/out"
+echo "PASS: FARF log records are bounded and sanitized; FARF requests match Qualcomm's stubs and run after the listener"

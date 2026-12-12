@@ -1,0 +1,44 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Run the leap registry RPCs against synthetic files on the laptop.
+set -eu
+src=$(realpath "${1:?usage: test-sensor-registry PATCHED_HEXAGONRPC_SOURCE}")
+here=$(dirname "$(realpath "$0")")
+trial=$(mktemp -d)
+trap 'rm -rf -- "$trial"' EXIT
+scratch=$trial/root/sensors/registry-scratch
+mkdir -p "$scratch/registry" "$trial/root"/{sensors/{config,registry},acdb,dsp/adsp,socinfo}
+printf immutable >"$trial/root/sensors/registry/DIR"
+printf original >"$trial/root/sensors/config/input"
+printf '25\n' >"$scratch/sns_reg_version"
+printf old-content >"$scratch/registry/DIR"
+printf old-group >"$scratch/registry/GROUP"
+printf stale >"$scratch/stale"
+ln -s "$trial/root/sensors/config" "$scratch/linkdir"
+ln -s "$trial/root/sensors/config/input" "$scratch/symlink"
+ln "$trial/root/sensors/config/input" "$scratch/hardlink"
+mkfifo "$scratch/pipe"
+
+cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+  -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,--wrap=ioctl \
+  -I"$src/include" -I"$src/hexagonrpcd" "$here/test-sensor-registry.c" \
+  "$here/test-sensor-continuation.c" \
+  "$src/hexagonrpcd"/{apps_std,hexagonfs,hexagonfs_mapped,hexagonfs_virt_dir,iobuffer,rpcd_builder,sns_registry}.c \
+  "$src/hexagonrpcd"/interface/{adsp_listener,apps_std}.c \
+  "$src/libhexagonrpc"/{hexagonrpc,session,handle,error,interface/remotectl}.c \
+  -o "$trial/test"
+# Upstream's virtual directory builder has no destructor.
+ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$trial/test" "$trial/root"
+test "$(cat "$scratch/registry/DIR")" = hello
+test "$(cat "$scratch/parsed_file_list.csv")" = new
+test "$(cat "$trial/root/sensors/registry/DIR")" = immutable
+test "$(cat "$trial/root/sensors/config/input")" = original
+test "$(cat "$scratch/registry/GROUP")" = fresh-group
+test "$(cat "$scratch/registry/NEW")" = x
+test "$(cat "$scratch/keep")" = keep
+test ! -e "$scratch/fstempfile" && test ! -e "$scratch/stale" && test ! -e "$scratch/moved"
+test ! -e "$trial/root/sensors/escape" && test ! -e "$trial/root/escape"
+test -L "$scratch/symlink" && test -L "$scratch/linkdir" && test -p "$scratch/pipe"
+test "$(stat -c %h "$scratch/hardlink")" = 2 && test -d "$scratch/registry"
+echo "PASS: property replies, registry reads and writes, and write confinement"
+echo "PASS: rename and remove inside the scratch registry, refused elsewhere"

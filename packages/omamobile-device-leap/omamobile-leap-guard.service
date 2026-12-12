@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Omamobile battery and temperature guard (leap bring-up)
+
+[Service]
+ExecStart=/usr/lib/omamobile/omamobile-leap-guard
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

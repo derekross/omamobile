@@ -1,0 +1,326 @@
+Leap sensor trial, based on linux-msm/hexagonrpc da7a3742ab8d with
+hexagonrpcd-sns-registry.patch and hexagonrpcd-listener-continuation.patch.
+Serve apps_std frename (method 33) and fremove (method 24), numbered as in
+Qualcomm's apps_std_skel.c (https://github.com/qualcomm/fastrpc). Both work
+only inside the writable scratch registry (-W), only on regular files with
+one link, and log every request with its paths.
+
+diff --git i/hexagonrpcd/apps_std.c w/hexagonrpcd/apps_std.c
+index c4f0aa4..bf72fa6 100644
+--- i/hexagonrpcd/apps_std.c
++++ w/hexagonrpcd/apps_std.c
+@@ -22,6 +22,7 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <libhexagonrpc/error.h>
++#include <stdbool.h>
+ #include <stdio.h>
+ #include <stdint.h>
+ #include <string.h>
+@@ -242,6 +243,55 @@ static uint32_t apps_std_fopen_with_env(void *data,
+ 	return 0;
+ }
+ 
++static bool is_string(const struct fastrpc_io_buffer *buf)
++{
++	return buf->s && ((const char *) buf->p)[buf->s - 1] == 0;
++}
++
++/* Only the writable sensor registry implements these; elsewhere -EROFS. */
++static uint32_t file_change_result(const char *op, const char *path,
++				   const char *to, int ret)
++{
++	if (ret)
++		fprintf(stderr, "Could not %s %s%s%s: %s\n", op, path,
++				to ? " to " : "", to ? to : "", strerror(-ret));
++	else
++		printf("%s(%s%s%s)\n", op, path, to ? ", " : "", to ? to : "");
++	fflush(stdout);
++
++	if (!ret)
++		return 0;
++	return ret == -EROFS ? AEE_EUNSUPPORTED : AEE_EFAILED;
++}
++
++static uint32_t apps_std_fremove(void *data,
++				 const struct fastrpc_io_buffer *inbufs,
++				 struct fastrpc_io_buffer *outbufs)
++{
++	struct apps_std_ctx *ctx = data;
++
++	if (!is_string(&inbufs[1]))
++		return AEE_EBADPARM;
++
++	return file_change_result("remove", inbufs[1].p, NULL,
++				  hexagonfs_remove(ctx->fds, ctx->rootfd,
++						   inbufs[1].p));
++}
++
++static uint32_t apps_std_frename(void *data,
++				 const struct fastrpc_io_buffer *inbufs,
++				 struct fastrpc_io_buffer *outbufs)
++{
++	struct apps_std_ctx *ctx = data;
++
++	if (!is_string(&inbufs[1]) || !is_string(&inbufs[2]))
++		return AEE_EBADPARM;
++
++	return file_change_result("rename", inbufs[1].p, inbufs[2].p,
++				  hexagonfs_rename(ctx->fds, ctx->rootfd,
++						   inbufs[1].p, inbufs[2].p));
++}
++
+ static uint32_t apps_std_opendir(void *data,
+ 				 const struct fastrpc_io_buffer *inbufs,
+ 				 struct fastrpc_io_buffer *outbufs)
+@@ -482,7 +532,10 @@ static const struct fastrpc_function_impl apps_std_procs[] = {
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+-	{ .def = NULL, .impl = NULL, },
++	{
++		.def = &apps_std_fremove_def,
++		.impl = apps_std_fremove,
++	},
+ 	{ .def = NULL, .impl = NULL, },
+ 	{
+ 		.def = &apps_std_opendir_def,
+@@ -502,10 +555,15 @@ static const struct fastrpc_function_impl apps_std_procs[] = {
+ 		.def = &apps_std_stat_def,
+ 		.impl = apps_std_stat,
+ 	},
++	{ .def = NULL, .impl = NULL, },
++	{
++		.def = &apps_std_frename_def,
++		.impl = apps_std_frename,
++	},
+ };
+ 
+ const struct fastrpc_interface apps_std_interface = {
+ 	.name = "apps_std",
+-	.n_procs = 32,
++	.n_procs = HRPC_ARRAY_SIZE(apps_std_procs),
+ 	.procs = apps_std_procs,
+ };
+diff --git i/hexagonrpcd/hexagonfs.c w/hexagonrpcd/hexagonfs.c
+index 0f14d6e..fcd2302 100644
+--- i/hexagonrpcd/hexagonfs.c
++++ w/hexagonrpcd/hexagonfs.c
+@@ -200,6 +200,71 @@ ssize_t hexagonfs_write(struct hexagonfs_fd **fds, int fileno, size_t size, cons
+ 	return fds[fileno]->ops->write(fds[fileno], size, ptr);
+ }
+ 
++/* Open the directory holding the last component of an absolute path. The
++ * final name must be a plain entry: not empty, ".", "..", or a directory.
++ */
++static int open_parent(struct hexagonfs_fd **fds, int rootfd,
++		       const char *path, const char **name)
++{
++	const char *slash = strrchr(path, '/');
++	char *parent;
++	int fd;
++
++	if (path[0] != '/' || !slash[1]
++	 || !strcmp(slash + 1, ".") || !strcmp(slash + 1, ".."))
++		return -EINVAL;
++
++	parent = strndup(path, slash - path + 1);
++	if (parent == NULL)
++		return -ENOMEM;
++	fd = hexagonfs_openat(fds, rootfd, rootfd, parent);
++	free(parent);
++
++	*name = slash + 1;
++	return fd;
++}
++
++int hexagonfs_rename(struct hexagonfs_fd **fds, int rootfd,
++		     const char *oldpath, const char *newpath)
++{
++	const char *oldname, *newname;
++	int olddir, newdir, ret;
++
++	olddir = open_parent(fds, rootfd, oldpath, &oldname);
++	if (olddir < 0)
++		return olddir;
++	newdir = open_parent(fds, rootfd, newpath, &newname);
++	if (newdir < 0) {
++		hexagonfs_close(fds, olddir);
++		return newdir;
++	}
++
++	if (fds[olddir]->ops != fds[newdir]->ops || !fds[olddir]->ops->rename)
++		ret = -EROFS;
++	else
++		ret = fds[olddir]->ops->rename(fds[olddir], oldname,
++					       fds[newdir], newname);
++
++	hexagonfs_close(fds, newdir);
++	hexagonfs_close(fds, olddir);
++	return ret;
++}
++
++int hexagonfs_remove(struct hexagonfs_fd **fds, int rootfd, const char *path)
++{
++	const char *name;
++	int dir, ret;
++
++	dir = open_parent(fds, rootfd, path, &name);
++	if (dir < 0)
++		return dir;
++
++	ret = fds[dir]->ops->remove ? fds[dir]->ops->remove(fds[dir], name) : -EROFS;
++
++	hexagonfs_close(fds, dir);
++	return ret;
++}
++
+ int hexagonfs_close(struct hexagonfs_fd **fds, int fileno)
+ {
+ 	struct hexagonfs_fd *fd;
+diff --git i/hexagonrpcd/hexagonfs.h w/hexagonrpcd/hexagonfs.h
+index d67d018..82e778d 100644
+--- i/hexagonrpcd/hexagonfs.h
++++ w/hexagonrpcd/hexagonfs.h
+@@ -41,6 +41,9 @@ struct hexagonfs_file_ops {
+ 	int (*open_write)(struct hexagonfs_fd *dir, const char *segment,
+ 			  int flags, struct hexagonfs_fd **out);
+ 	ssize_t (*write)(struct hexagonfs_fd *fd, size_t size, const void *ptr);
++	int (*rename)(struct hexagonfs_fd *olddir, const char *oldname,
++		      struct hexagonfs_fd *newdir, const char *newname);
++	int (*remove)(struct hexagonfs_fd *dir, const char *name);
+ 	int (*readdir)(struct hexagonfs_fd *fd, size_t size, char *out);
+ 	ssize_t (*read)(struct hexagonfs_fd *fd, size_t size, void *ptr);
+ 	int (*stat)(struct hexagonfs_fd *fd, struct stat *stats);
+@@ -79,6 +82,9 @@ int hexagonfs_openat_mode(struct hexagonfs_fd **fds, int rootfd, int dirfd,
+ 			  const char *name, int flags);
+ ssize_t hexagonfs_write(struct hexagonfs_fd **fds, int fileno, size_t size, const void *ptr);
+ int hexagonfs_close(struct hexagonfs_fd **fds, int fileno);
++int hexagonfs_rename(struct hexagonfs_fd **fds, int rootfd,
++		     const char *oldpath, const char *newpath);
++int hexagonfs_remove(struct hexagonfs_fd **fds, int rootfd, const char *path);
+ 
+ int hexagonfs_fstat(struct hexagonfs_fd **fds, int fileno, struct stat *stats);
+ int hexagonfs_lseek(struct hexagonfs_fd **fds, int fileno, off_t pos, int whence);
+diff --git i/hexagonrpcd/hexagonfs_mapped.c w/hexagonrpcd/hexagonfs_mapped.c
+index 1d2f7a8..ebe78b6 100644
+--- i/hexagonrpcd/hexagonfs_mapped.c
++++ w/hexagonrpcd/hexagonfs_mapped.c
+@@ -26,6 +26,7 @@
+ #include <sys/syscall.h>
+ #include <unistd.h>
+ #include <stdbool.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/types.h>
+@@ -213,6 +214,47 @@ static ssize_t registry_write(struct hexagonfs_fd *fd, size_t size, const void *
+ 	return count < 0 ? -errno : count;
+ }
+ 
++/* Rename and remove touch only regular, singly linked files. */
++static int registry_check_file(int dirfd, const char *name, bool may_be_absent)
++{
++	struct stat st;
++
++	if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) < 0)
++		return errno == ENOENT && may_be_absent ? 0 : -errno;
++	if (!S_ISREG(st.st_mode) || st.st_nlink != 1)
++		return -EACCES;
++	return 0;
++}
++
++/* Each directory was opened beneath the registry without symlinks or mount
++ * crossings, and the names carry no slash, so the rename stays inside it.
++ */
++static int registry_rename(struct hexagonfs_fd *olddir, const char *oldname,
++			   struct hexagonfs_fd *newdir, const char *newname)
++{
++	int oldfd = ((struct mapped_ctx *) olddir->data)->fd;
++	int newfd = ((struct mapped_ctx *) newdir->data)->fd;
++	int ret;
++
++	ret = registry_check_file(oldfd, oldname, false);
++	if (!ret)
++		ret = registry_check_file(newfd, newname, true);
++	if (!ret && renameat(oldfd, oldname, newfd, newname) < 0)
++		ret = -errno;
++	return ret;
++}
++
++static int registry_remove(struct hexagonfs_fd *dir, const char *name)
++{
++	int dirfd = ((struct mapped_ctx *) dir->data)->fd;
++	int ret;
++
++	ret = registry_check_file(dirfd, name, false);
++	if (!ret && unlinkat(dirfd, name, 0) < 0)
++		ret = -errno;
++	return ret;
++}
++
+ static ssize_t mapped_read(struct hexagonfs_fd *fd, size_t size, void *out)
+ {
+ 	struct mapped_ctx *ctx = fd->data;
+@@ -415,6 +457,8 @@ struct hexagonfs_file_ops hexagonfs_registry_ops = {
+ 	.openat = mapped_openat,
+ 	.open_write = registry_open_write,
+ 	.write = registry_write,
++	.rename = registry_rename,
++	.remove = registry_remove,
+ 	.read = mapped_read,
+ 	.readdir = mapped_readdir,
+ 	.seek = mapped_seek,
+diff --git i/hexagonrpcd/interface/apps_std.c w/hexagonrpcd/interface/apps_std.c
+index 65594c1..f27d48f 100644
+--- i/hexagonrpcd/interface/apps_std.c
++++ w/hexagonrpcd/interface/apps_std.c
+@@ -118,6 +118,16 @@ const struct hrpc_method_def_interp4 apps_std_fopen_with_env_def = {
+ 	.inner_types = NULL,
+ };
+ 
++static const struct hrpc_arg_def_interp4 apps_std_fremove_args[] = {
++	{ HRPC_ARG_BLOB_SEQ, sizeof(char) },
++};
++
++const struct hrpc_method_def_interp4 apps_std_fremove_def = {
++	.msg_id = 24,
++	.n_args = HRPC_ARRAY_SIZE(apps_std_fremove_args),
++	.args = apps_std_fremove_args,
++};
++
+ static struct hrpc_arg_def_interp4 apps_std_opendir_args[] = {
+ 	{ HRPC_ARG_BLOB_SEQ, sizeof(char) },
+ 	{ HRPC_ARG_OUT_BLOB, sizeof(uint64_t) },
+@@ -195,3 +205,14 @@ const struct hrpc_method_def_interp4 apps_std_stat_def = {
+ 	.n_inner_types = 0,
+ 	.inner_types = NULL,
+ };
++
++static const struct hrpc_arg_def_interp4 apps_std_frename_args[] = {
++	{ HRPC_ARG_BLOB_SEQ, sizeof(char) },
++	{ HRPC_ARG_BLOB_SEQ, sizeof(char) },
++};
++
++const struct hrpc_method_def_interp4 apps_std_frename_def = {
++	.msg_id = 33,
++	.n_args = HRPC_ARRAY_SIZE(apps_std_frename_args),
++	.args = apps_std_frename_args,
++};
+diff --git i/hexagonrpcd/interface/apps_std.h w/hexagonrpcd/interface/apps_std.h
+index a25df0d..ccc4d47 100644
+--- i/hexagonrpcd/interface/apps_std.h
++++ w/hexagonrpcd/interface/apps_std.h
+@@ -31,10 +31,12 @@ extern struct hrpc_method_def_interp4 apps_std_fread_def;
+ extern const struct hrpc_method_def_interp4 apps_std_fwrite_def;
+ extern struct hrpc_method_def_interp4 apps_std_fseek_def;
+ extern struct hrpc_method_def_interp4 apps_std_fopen_with_env_def;
++extern const struct hrpc_method_def_interp4 apps_std_fremove_def;
+ extern struct hrpc_method_def_interp4 apps_std_opendir_def;
+ extern struct hrpc_method_def_interp4 apps_std_closedir_def;
+ extern struct hrpc_method_def_interp4 apps_std_readdir_def;
+ extern struct hrpc_method_def_interp4 apps_std_mkdir_def;
+ extern struct hrpc_method_def_interp4 apps_std_stat_def;
++extern const struct hrpc_method_def_interp4 apps_std_frename_def;
+ 
+ #endif /* INTERFACE_APPS_STD_H */

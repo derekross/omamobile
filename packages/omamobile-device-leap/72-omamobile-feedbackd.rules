@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# Omamobile: let feedbackd drive the PMIH0108 haptics (qcom-spmi-haptics),
+# in the same form as feedbackd's own 72-feedbackd.rules. The driver is a
+# module that loads by its DT alias during the boot; a feedbackd that started
+# before it never picks it up, so omamobile-feedbackd-rescan stops a running
+# feedbackd then, and D-Bus starts it again on the next request
+# (device/leap/HAPTICS-PLAN.md).
+ACTION=="remove", GOTO="omamobile_feedbackd_end"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT}=="1", SUBSYSTEMS=="input", ATTRS{name}=="qcom-spmi-haptics", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-feedbackd-rescan.service"
+LABEL="omamobile_feedbackd_end"
