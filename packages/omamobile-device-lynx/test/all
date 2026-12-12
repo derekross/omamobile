@@ -183,6 +183,13 @@ cmp -s vendor/systemd/system/omamobile-usb-rescue.service \
   || fail "omamobile-usb-rescue starts at boot"
 grep -q 'i2c-tools' PKGBUILD || fail "omamobile-usb-rescue needs i2c-tools"
 pass "omamobile-usb-rescue and its unit match the cheetah package and start at boot"
+# The haptics, as on the Pixel 7 and 7 Pro: feedbackd may drive cs40l26_vibra
+cmp -s vendor/udev/rules.d/72-omamobile-feedbackd.rules \
+  ../omamobile-device-cheetah/vendor/udev/rules.d/72-omamobile-feedbackd.rules \
+  || fail "the feedbackd rule drifted from the cheetah package"
+grep -q 'ATTRS{name}=="cs40l26_vibra"' "$tmp/root/usr/lib/udev/rules.d/72-omamobile-feedbackd.rules" \
+  || fail "feedbackd gets the CS40L26 haptics"
+pass "feedbackd gets the CS40L26 haptics, with the cheetah package's rule"
 for absent in usr/bin/omamobile-wifi-start usr/bin/omamobile-charge-guard \
               usr/bin/omamobile-camera-start; do
   [[ ! -e $tmp/root/$absent ]] || fail "install includes $absent"
