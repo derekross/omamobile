@@ -148,6 +148,13 @@ for m in max77759_charger tcpci_maxim gpio_max77759 nvmem_max77759; do
 done
 ! grep -qE '^blacklist (max17042_battery|max77759)$' "$conf" || fail "the fuel gauge and the MFD core keep autoloading"
 pass "the MAX77759 cell drivers and the Type-C driver are blacklisted, the gauge and the MFD core are not"
+drop=$tmp/root/etc/UPower/UPower.conf.d/60-omamobile-husky-on-ac.conf
+[[ -f $drop ]] || fail "the UPower on-AC drop-in is installed"
+[[ $(basename "$drop") =~ ^[0-9][0-9]-[a-zA-Z0-9_-]*\.conf$ ]] || fail "the drop-in name is one UPower reads"
+[[ $(grep -v '^#' "$drop" | grep -v '^$') == $'[UPower]\nAllowRiskyCriticalPowerAction=true\nExpectBatteryRecalibration=true' ]] \
+  || fail "the drop-in sets only the two on-AC keys"
+grep -q 'etc/UPower/UPower.conf.d/60-omamobile-husky-on-ac.conf' PKGBUILD || fail "the drop-in is a backup file"
+pass "UPower takes no critical action while the charger is online"
 bash -n bin/omamobile-usb-rescue || fail "the USB rescue parses"
 grep -q '10cb0000.i2c' bin/omamobile-usb-rescue || fail "the USB rescue watches husky's bus (hsi2c_11)"
 grep -q 'i2cset -f -y "$bus" $tcpc 0x93 0x09' bin/omamobile-usb-rescue || fail "the USB rescue closes the data switch"
