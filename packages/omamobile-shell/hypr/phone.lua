@@ -162,6 +162,13 @@ pcall(hl.config, { quirks = { skip_non_kms_dmabuf_formats = false } })
 -- and the lock's PIN pad keeps clear of the sensor (patches/omarchy/0003).
 hl.layer_rule({ match = { namespace = "^omamobile-fingerprint$" }, above_lock = 1, no_anim = true })
 
+-- The app drawer (omamobile.launcher) without Hyprland's layer animation. On
+-- a rotate the open drawer showed its old portrait frame scaled into the
+-- landscape box for about a second (icons squashed wide and short). The
+-- layer animation is the suspected cause, not yet confirmed on the phone.
+-- The drawer slides itself in QML, so nothing is lost.
+hl.layer_rule({ match = { namespace = "^omamobile-launcher$" }, no_anim = true })
+
 -- The on-screen keyboard (squeekboard, namespace "osk") above the lock screen
 -- too, taking touches (2): a password user's lock opens on the text field
 -- (patches/omarchy/0011), and a session lock otherwise hides every other

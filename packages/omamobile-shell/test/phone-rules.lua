@@ -16,12 +16,12 @@ local function merge(into, from)
 end
 local noop = function() end
 -- Binds as Hyprland keeps them: a list that hl.unbind empties per key.
-local binds, devices = {}, {}
+local binds, devices, layers = {}, {}, {}
 local function dsp(name) return function(arg) return { dsp = name, arg = arg } end end
 hl = {
   config = function(t) merge(config, t) end,
   window_rule = function(t) rules[#rules + 1] = t end,
-  layer_rule = noop,
+  layer_rule = function(t) layers[#layers + 1] = t end,
   -- FADE_CASE=refused: a Hyprland that raises an error on both calls
   animation = function(t)
     if os.getenv("FADE_CASE") == "refused" then error("no such animation") end
@@ -212,4 +212,13 @@ end
 check(omamobile_hook_ran == (hook_case == "valid" or nil),
   "device hook (" .. hook_case .. "): runs only when valid, and the shared rules stand")
 
+-- The drawer has no layer animation, so a rotate can't show its stale
+-- portrait frame stretched into landscape.
+do
+  local drawer
+  for _, l in ipairs(layers) do
+    if l.match and l.match.namespace == "^omamobile-launcher$" and l.no_anim ~= nil then drawer = l.no_anim end
+  end
+  check(drawer == true, "the app drawer layer has no_anim")
+end
 os.exit(failed and 1 or 0)
