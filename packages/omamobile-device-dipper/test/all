@@ -18,6 +18,7 @@ grep -q '^backup=(etc/pacman.d/omamobile-mirrorlist)$' PKGBUILD || fail "mirrorl
 for path in \
   usr/lib/udev/rules.d/10-omamobile-storage.rules \
   usr/lib/udev/rules.d/80-omamobile-dipper-bt-addr.rules \
+  usr/lib/udev/rules.d/20-omamobile-display.rules \
   usr/lib/systemd/system/omamobile-dipper-bt-addr@.service \
   usr/lib/systemd/network/20-usb-gadget.network \
   usr/lib/systemd/system.conf.d/10-omamobile-watchdog.conf \
@@ -31,6 +32,7 @@ for path in \
   [[ -f "$tmp/root/$path" ]] || fail "install stages $path"
 done
 grep -q 'DRIVERS=="hci_uart_qca"' "$tmp/root/usr/lib/udev/rules.d/80-omamobile-dipper-bt-addr.rules" || fail "Bluetooth helper follows the QCA controller"
+grep -q 'SUBSYSTEM=="backlight", KERNEL=="backlight".*chgrp video' "$tmp/root/usr/lib/udev/rules.d/20-omamobile-display.rules" || fail "the video group may set panel brightness"
 [[ ! -e "$tmp/root/var/lib/omamobile/bt-public-addr" ]] || fail "Bluetooth identity stays per phone"
 if [[ -f ../../device/dipper/device.conf ]]; then
   cmp -s device.conf ../../device/dipper/device.conf || fail "packaged descriptor matches the device descriptor"
