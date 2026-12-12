@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT
+# Example lens table for `omacam` on the `andy` Android-host substrate (`libcamera` `PipelineHandlerAndy`).
+# Copy to `~/.config/omacam/lenses.toml` (or `/etc/andy/profiles/omamobile/lenses.toml`) and fill in
+# the physical camera IDs, focal lengths, apertures, and resolutions reported by `dumpsys media.camera`.
+
+device = "andy"
+max_zoom = 10.0
+
+[[lens]]
+role = "main"
+name = "Main"
+id = "/andy/camera/0"
+zoom = 1.0
+f_number = 1.8
+focal_length_35mm = 24
+focal_length_mm = 5.5
+base_iso = 50
+preview = [1920, 1440]
+still = [4096, 3072]
+autofocus = true
+
+[[lens]]
+role = "ultrawide"
+name = "Ultrawide"
+id = "/andy/camera/2"
+zoom = 0.5
+f_number = 2.2
+focal_length_35mm = 14
+focal_length_mm = 2.1
+base_iso = 50
+preview = [1920, 1440]
+still = [4080, 3072]
+autofocus = true
+
+[[lens]]
+role = "front"
+name = "Front"
+id = "/andy/camera/1"
+zoom = 1.0
+f_number = 2.4
+focal_length_35mm = 24
+focal_length_mm = 3.8
+base_iso = 50
+preview = [1920, 1440]
+still = [3280, 2464]
+autofocus = false
+mirror = true
