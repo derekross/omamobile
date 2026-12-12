@@ -28,6 +28,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 import gi
 gi.require_version('Gio', '2.0')
@@ -49,7 +50,10 @@ def lock_path():
 
 
 def hyprctl(*args):
-    return subprocess.run(['hyprctl', *args], capture_output=True, text=True)
+    try:
+        return subprocess.run(['hyprctl', *args], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(['hyprctl', *args], 1, '', str(e))
 
 
 def shell_locked(dry_run=False):
@@ -75,6 +79,15 @@ def monitor(name=None):
     return None, None
 
 
+def screen_on(name):
+    """True while the monitor's screen is on (an idle-off screen must stay off)."""
+    try:
+        mons = json.loads(hyprctl('-j', 'monitors').stdout or '[]')
+    except json.JSONDecodeError:
+        return False
+    return any(m.get('name') == name and m.get('dpmsStatus') for m in mons)
+
+
 def apply(transform, name=None, dry_run=False):
     mon, scale = (name or 'DSI-1', 1.0) if dry_run else monitor(name)
     if mon is None:
@@ -85,13 +98,31 @@ def apply(transform, name=None, dry_run=False):
            f'hl.config({{ input = {{ touchdevice = {{ transform = {transform}, output = "{mon}" }} }} }})')
     if dry_run:
         log(f'would run: hyprctl eval {lua!r}')
+        log('would blank the screen around the change if it is on')
         return
-    r = hyprctl('eval', lua)
-    if r.returncode != 0 or 'error' in (r.stdout + r.stderr).lower():
-        # Older Hyprland: the keyword interface
-        hyprctl('keyword', 'monitor', f'{mon},preferred,auto,{scale:g},transform,{transform}')
-        hyprctl('keyword', 'input:touchdevice:transform', str(transform))
-        hyprctl('keyword', 'input:touchdevice:output', mon)
+    # With the screen on, blank it for the change: otherwise the first frame
+    # shows the shell's old portrait buffers stretched into the landscape box
+    # (and back), until the shell draws at the new size.
+    blank = screen_on(mon)
+    if blank:
+        hyprctl('dispatch', f'hl.dsp.dpms({{ action = "disable", monitor = "{mon}" }})')
+    try:
+        r = hyprctl('eval', lua)
+        if r.returncode != 0 or 'error' in (r.stdout + r.stderr).lower():
+            # Older Hyprland: the keyword interface
+            hyprctl('keyword', 'monitor', f'{mon},preferred,auto,{scale:g},transform,{transform}')
+            hyprctl('keyword', 'input:touchdevice:transform', str(transform))
+            hyprctl('keyword', 'input:touchdevice:output', mon)
+    finally:
+        if blank:
+            time.sleep(0.1)
+            # Turn it back on and read it back; one retry, then say so.
+            for _ in range(2):
+                hyprctl('dispatch', f'hl.dsp.dpms({{ action = "enable", monitor = "{mon}" }})')
+                if screen_on(mon):
+                    break
+            else:
+                log(f'{mon}: the screen did not come back on after the rotate')
     log(f'{mon}: transform {transform}')
 
 

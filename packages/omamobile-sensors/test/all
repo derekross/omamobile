@@ -151,6 +151,7 @@ if command -v dbus-run-session >/dev/null; then
     kill $p' || true
   grep -q "transform 0" "$tmp/rot.log" || grep -q "transform = 0" "$tmp/rot.log" || fail "autorotate applies normal"
   grep -q "transform = 1" "$tmp/rot.log" || fail "autorotate applies left-up"
+  grep -q "would blank the screen" "$tmp/rot.log" || fail "autorotate blanks the screen around a change"
   pass "proxy and autorotate over D-Bus"
   # the same run with the shell locked: the screen is held portrait, left-up waits
   grep -q "portrait while locked" "$tmp/rot-locked.log" || fail "autorotate holds portrait while the shell is locked"
