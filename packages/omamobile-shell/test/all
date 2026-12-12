@@ -441,6 +441,7 @@ if command -v node >/dev/null; then
   node test/home-model.js || fail "home screen model"
   node test/back-model.js || fail "back gesture model"
   node test/back-link.js >/dev/null || { node test/back-link.js | grep -v '^ok'; fail "Back's list (BackLink.js)"; }
+  node test/wake-link.js >/dev/null || { node test/wake-link.js | grep -v '^ok'; fail "resume clock refresh (WakeLink.js)"; }
   node test/switcher-model.js || fail "recent apps' app names"
   # Our OWL runtime's core: probes against the reference runtime's recorded
   # outputs, the resource caps, sh() quoting, and the phone's rules.

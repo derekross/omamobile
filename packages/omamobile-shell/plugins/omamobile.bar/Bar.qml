@@ -10,6 +10,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import "StatusModel.js" as StatusModel
+import "WakeLink.js" as WakeLink
 
 // Phone status bar, a full `bar` option that replaces omarchy.bar.
 //
@@ -98,10 +99,39 @@ Item {
 
   // ---------------------------------------------------------------- state
 
+  // Quickshell's SystemClock uses a CLOCK_MONOTONIC timer that pauses during
+  // suspend; toggling enabled off and back on after PrepareForSleep(false)
+  // forces an immediate wall-clock read here and in every WakeLink listener.
+  property bool clockResyncing: false
+  function resyncClock() {
+    clockResyncing = true
+    clockResyncing = false
+  }
+
   SystemClock {
     id: clock
+    objectName: "barClock"
     precision: SystemClock.Minutes
+    enabled: !root.clockResyncing
   }
+
+  Process {
+    id: wakeWatch
+    command: ["gdbus", "monitor", "--system",
+      "--dest", "org.freedesktop.login1",
+      "--object-path", "/org/freedesktop/login1"]
+    running: true
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (WakeLink.parseWakeLine(line)) {
+          root.resyncClock()
+          WakeLink.notifyWake()
+        }
+      }
+    }
+    onExited: wakeRestart.restart()
+  }
+  Timer { id: wakeRestart; interval: 5000; onTriggered: wakeWatch.running = true }
 
   readonly property var networkDevices: Networking.devices ? Networking.devices.values : []
   readonly property var wifiDevice: StatusModel.findDevice(networkDevices, DeviceType.Wifi)

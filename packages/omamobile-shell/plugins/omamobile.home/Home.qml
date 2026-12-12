@@ -640,6 +640,20 @@ Item {
     id: drawerLink
     source: Qt.resolvedUrl("../omamobile.launcher/DrawerLinkClient.qml")
   }
+  Loader {
+    id: wakeLink
+    source: Qt.resolvedUrl("../omamobile.bar/WakeLinkClient.qml")
+  }
+  property bool wakeResyncing: false
+  function resyncClocks() {
+    if (owlBacklight !== "") blPower.reload()
+    wakeResyncing = true
+    wakeResyncing = false
+  }
+  Connections {
+    target: wakeLink.item
+    function onWakeSerialChanged() { root.resyncClocks() }
+  }
   readonly property var drawer: drawerLink.item ? drawerLink.item.drawer : null
   readonly property real drawerProgress: drawer && drawer.progress !== undefined ? Number(drawer.progress) || 0 : 0
   // The dock (omamobile.launcher) reserves no space, so that no window
@@ -652,8 +666,11 @@ Item {
     : Math.max(48, Style.space(48)) + Style.spacing.xxl * 2
 
   // The pages are being swiped, or slide to a page: the neighbours show too.
+  // Toggled briefly on resume so widgets' SystemClock instances re-read the
+  // wall clock even if suspend happened before the 2 s bl_power poll saw the
+  // screen dark.
   readonly property bool pagesMoving: !!pager && pager.swiping
-  function pageShown(index) { return HomeModel.pageShown(index, currentPage, pagesMoving, homeShown) }
+  function pageShown(index) { return !wakeResyncing && HomeModel.pageShown(index, currentPage, pagesMoving, homeShown) }
   // A finger on the home screen proves it shows: an event missed while the
   // shell was busy can't keep the widgets stopped.
   function sawTouch() { if (Object.keys(coveringLayers).length) coveringLayers = ({}) }

@@ -652,9 +652,28 @@ Item {
   }
 
 
+  Loader {
+    id: wakeLink
+    source: Qt.resolvedUrl("../omamobile.bar/WakeLinkClient.qml")
+  }
+  property bool clockResyncing: false
+  function resyncClock() {
+    if (!opened) return
+    clockResyncing = true
+    clockResyncing = false
+  }
+  Connections {
+    target: wakeLink.item
+    function onWakeSerialChanged() { root.resyncClock() }
+  }
+
+  // Off while the shade is closed; enabled on open (and toggled on resume
+  // if open across a suspend) so it reads the wall clock at once.
   SystemClock {
     id: clock
+    objectName: "quickSettingsClock"
     precision: SystemClock.Minutes
+    enabled: root.opened && !root.clockResyncing
   }
 
   readonly property var battery: UPower.displayDevice

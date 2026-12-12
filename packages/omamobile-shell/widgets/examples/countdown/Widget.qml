@@ -16,8 +16,9 @@ Item {
   property int cellsWide: 1
   property int cellsHigh: 1
 
-  // Once an hour is plenty for a day count; nothing else ticks.
-  SystemClock { id: clock; precision: SystemClock.Hours }
+  // Once an hour is plenty for a day count; stopped while hidden and
+  // re-enabled on wake so it reads the wall clock right away.
+  SystemClock { id: clock; precision: SystemClock.Hours; enabled: !widget.host || widget.host.shown }
 
   readonly property var target: {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(settings.date || ""))
