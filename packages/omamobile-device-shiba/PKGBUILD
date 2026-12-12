@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+# Maintainer: Derek Ross <derekross@gmail.com>
+pkgname=omamobile-device-shiba
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Omamobile support for the Google Pixel 8 (shiba): storage guard, USB networking and the USB replug rescue"
+arch=(aarch64)
+url="https://github.com/derekross/omamobile"
+license=(MIT)
+depends=(bash systemd omamobile-keyring i2c-tools f2fs-tools 'omamobile-audio>=0.5.21' 'omamobile-sensors>=0.2.3')
+provides=(omamobile-device omamobile-modem-policy omamobile-sitd-policy)
+conflicts=(omamobile-device)
+backup=(etc/pacman.d/omamobile-mirrorlist etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf)
+install=omamobile-device-shiba.install
+makedepends=(gcc)
+
+build() {
+  "$startdir/build" "$srcdir/build"
+}
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  "$startdir/install" "$pkgdir" "$srcdir/build"
+}

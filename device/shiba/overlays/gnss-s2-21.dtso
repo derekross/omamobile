@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT
+/*
+ * Bring-up overlay: GNSS (device/shiba BRINGUP, adapted from cheetah's
+ * gnss-test.dtso + gnss-pmic-test.dtso; shiba's BCM4775x sits on zuma's
+ * HSI0 USI3 = spi@111e0000, NOT gs201's PERIC0 USI5 at 10940000).
+ *
+ * Stages G1-G2 in one overlay:
+ *   - the sub-PMIC node under /firmware/power-management (its regulator
+ *     descriptions already live in the base DTB, ldo5s/7s/9s/10s/11s);
+ *   - the HSI0 USI3 block (zuma.dtsi's usi3_hsi0, /soc@0/usi@111e00c0)
+ *     and its SPI controller spi@111e0000 (spi21), so the bcm4775x-gnss
+ *     node staged disabled in the base DTB (&spi21/gnss@0) binds once
+ *     omamobile-gnss-start modprobes the driver.
+ *
+ * Applied with fdtoverlay to the built exynos/google/zuma-shiba.dtb;
+ * paths, not labels, so the base DTB needs no __symbols__. Enable by
+ * listing "gnss-s2-21" in DTB_OVERLAYS (device.conf).
+ */
+/dts-v1/;
+/plugin/;
+
+&{/firmware/power-management/pmic-2} {
+	status = "okay";
+};
+
+&{/soc@0/usi@111e00c0} {
+	status = "okay";
+
+	spi@111e0000 {
+		status = "okay";
+
+		gnss@0 {
+			status = "okay";
+		};
+	};
+};

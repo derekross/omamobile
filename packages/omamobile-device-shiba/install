@@ -1,0 +1,76 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage omamobile-device-shiba into DESTDIR. Nothing is enabled that would
+# mark a slot successful or start the radio, the charger, or a camera.
+#   ./install DESTDIR [BUILDDIR]
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+destination=${1:?Usage: ./install DESTDIR [BUILDDIR]}
+build=${2:-build}
+[[ $destination == /* && $destination != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
+install -Dm755 "$build/reboot-to" "$destination/usr/bin/reboot-to"
+install -Dm644 vendor/udev/rules.d/10-omamobile-storage.rules \
+  "$destination/usr/lib/udev/rules.d/10-omamobile-storage.rules"
+install -Dm644 vendor/systemd/network/20-usb-gadget.network \
+  "$destination/usr/lib/systemd/network/20-usb-gadget.network"
+install -Dm644 vendor/systemd/logind.conf.d/10-omamobile-power-key.conf \
+  "$destination/usr/lib/systemd/logind.conf.d/10-omamobile-power-key.conf"
+install -Dm644 vendor/NetworkManager/conf.d/10-omamobile-usb.conf \
+  "$destination/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
+install -Dm644 vendor/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf \
+  "$destination/etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf"
+install -Dm644 vendor/systemd/sleep.conf.d/10-omamobile.conf \
+  "$destination/usr/lib/systemd/sleep.conf.d/10-omamobile.conf"
+install -Dm644 vendor/modprobe.d/omamobile-shiba-clk-acpm.conf \
+  "$destination/usr/lib/modprobe.d/omamobile-shiba-clk-acpm.conf"
+install -Dm644 vendor/modprobe.d/omamobile-max77759.conf \
+  "$destination/usr/lib/modprobe.d/omamobile-max77759.conf"
+install -Dm644 vendor/modprobe.d/omamobile-modem.conf \
+  "$destination/usr/lib/modprobe.d/omamobile-modem.conf"
+install -Dm644 vendor/modprobe.d/omamobile-cpif.conf \
+  "$destination/usr/lib/modprobe.d/omamobile-cpif.conf"
+install -Dm755 bin/omamobile-usb-rescue "$destination/usr/bin/omamobile-usb-rescue"
+install -Dm644 vendor/systemd/system/omamobile-usb-rescue.service \
+  "$destination/usr/lib/systemd/system/omamobile-usb-rescue.service"
+install -d "$destination/usr/lib/systemd/system/multi-user.target.wants"
+ln -sfn ../omamobile-usb-rescue.service \
+  "$destination/usr/lib/systemd/system/multi-user.target.wants/omamobile-usb-rescue.service"
+install -Dm755 bin/omamobile-bt-addr "$destination/usr/bin/omamobile-bt-addr"
+install -Dm644 vendor/systemd/system/omamobile-bt-addr@.service \
+  "$destination/usr/lib/systemd/system/omamobile-bt-addr@.service"
+install -Dm644 vendor/udev/rules.d/80-omamobile-bt-addr.rules \
+  "$destination/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
+# Off-mode charging (cheetah's port): a boot the bootloader started for
+# charging runs the charger target instead of the phone — the panel off,
+# power-off on unplug — and nothing of the phone starts. The generator
+# makes that the default target of a charger boot; a wants link would
+# start it on normal boots too.
+install -Dm755 bin/omamobile-charger-mode "$destination/usr/bin/omamobile-charger-mode"
+install -Dm755 vendor/systemd/system-generators/omamobile-charger-mode-generator \
+  "$destination/usr/lib/systemd/system-generators/omamobile-charger-mode-generator"
+install -Dm644 vendor/systemd/system/omamobile-charger.service \
+  "$destination/usr/lib/systemd/system/omamobile-charger.service"
+install -Dm644 vendor/systemd/system/omamobile-charger.target \
+  "$destination/usr/lib/systemd/system/omamobile-charger.target"
+# The AoC and the amplifiers, hang-safe (see bin/omamobile-shiba-aoc-start).
+install -Dm755 bin/omamobile-shiba-aoc-start "$destination/usr/bin/omamobile-shiba-aoc-start"
+install -Dm644 vendor/systemd/system/omamobile-shiba-aoc.service \
+  "$destination/usr/lib/systemd/system/omamobile-shiba-aoc.service"
+# The common name the AoC's users order after (omamobile-sensors' proxy,
+# omamobile-audio): an alias of this phone's hang-safe start.
+ln -sfn omamobile-shiba-aoc.service "$destination/usr/lib/systemd/system/omamobile-aoc.service"
+# Enabled at boot: the start script exits harmlessly when this kernel has no
+# AoC node, and the marker protects a boot that hung during a start.
+ln -sfn ../omamobile-shiba-aoc.service \
+  "$destination/usr/lib/systemd/system/multi-user.target.wants/omamobile-shiba-aoc.service"
+install -Dm644 vendor/omamobile/modem-sit.conf.d/50-shiba.conf \
+  "$destination/usr/lib/omamobile/modem-sit.conf.d/50-shiba.conf"
+install -Dm644 vendor/modprobe.d/omamobile-shiba-aoc.conf \
+  "$destination/usr/lib/modprobe.d/omamobile-shiba-aoc.conf"
+
+install -Dm644 device.conf \
+  "$destination/usr/share/omamobile/device.conf"
+install -Dm644 etc/omamobile-mirrorlist \
+  "$destination/etc/pacman.d/omamobile-mirrorlist"
+install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-shiba/LICENSE"
+install -Dm644 version "$destination/usr/share/omamobile/device-shiba/version"

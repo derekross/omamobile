@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Modem line bring-up, stage S2: S1 plus the `modem` child of pcie_0,
+ * so the link driver requests the eleven modem lines as the bootloader
+ * left them (GPIOD_ASIS: no direction or level change at probe). Only
+ * the debugfs status file reads them. No cpif node is enabled, so cpif
+ * and shm_ipc must not be loaded. No pin state is selected and no line
+ * is driven by hand. Never default; enable via DTB_OVERLAYS.
+ */
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/pcie@12100000} {
+	status = "okay";
+
+	modem {
+		status = "okay";
+	};
+};
+
+&{/soc@0/phy@12140000} {
+	status = "okay";
+};

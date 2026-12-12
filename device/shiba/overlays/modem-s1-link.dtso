@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Modem link bring-up, stage S1 (cheetah MODEM-PLAN M2 / husky S1):
+ * turns on the modem PCIe controller node (pcie_0, ch0) and its PHY and
+ * nothing else. The `modem` child stays disabled, so the controller
+ * driver takes no modem line and the pins are not touched (pcie_0 has
+ * only an "active" pinctrl state, selected only at link_up). The link
+ * driver module (pcie-gs201-cp) is loaded by hand after boot with
+ * allow_hw=0 first. Path syntax (&{/...}) because the base DTB is built
+ * without __symbols__; the nodes exist (disabled) in zuma-shiba.dts.
+ */
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/pcie@12100000} {
+	status = "okay";
+};
+
+&{/soc@0/phy@12140000} {
+	status = "okay";
+};

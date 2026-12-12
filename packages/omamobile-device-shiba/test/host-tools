@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+# test/all compiles reboot-to with cc (packages/omamobile-device-shiba/build);
+# on a host without a C compiler the check runs in the container instead.
+cc

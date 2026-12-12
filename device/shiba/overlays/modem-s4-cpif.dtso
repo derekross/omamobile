@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Modem CPIF bring-up, stage S4: the controller (pcie_0 + PHY) on, its
+ * `modem` child OFF so the eleven lines are free for CPIF, and /cp-shmem
+ * and /cpif (both staged disabled in zuma-shiba.dts, with shiba's own
+ * stock values) switched on. cpif probe forces the seven AP2CP outputs
+ * low; nothing powers the modem or starts PCIe. cpif and shm_ipc stay
+ * blacklisted (hand modprobe). Never default.
+ */
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/pcie@12100000} {
+	status = "okay";
+
+	modem {
+		status = "disabled";
+	};
+};
+
+&{/soc@0/phy@12140000} {
+	status = "okay";
+};
+
+&{/cp-shmem} {
+	status = "okay";
+};
+
+&{/cpif} {
+	status = "okay";
+};
