@@ -13,8 +13,11 @@ header check found the old `userdata` label `omamobile-root`, so the proposed
 install stopped before any write. The later development writer on
 `codex/dipper-root-identity` (introduced by `6ae7e5c2`) requires the distinct
 `omamobile-dipper` label. The install itself was not covered by the
-maintainer approval required in the plan's L3; the maintainer is reviewing
-those writes in #714 and has requested no further phone writes meanwhile.
+maintainer approval required in the plan's L3. On 2026-12-06 the maintainer
+ruled in #714: the 12-02 to 12-04 writes below are accepted, and from then on
+no planned `boot`/`userdata` write is allowed until the merged single-slot
+writer (#964) lands, with a recovery write permitted only if it is recorded in
+NOTES first. RAM boots and `pacman -U` stay fine.
 
 Retrospective minimum write ledger, based on the retained install plan,
 December 3 installer log, dry-run receipt, image artifacts and public test
@@ -37,11 +40,41 @@ The exact boot command after the interrupted `userdata` run still needs
 corroboration from an original execution log. These gaps must not be filled
 by assuming that a retained build artifact was the flashed image.
 
+## 2026-12-12 — rmtfs 1.3 boot test (maintainer request)
+
+Tested main's `rmtfs` 1.3 with this package's drop-in, per the 12-10 review.
+Result: the drop-in applies at the systemd level but the phone does not boot
+cleanly on 1.3.
+
+- Installed `rmtfs` 1.3-1 with `pacman -U --config <copy of pacman.conf with no
+  [omamobile] section>`; `LocalFileSigLevel = Optional` let the local
+  `.pkg.tar.zst` install without its `.sig`. No `boot`/`userdata` partition
+  write; this is a root-filesystem change, which the ruling allows.
+- Before reboot, `systemctl show -p ExecStart rmtfs` was
+  `/usr/bin/rmtfs -r -P -s` — the drop-in overrides 1.3's unit correctly.
+- After a normal reboot, `4080000.remoteproc` stayed `offline` and
+  `omamobile-dipper-wlan.service` (which waits for the modem) hung, so the boot
+  stalled at "2 of 2 jobs"; no `sshd`, no `wlan0`, no desktop. On `rmtfs` 1.2
+  the same `-r -P -s` brings the modem up, so 1.3 behaves differently with
+  these flags (its `-s`/storage handling, or a missing `-o`, is the suspect).
+- Recovered without any flash: RAM-booted the same kernel
+  (`fastboot boot`, no partition write) with
+  `systemd.mask=omamobile-dipper-wlan.service systemd.mask=rmtfs.service` on the
+  cmdline so the boot finished and `sshd` came up, then
+  `pacman -U` downgraded `rmtfs` to 1.2-1 on `userdata`. A normal reboot then
+  reached the installed root with the modem `running`, `wlan0` up, and the
+  Hyprland session, as before. The masks were cmdline-only (in `/run`) and did
+  not persist.
+
+So the drop-in is correct, but main's `rmtfs` 1.3 needs more than `-r -P -s` to
+serve the MPSS modem on this phone. This blocks the "one boot on 1.3" the review
+asked for until the right 1.3 flags are known; the package keeps `rmtfs` 1.2's
+behaviour for now via the drop-in.
+
 ## 2026-12-09 — Wi-Fi ordering, speaker, and 1 MHz touch
 
 Three results from the development root, kernel
-`7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty`. `rmtfs` was 1.2-1
-(`pacman -Qi rmtfs`) for the 12-01 to 12-04 tests.
+`7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty`. `rmtfs` was 1.2-1 (`pacman -Qi rmtfs`) for the tests in this entry.
 
 **Wi-Fi comes up on every boot (device-dipper 0.1.18).** The WCN3990's
 firmware lives in the modem image, so `ath10k_snoc` needs the modem's QMI
@@ -55,8 +88,9 @@ drop-ins by hand, two with the installed package — brought `wlan0` up every
 time, and the smoke reports Wi-Fi `ok`.
 
 **Speaker plays through the normal PipeWire sink (device-dipper 0.1.19).** The
-TAS2557 smart amplifier sits on `QUAT_MI2S_RX` (q6afe port 22), driven by the
-in-tree `snd-soc-tas2557` codec. The UCM routed the speaker through
+TAS2557 smart amplifier sits on `QUAT_MI2S_RX` (q6afe port 22), driven by a local out-of-tree `snd-soc-tas2557` codec (not on the published
+`omamobile` kernel branch nor at `2a318a96ae9d`; added locally, "ASoC: codecs:
+add TI TAS2557 playback support"). The UCM routed the speaker through
 MultiMedia1, which does not reach the QUAT_MI2S backend on this card ("no
 backend DAIs enabled for MultiMedia1"); it now routes through MultiMedia3 and
 moves the microphone to MultiMedia2 so the sink and source no longer share one
@@ -80,17 +114,34 @@ reboot is the one on the partition. The merged single-slot writer (#964) does
 not exist yet, so these writes were outside the merged tools. They touched only
 `boot`; no other partition was written, and `userdata` stayed the only
 writable partition. The per-image sha256 of each intermediate flash was not
-recorded at the time — the same kind of gap accepted in the 12-01 ledger — but
-the current `boot` readback is authoritative: `/dev/sde45`, 64 MiB,
+recorded at the time. The current `boot` readback is authoritative and is the
+1 MHz-DTB image: `/dev/sde45`, 64 MiB,
 sha256 `84a4f12ffb60b4c59ff9f9133e147e5ab6dd64ff04f0800c8b7a037c1a9414a1`.
 
-**Smoke.** 16 checks `ok` (Wi-Fi, X8 sound, touch, display, GPU, session,
-Bluetooth). Two `not ok` are known, not regressions: the storage guard reads
-writable because this is the development install (`userdata` plus its disk),
+Ledger of this week's `boot` writes, same columns as the 12-01 table. All are
+after 2026-12-06 23:42 UTC — on the far side of the ruling above — and all were
+by hand with `fastboot flash boot`, outside the merged tools, since the
+single-slot writer (#964) is not merged. Each image was tried first as a RAM
+boot (`fastboot boot`). They were display- and touch-bring-up writes, not a
+planned install.
+
+| Date | Target and action | Image SHA-256 | Tool and command | Dry run / pinned serial | Readback SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-08 to 12-09 (exact times not retained) | `boot`: several intermediate bring-up images (400 kHz, 100 kHz+GPU, panel-fix, restore, upstream-touch) ending in the 1 MHz-DTB image that now rests on the partition | Per-image hashes not retained | `fastboot flash boot <image>` by hand; serial not pinned | No installer dry run; serial not pinned | Only the final resting image was read back whole |
+| final resting state | `boot` holds the 1 MHz-DTB kernel | — | — | — | `/dev/sde45`, 64 MiB, `84a4f12ffb60b4c59ff9f9133e147e5ab6dd64ff04f0800c8b7a037c1a9414a1` |
+
+No `boot` partition write has been made since; root-filesystem changes (a panel
+module swap, `pacman -U`) stay within the maintainer's allowance.
+
+**Smoke.** 14 checks `ok` (Wi-Fi, X8 sound, touch, display, GPU, session,
+Bluetooth). Two `not ok` are known, not regressions: the storage guard reads `not ok` because the branch's RAM-only `device.conf`
+makes `phone-smoke` check whole disks too, and on this development install
+`userdata` and its disk are writable;
 and the new dmesg errors are 10 CDSP `fastrpc` SMMU context faults (no reserved
-DMA region). Display and GPU work only because the installed kernel carries the
-EA8074 panel driver (#218) and Freedreno (#500), which are not on main; the
-published RAM-only package cannot claim them. Report:
+DMA region). Display works on a locally patched EA8074 panel module (not #218's driver,
+which had not run in this setup as of this entry) and GPU on Freedreno in the
+local Mesa (#500), not the kernel; neither is on main, so the published
+RAM-only package cannot claim them. Report:
 https://github.com/derekross/omamobile/pull/714#issuecomment-7548413657
 
 ## 2026-12-06 — rebooted development root and WLED warning
