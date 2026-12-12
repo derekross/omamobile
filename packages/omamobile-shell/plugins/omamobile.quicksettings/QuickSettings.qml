@@ -504,7 +504,7 @@ Item {
     function toggle() { if (available) root.runTileAction("dark-theme", !enabled) }
     function openDetails() {
       root.dismiss()
-      Quickshell.execDetached(["omarchy-theme-switcher"])
+      Commons.IpcRegistry.call("shell", "summon", ["omarchy.image-picker", "{\"source\":\"themes\"}"])
     }
   }
 
@@ -804,17 +804,15 @@ Item {
 
     function toggle() {
       enabled = !enabled
-      dndProc.command = ["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "setDnd", enabled ? "on" : "off"]
-      dndProc.running = true
+      Commons.IpcRegistry.call("notifications", "setDnd", [enabled ? "on" : "off"])
     }
   }
 
   function refreshDnd() {
-    if (dndProc.running) return
-    // Omarchy 4.5 calls the read isDnd; 4.0 called it dndState, and each
-    // answers "Function not found" to the other's name. Ask 4.5's first.
-    dndProc.command = ["sh", "-c", "for m in isDnd dndState; do v=$(qs ipc -p \"$1\" call notifications $m 2>/dev/null); case $v in on|off) echo $v; exit 0;; esac; done", "sh", Quickshell.shellDir]
-    dndProc.running = true
+    var r = Commons.IpcRegistry.call("notifications", "isDnd", [])
+    if (!r || !r.ran) r = Commons.IpcRegistry.call("notifications", "dndState", [])
+    var v = r && r.ran ? String(r.output || "").trim() : ""
+    if (v === "on" || v === "off") dnd.enabled = v === "on"
   }
 
   Process {
@@ -2093,6 +2091,42 @@ Item {
             }
           }
         }
+      }
+    }
+
+    // Always-reachable bottom-edge swipe-up dismiss strip so swiping up from
+    // the bottom edge closes QuickSettings + notifications even when 10+
+    // scrollable notification rows fill the shade.
+    Item {
+      id: bottomDismissStrip
+      objectName: "bottomDismissStrip"
+      visible: root.opened && !root.editing
+      z: 200
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      height: Math.max(48, Style.space(52))
+
+      Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Math.max(8, Style.space(10))
+        width: Style.space(96)
+        height: Math.max(4, Style.space(4))
+        radius: height / 2
+        color: Util.alpha(root.foreground, 0.45)
+      }
+
+      MouseArea {
+        anchors.fill: parent
+        property real startY: 0
+        onPressed: function(mouse) { startY = mouse.y; drag.offset = 0 }
+        onPositionChanged: function(mouse) { drag.offset = Math.min(0, mouse.y - startY) }
+        onReleased: {
+          if (drag.offset < -Style.space(28)) root.dismiss()
+          drag.offset = 0
+        }
+        onCanceled: drag.offset = 0
       }
     }
   }
