@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# omamobile-call-audio: org.mobian_project.CallAudio bridge over omamobile-sitd
+# (lib/call_audio.py). Runs from the package tree and from a staged tree.
+import os
+import sys
+import warnings
+
+here = os.path.dirname(os.path.realpath(__file__))
+for d in (os.path.join(here, "..", "lib"), os.path.join(here, "..", "lib", "omamobile-mmd"),
+          "/usr/lib/omamobile-mmd"):
+    if os.path.exists(os.path.join(d, "call_audio.py")):
+        sys.path.insert(0, d)
+        break
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+import gi  # noqa: E402
+
+gi.require_version("Gio", "2.0")
+import call_audio  # noqa: E402
+
+sys.exit(call_audio.main())

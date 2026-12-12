@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Call audio D-Bus bridge (org.mobian_project.CallAudio -> omamobile-sitd).
+# Runs in the user session so omatel-agent, omaphone and the shell's call card
+# can toggle speakerphone and microphone mute during a call.
+[Unit]
+Description=Omamobile call audio bridge (CallAudio -> omamobile-sitd)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/omamobile-call-audio
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
