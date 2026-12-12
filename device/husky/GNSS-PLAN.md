@@ -1,26 +1,29 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Pixel 8 Pro GNSS plan (husky, Broadcom BCM4775x on spi21)
 
-Status (2026-11-15): nothing of this has run on the phone, and I have no record that the chip has ever been powered.
+Status (2026-11-26): the stage overlays are in `overlays/` (compile and apply checked); nothing of this plan has run on the phone, and I have no record that the chip has ever been powered. `pmic-2` itself has probed on a test kernel (linux-omamobile#313, the AoC sensor rails); the GNSS bus and rails have not been switched.
 This is the runbook @derekross asked for on
-[linux-omarchy-mobile#239](https://github.com/derekross/linux-omarchy-mobile/pull/239) before the bring-up overlay:
+[linux-omamobile#239](https://github.com/derekross/linux-omamobile/pull/239) before the bring-up overlay:
 what the first boots do, in which order, and what stops them. It changes no device tree and runs nothing.
 Changed on 2026-11-15 after his review on #739: `sec_acpm` is built in, so the late-load stage and its blacklist are
 gone, and stages 2 to 4 run with the SoC watchdog armed, except stage 3's first read, which is before the 30 s cleanup
 and so before the watchdog can be armed (only the panics cover it).
+Changed on 2026-11-26: the stage overlays are in `device/husky/overlays/` (the list is under the stages), and the
+watchdog gate has the battery limits of `noop` that @derekross pointed out on #739.
+Changed on 2026-12-06: the real extractor run from the factory zip is at the end (no phone).
 
 [V] = read in source, in a maintainer's comment or in a capture of mine. [I] = inferred, with the step that would
-settle it. [U] = unknown. References like `linux-omarchy-mobile#210` are the kernel repository; a bare `#578` is
+settle it. [U] = unknown. References like `linux-omamobile#210` are the kernel repository; a bare `#578` is
 this one.
 
 ## Where it stands
 
-- The bus: `linux-omarchy-mobile#210` (merged) added the CMU_HSI0 USI3 clocks and a disabled `spi21` in
+- The bus: `linux-omamobile#210` (merged) added the CMU_HSI0 USI3 clocks and a disabled `spi21` in
   `zuma.dtsi`. [I] the gate offsets are Google's and have not been exercised on hardware; a wrong one can hang the
   phone. The controller's probe in stage 2 and a first transfer settle it, not a clock listing: the published
   bootargs carry `clk_ignore_unused` and `pd_ignore_unused` [V: `zuma-husky.dts`, and `VENDOR_CMDLINE` in
   `device/husky/device.conf`], so the clocks can be on without the controller having enabled them.
-- The rails: `linux-omarchy-mobile#211` (merged) added the S2MPG15 sub-PMIC as `pmic-2`, disabled, with the three
+- The rails: `linux-omamobile#211` (merged) added the S2MPG15 sub-PMIC as `pmic-2`, disabled, with the three
   GNSS rails (LDO9S core 725 to 1300 mV, LDO10S RF and LDO11S AUX 1600 to 1950 mV). [V] zuma-husky.dts on
   `omamobile` says that stock keeps them always on, so nothing sets a voltage at probe and the GNSS driver will
   switch them. [V] `sec_acpm` is built in: `kernel/configs/omamobile.config` has `CONFIG_MFD_SEC_ACPM=y` (since
@@ -30,13 +33,14 @@ this one.
   `modprobe sec_acpm` is a no-op. The 7 Pro is the same (the unused-rails gotcha in `AGENTS.md`), and it is
   harmless there because LDO9S to LDO11S feed only GNSS; the board file's comment names husky's three as the GNSS
   core, RF and AUX rails too.
-- The receiver: `linux-omarchy-mobile#239` (merged) added the BCM4775x node on `spi21`, disabled: the stock pin
+- The receiver: `linux-omamobile#239` (merged) added the BCM4775x node on `spi21`, disabled: the stock pin
   groups, 26 MHz, mode 3, feedback delay 1 and the three rails; nstandby is active high. [V] per derekross's
   comment there, it matches Google's `zuma-board-gps.dtsi`. The driver is `drivers/misc/bcm4775x` on `omamobile`,
   compatible `brcm,bcm4775-gnss`, module `bcm4775x-gnss`.
 - [I] The chip also needs Google's `lhd` and `gpsd` and their configuration from a vendor image before it gives a
   fix. This plan touches none of that: it can show the bus, the rails and the chip's answer, not a position.
-  Stage 1's userspace check settles whether anything on the phone would open the chip.
+  Stage 1's userspace check settles whether anything on the phone would open the chip. That userspace comes from
+  `tools/extract-vendor-chroot -d husky -p gnss` with a husky factory zip, installed through `omamobile-gnss`.
 
 ## What @derekross wrote for the overlay (three optional notes and the first-boot rules, on #239)
 
@@ -54,7 +58,7 @@ this one.
 ## Open questions of mine
 
 - Chip select. [V] stock's `samsung,spi-chip-select-mode = 0` for this bus is not read by this tree, and
-  `google,zuma-spi` uses `manual_native_cs`. [I] `linux-omarchy-mobile#204` (mine, open) acts only for a device on a
+  `google,zuma-spi` uses `manual_native_cs`. [I] `linux-omamobile#204` (mine, open) acts only for a device on a
   GPIO chip select, and the BCM4775x is on the native one, so I don't expect it to matter. The first frames settle
   it.
 - Whether the bootloader leaves the three GNSS rails on is [U]; stage 3 answers it.
@@ -72,7 +76,7 @@ session is one sitting: from a plain boot, through the stages that sitting reach
   <serial> set_active b` alone first (it needs no flash), and read it again. This holds after any recovery reboot
   too. The phone's own shutdown spends a retry (#578), so count it. If the count is not 3 after the refill, flash
   the known-good image set instead of booting. A boot that then leaves fewer than 2 tries ends the series.
-- Battery at least 20 %, the hottest thermal zone at most 50 C with the screen off before a boot (the flash limit
+- Battery at least 20 %, better 30 to 80 % (a battery near full float trips the watchdog's 4.3 V guard, below), the hottest thermal zone at most 50 C with the screen off before a boot (the flash limit
   is 62 C, and a hot phone is not the moment to start), PipeWire and WirePlumber stopped and the speaker route off
   (a reboot hung once in `aoc_alsa_remove` while they held the card), no Chromium, backups current, no
   `THERMAL-PAUSE` file.
@@ -104,6 +108,12 @@ session is one sitting: from a plain boot, through the stages that sitting reach
     bootloader. A `refused`, `tripped` or `failed` result means no watchdog: the stage does not start, or stops.
     [U] whether `noop`'s checks pass on the stage's image: they want the `10cb0000.i2c` bus, `i2c-tools`, the
     gauge's power supply and a configured gadget, and its guard reads the battery every 2 s.
+    [V `tools/husky-deadman-phone`, read 2026-11-26] `noop` does not run the start checks: `preflight` returns
+    before them for `noop` and `wd-drill` (the 30 to 80 %, 4.15 V and 10 to 40 C limits, and `--allow-soc`, are
+    `b3-charger`'s). What applies during a `noop` soak is the guard, read every 2 s: it trips above 4.3 V, below
+    3.0 V, outside 5 to 45 C battery temperature, or above the board's current limit. On the 8a it tripped at once
+    on the cable at the bootloader's 4.35 V float (akita's BRINGUP-M4, test 43). So, as derekross advised on #739,
+    a session starts between 30 and 80 % and not after a night on the cable.
   - Not covered: a freeze of every CPU. The lockup detectors need a CPU that still runs, and I count the watchdog
     out too (derekross's review; BRINGUP-M1 test 24 had every CPU stop on this phone, and neither the panic nor
     the fallback reset it). Only the buttons undo that: Power + Volume Up for 15 to 30 s. Also not covered by the
@@ -172,6 +182,23 @@ built in and the stage would have passed without testing anything; its stages 4 
    that leaves the kernel alive but stops userspace (watchdog). Not covered: a probe that freezes every CPU, which
    only the buttons undo.
 
+### The overlays
+
+Each is applied with `fdtoverlay` on top of the ones before it, in this order, one more per stage. None powers the
+chip: they only set `status = "okay"`, and the driver powers the chip only when `/dev/ttyBCM` is opened, `nstandby`
+is written or the debugfs `probe` file is read.
+
+| File | Stage | What it turns on |
+|---|---|---|
+| `device/husky/overlays/gnss-bus-test.dtso` | 2 | `usi3_hsi0` and `spi21`, with `num-cs = <1>` |
+| `device/husky/overlays/gnss-pmic-test.dtso` | 3 | `pmic-2` (by path, it has no label) |
+| `device/husky/overlays/gnss-test.dtso` | 4 | `gnss@0` on `spi21` (by path) |
+
+[I] If `pmic-2` is enabled in the kernel's `zuma-husky.dts` before this runs (`linux-omamobile#313`, open), the rails
+register on every boot from stage 1 on and `gnss-pmic-test` changes nothing: then stage 1's reference boot already
+carries the rails, and the regulator count and the `vdd_gnss_*` reads move to it. That kernel has already booted on
+an 8 Pro with `pmic-2` probing (the AoC sensor rails LDO5S/LDO7S on); the GNSS rails stayed unused.
+
 ## Stop at once
 
 An oops, BUG, panic or hang; no ssh within 90 s of a boot, a visible reboot, or an uptime drop inside the first
@@ -201,3 +228,22 @@ The USI3 gate offsets on hardware; the rail state the bootloader leaves; the val
 native chip select works at 26 MHz as it is; whether `swap-mode` and `dma-mode` matter on this bus; whether ssh is
 up before the regulator cleanup; how long the watchdog takes to reset this phone, and whether `husky-deadman`'s
 `noop` checks pass on these images.
+
+## Real run (2026-12-06)
+
+[V] `tools/extract-vendor-chroot -p gnss -d husky` on main, in an Arch container, against Google's
+`husky-cp4a.261105.040.a1-factory-03e02c8b.zip` (build CP4A.261105.040.A1, sha256
+`03e02c8b011c39546f058af2f9195a7ed0494b74e9dd253c37c576adc8b1a277`, the one Google lists). Exit 0, and the
+MANIFEST has 244 entries, the same as the file count below. No phone: this checks the extraction, not the chip.
+
+```
+==> Unpacking husky-cp4a.261105.040.a1/image-husky-cp4a.261105.040.a1.zip from the factory zip
+==> Unpacking vendor.img
+==> Unpacking system.img
+==> Vendor partition: google/husky/husky:17/CP4A.261105.040.A1/16581829:user/release-keys
+==> Reading the vendor partition
+==> Reading the system partition
+==> Reading com.android.runtime
+==> 244 files, 29M, in /s/out/gnss/root
+==> Source: google/husky/husky:17/CP4A.261105.040.A1/16581829:user/release-keys
+```

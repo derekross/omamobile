@@ -3,6 +3,265 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1282. A "the run's build is byte for byte this PR" claim is checked over
+  every file the feature ships, not only the ones the claim names.** #931's
+  §8.5 named the bridge, the runner and the shell plugin, all identical at the
+  head; the same feature's `modprobe.d` options file lacked the
+  `app_signed_names` line that kernel #283's driver needs, so the run had been
+  on a driver without that check. *Check:* list the feature's files at the
+  head (`git diff --name-only origin/main...<head> | grep <feature>`), `git
+  rev-parse <tested commit>:<f> <head>:<f>` for each, and for any difference
+  name the behaviour it changes on each kernel the PR pairs with. Extends
+  L-131, L-646 and L-981. *From:* #931, round 73, 2026-11-29.
+- **L-1281. A firmware-name choice justified by "the vendor's value means X"
+  is read against the vendor's search loop, not only its table.** #1161's
+  comment said Google's `"NA"` SKU is the no-SKU value; `dhd_custom_google.c`
+  defines no-SKU as `"DEFAULT"`, and the choice was right only because
+  `dhd_get_platform_naming_for_nvram_clmblob_file()` tries the chip names
+  before the SKU-only one. The order also names the one fact still open (a
+  `_<chip>_<rev>` file would win). *Check:* fetch the vendor's naming function
+  on the device's branch, write out every candidate name in the order it is
+  tried for the phone's SKU and revision, and ask for the image's listing of
+  the names that would come first. Extends L-374 and L-943. *From:* #1161,
+  round 72, 2026-11-29.
+- **L-1280. A UI sentence that states what the system does is checked against
+  the system on main, and ordered after the PR that makes it true.** #1148's
+  heading says the DNS choice covers cellular, which on main is true of the
+  chosen provider and false of the carrier's server, still asked in the clear
+  until #1147 merges. *Check:* for each label or help text a PR adds that
+  names a behaviour ("covers", "always", "never", "only"), find the code on
+  main that does it and the open PR that changes it (`gh pr list --search
+  '<the noun>'`), and write the merge order into both reviews. Extends L-1183
+  and L-774. *From:* #1148 with #1147, round 71, 2026-11-28.
+- **L-1279. A contributor's accidental "without the fix" run is read as
+  evidence about main, and the review says which phones main leaves in that
+  state.** #837's author ran a build without the branch for three days and
+  recorded mobile data down for up to a night after IPv6-only reconnects; the
+  PR had been read for two rounds as a fix for the 9a, while main keeps such a
+  bearer on every phone that runs sitd, the 7 Pro included. *Check:* for any
+  "without it" report, find the code on main that produces the failure (`git
+  grep -n '<the log line>' origin/main`), list the device packages that start
+  that daemon, and move the PR's pending run up the maintainer's list
+  accordingly. Extends L-1128 and L-1235. *From:* #837, round 71, 2026-11-28.
+- **L-1278. A driver-specific meaning of "0" in a radio limit is read in that
+  driver before a "0 clears it" step is accepted.** #931's SAR daemon gives
+  Wi-Fi back with `iw ... set sar_specs power 0:0 1:0`; in ath10k that is "no
+  limit" only because `ath10k_mac_txpower_recalc()` tests `if (connected &&
+  ar->tx_power_2g_limit)`, while nl80211 itself treats the value as a power in
+  0.25 dBm. *Check:* for every "write 0 to undo" against a kernel interface,
+  `git grep -n '<limit field>' drivers/<the phone's driver>` and read the test
+  that applies it; name the drivers on which 0 would mean the lowest setting.
+  Extends L-61 and L-542. *From:* #931, round 71, 2026-11-28.
+- **L-1237. A descriptor set to `ram-only` turns "later writes go through the
+  project's tools" into "no tool will write it", and the review says so.** On
+  #993 the decision asked for project tools for every later `boot`/`userdata`
+  write, while `bin/omamobile` refuses `initramfs-config`, `images`, `flash`
+  and `push` for `BOOT_METHOD=ram-only` (lines 640, 691, 908, 1282, 1348).
+  *Check:* for a device whose notes promise tool-only writes, `DEVICE=<x>
+  bin/omamobile initramfs-config <scratch>` and grep `bin/omamobile` for the
+  method's refusals; name the descriptor change that turns the tools on and
+  what the owner uses until then. Extends L-1029 and L-82. *From:* #993, round
+  69.
+- **L-1228. A soname-rebuild PR is checked against the issue tracker and every
+  channel the old build is on, not only the channel the description names.**
+  #1124 missed #1098, which showed stable phones blocked; merging feeds
+  development only. *Check:* `gh issue list --search '<library>'`, then
+  `bsdtar -tf` each channel's `omamobile.db` for the old version. *From:*
+  #1124, 2026-11-27.
+- **L-1227. A fix that seeds an upstream tool's state file is checked by
+  running the upstream tool on every content the seed leaves alone, not only
+  on the content it writes.** #1045 seeds Omarchy's per-source profile file
+  only when it is empty, and Omarchy's `omarchy-powerprofiles-set` falls back
+  to Performance on AC for any value that isn't a profile name, so a non-empty
+  but unusable file keeps the behaviour the seed exists to prevent. *Check:*
+  extract the upstream script from the signed package, run it under `env -i`
+  with stand-ins for each file state (missing, empty, the seeded value, a
+  stale or malformed value, the owner's choice) and tabulate what it picks;
+  ask the seed to test for the values the reader accepts. Extends L-1184 and
+  L-716. *From:* #1045, round 69.
+- **L-1226. A check that a kernel "has fix X" by finding X's function or log
+  text in a module is checked against the match data that decides whether the
+  code runs on the target SoC.** #912's 9a relied on
+  `omamobile-modem-sleep-policy`, which greps `pcie_gs201_cp.ko` for #232's
+  notifier; the text is compiled in for every SoC, but zumapro's `sleep_guard`
+  came a day later with kernel #258, so `kernel-2026.11.15` passes the test on
+  a 9a with no early refusal registered. *Check:* for a userspace "does the
+  kernel have it" test, find the code's gate (`git grep -n '<function>'
+  <driver>` and the `if` around its registration), list each SoC's match data
+  at each release tag (`git show <tag>:<file> | grep -n '<flag> ='`), and ask
+  what the test says on the tag between the two commits. Extends L-1006 and
+  L-1129. *From:* #912, round 69, 2026-11-26.
+- **L-1225. A "the package checks the running kernel" answer is read for which
+  commit the check really proves, when the fix is several commits.** #997's
+  regmap `access` probe proves the write-table commit of kernel #262 and not
+  the power-off commit that is the actual fix; it holds only because both
+  always land together. *Check:* for each proposed probe, name the one commit
+  whose presence it shows (`git log -S'<the probed text>'`), list the fix's
+  commits, and write in the review when a kernel could have one without the
+  other (a cherry-pick, a revert). Extends L-1129 and L-1006. *From:* #997,
+  round 69, 2026-11-26.
+- **L-1224. A smoke report attached to one PR is read for failures that belong
+  to main, and they are named apart from the PR's verdict.** #887's report
+  from the 9a showed `omamobile-bt-addr@hci0:11.service` failed, the
+  per-connection device that L-469 (round 40) described, and every device
+  package on main still carries the same `KERNEL=="hci[0-9]*"` rule. *Check:*
+  for each failed unit in a report's "systemd units" row, `git grep -n '<unit
+  name>' origin/main -- packages` and ask whether the PR could cause it; if
+  not, put it on the maintainer's list with the lesson that already explains
+  it. Extends L-469 and L-433. *From:* #887, round 69.
+- **L-1223. A smoke report from a boot that skipped the descriptor's overlays
+  is evidence for the package, not for the overlays, and the review checks the
+  running tree for them.** #914's 11-25 boot passed its required checks while
+  the touchscreen node read `disabled` in `/proc/device-tree`, though the
+  descriptor names `synaptics-touch-test`; its author noticed only afterwards.
+  *Check:* for a report from a device whose descriptor has `DTB_OVERLAYS`, ask
+  for one `status` read per overlay node from `/proc/device-tree` (read-only),
+  and list the results that depend on each. Extends L-1062 and L-315. *From:*
+  #914, round 69.
+- **L-1222. A decision posted mid-session is laid against the record's boot
+  times for the trials just after it, and a reply written minutes after a
+  trial is read for whether it mentions that trial.** #1002's v71 booted 1 h
+  40 min after the backup-freshness decision on the old copy, and the author's
+  reply twelve minutes later spoke only of "the next session". *Check:* take
+  the decision's `created_at`, list every trial row whose boot request is
+  later (`grep -n 'requested at\|boot request' <plan>`), and check each row's
+  backup column against the rule; read the next reply for each such trial.
+  Extends L-1024 and L-1180. *From:* #1002, round 69.
+- **L-1221. A contributor's thanks for evidence nobody posted is asked about
+  before the change it motivated is reviewed.** #202's author fixed the DSC
+  PPS "after that PPS comparison" and asked for "your userspace test"; no
+  comment in either repository since the last review held such a comparison,
+  so the "60 of 128 bytes" had no source. *Check:* `gh api
+  "repos/<r>/issues/comments?since=<last review>"` in both repositories,
+  grepped for the noun the thanks names; if absent, ask in the draft where it
+  came from and put the answer in the commit message. Extends L-838 and L-61.
+  *From:* kernel #202, round 69.
+- **L-1180. When a reply lists trials that ran after a "before the next boot"
+  request, the trial rows are asked for times, and the source commits' dates
+  bound the window.** #1002's notes record v21 to v28 on the phone with no
+  dates; v21's source commit is from 17:46Z the day before and the provenance
+  commits from 05:05Z, so the boots fall on either side of our 01:11Z request
+  and the record can't say which. *Check:* for each trial a reply adds, `gh
+  api repos/<fork>/commits/<sha> --jq .commit.author.date` for its source
+  commit, lay those beside our comment's `submitted_at` in UTC, and ask for
+  the boot times when the window straddles it. Extends L-1024 and L-557.
+  *From:* #1002, round 67, 2026-11-24.
+- **L-1179. A table assembled from several threads is checked cell by cell
+  against the comment each row links, and a figure found only in another
+  thread gets that link.** #1029's 9a row carried a night-before mean that is
+  in kernel #280's description and not in the #867 comment its Source cell
+  names. *Check:* for each row, fetch the linked comment (`gh api
+  repos/<r>/issues/comments/<id>`) and grep it for every number in the row;
+  for each miss, search the author's other threads (`gh api
+  repos/<r>/pulls/<n> --jq .body`) and ask for the second link. Extends L-438
+  and L-1023. *From:* #1029, round 67, 2026-11-24.
+- **L-1178. A generated overlay that "carries what stock writes" rather than
+  the source file's values is checked against the stock driver's types, not
+  only its arithmetic.** #1023's nMiscCfg differs from Google's battery file
+  because Google's driver ORs `fus << 12` into a `u16`; reading
+  `max77779_fg.h` for the field's type is what showed that 0xf870 is the value
+  the gauge really gets. *Check:* for each value a generator rewrites "as the
+  driver does", fetch the driver function and the struct field it lands in on
+  the same branch (`?format=TEXT | base64 -d`), and compute the stored value
+  with the field's width. Extends L-985 and L-441. *From:* #1023, round 67,
+  2026-11-24.
+- **L-1159. A plan finding written the same day as the fix that answers it is
+  checked against main's log for that afternoon.** #711's §11.1 says the
+  extraction tools sort with the locale's collation; #712 had made all four
+  sorts `LC_ALL=C` and merged half an hour after the record was written, so
+  the PR's own base already had the fix and the "open" item was closed.
+  *Check:* for each open item in a draft's body or plan, `git log -S'<the
+  fix's token>' <the record's date>..origin/main -- <the files it names>`, and
+  `git grep` the PR's base for it. Extends L-971 and L-936. *From:* #711,
+  round 66, 2026-11-23.
+- **L-1158. A page over an existing radio feature waits on a run of the
+  feature itself on the reference phone, before the page's own run.** #539's
+  NetworkManager hotspot path had waited two weeks for its 7 Pro run while two
+  other brcmfmac phones showed that the tile's AP mode doesn't start at all
+  (#523), and nothing on main records the 7 Pro's AP mode. *Check:* `git grep
+  -n -i '<feature>' origin/main -- device/cheetah docs/DEVICES.md` for a
+  recorded run of what the page drives; if there is none, the phone test's
+  first step is main's own path, with a stop and a decision written for "it
+  doesn't start". Extends L-651 and L-574. *From:* #539 with #523, round 66,
+  2026-11-23.
+- **L-1157. A GPU cell is read against the session's renderer environment, not
+  the kernel driver.** #993's row said the PowerVR GPU "works" because
+  `pvrsrvkm` binds, while its own `uwsm/env.d` file forced llvmpipe for every
+  session. *Check:* `git grep -n
+  'LIBGL_ALWAYS_SOFTWARE\|GALLIUM_DRIVER\|QT_QUICK_BACKEND' <head> --
+  packages/omamobile-device-<x>` before accepting a GPU "works"; if the
+  session falls back to software, the legend's word is "boots". Extends L-28
+  and L-1015. *From:* #993, round 66, 2026-11-23.
+- **L-1156. A draft titled "stage 0" is read by its commit subjects before its
+  title, because a day of flashes can arrive as notes commits.** #1002 opened
+  as read-only stock facts on a locked phone; 33 commits the next day recorded
+  an unlock and about thirteen slot B flashes and boots, while the title,
+  description and Wanted row stayed "stock facts". *Check:* `git log
+  --format='%cI %s' origin/main..<head> | grep -i -E
+  'flash|stag|boot|hardware|trial|unlock|verify'`; any hit turns a docs draft
+  into a bring-up record, read against L-109 and CONTRIBUTING §3.2 and §3.3.
+  Extends L-486 and L-922. *From:* #1002, round 66, 2026-11-23.
+- **L-1155. A notes table of slot bytes is read across every boot it skips,
+  not only the rows it shows.** #1011's two diagnostic rows were consistent
+  with Fastboot, but the bytes just before the write (0x35 `04`, from `0c`)
+  and the retry count Fastboot read afterwards could only come from an
+  unrecorded step between them. *Check:* lay each recorded byte from every
+  read (rows, preflight copies, "differed only at") in boot order, apply what
+  each boot and Fastboot visit should change, and ask for every step a jump
+  needs. Extends L-884 and L-1082. *From:* #1011, round 66, 2026-11-23.
+- **L-1154. A record of "an image built from this branch" is read for its
+  "plus" clauses before it counts as a boot of the branch.** #931's RAM boot
+  carried the owner's local disk-encryption unlock in the init, needed because
+  that phone's root is LUKS2, so the shared init that ran was not the PR's,
+  and the merged descriptor can't boot that phone. *Check:* `grep -n -i
+  'plus\|not part of\|local\|on top' <the record>` around each boot a PR
+  cites, and name which shared files ran as written. Extends L-802, L-436 and
+  L-361. *From:* #931, round 66, 2026-11-23.
+- **L-1119. A notes entry that explains how two packages got onto a phone is
+  read through the newer package's `depends=`.** #970 answered "which of the
+  two came from where" exactly, and the locally installed device package's
+  versioned dependency on `omamobile-audio` shows a third package had to move
+  with it, from the phone's channel. *Check:* `git show
+  <commit>:packages/<p>/PKGBUILD | grep depends` for the locally installed
+  package, compare each versioned entry with the date of the image the entry
+  names, and ask for `pacman -Q` of whatever must have come along. Extends
+  L-1075 and L-358. *From:* #970, round 65, 2026-11-21.
+- **L-1118. When a contributor's reply says "fixed, and here is a short run",
+  the run's stop point is compared with the lines the fix changed.** #953's
+  run of the new head ended before its second part, while the commit rewrote
+  that part's sampling line; the description still offered the first commit's
+  full run as the evidence. *Check:* for each on-phone run named in a reply,
+  list which numbered steps of the tool it reached, and `git diff <old head>
+  <new head>` for hunks in the steps it didn't; ask for the run that reaches
+  them. Extends L-936 and L-109. *From:* #953, round 65, 2026-11-21.
+- **L-1107. A hardware request written as a list is answered clause by clause
+  from each record, with "seen" kept apart from "read back".** Kernel #218's
+  description shows the panel lit once on an unidentified tree, and on the
+  exact merge shows state values for brightness and blanking that nobody
+  watched; laid in a table against the five things asked, the gap is two
+  observations, not "a test". *Check:* split our own request at its commas,
+  give each record a column, and mark each cell seen, read back or absent;
+  then ask only for the absent cells, and say which later PR could carry them.
+  Extends L-811, L-380 and L-724. *From:* kernel #218, round 64, 2026-11-21.
+- **L-1106. Two reports "from the same running session" are compared field by
+  field before the claim "no boot in between" is carried forward.** #714's two
+  `phone-smoke` reports, two and a half hours apart, went from six `dmesg`
+  error lines to none, and a third comment named the session differently; each
+  said no boot was started. *Check:* diff the two reports' kernel-health,
+  package and thermal rows; where a boot-time line disappears, ask for
+  `/proc/sys/kernel/random/boot_id` and uptime with every later report from a
+  phone under a hold, and ask that `tools/phone-smoke` print both in its
+  header. Extends L-1086, L-1011 and L-557. *From:* #714, round 64,
+  2026-11-21.
+- **L-1105. A `g<hash>` in a contributor's kernel release that is on no branch
+  can be GitHub's own test merge of an open PR.** #500's and kernel #218's
+  records name one such hash; `gh api repos/<r>/commits/<hash>` answers "Merge
+  <PR head> into <base>", which says the tested tree was exactly the published
+  base plus that PR, and the file's blob id can be read from the same ref.
+  *Check:* before calling a release's hash unpublished, ask the API for the
+  commit in the upstream repository as well as the fork, and read its two
+  parents. Extends L-202 and L-65. *From:* #500 with kernel #218, round 64,
+  2026-11-21.
 - **L-1090. A claim about a third-party type's behaviour across suspend is
   settled by reading its source at the packaged commit, timer by timer.** #924
   said Quickshell's `SystemClock` shows the old time for up to a minute after
@@ -53,7 +312,12 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   2026.11.08 mask the unit; two releases shipped without it while the PR was
   open. *Check:* `git tag -l 'release-*'` and `ls docs/release-notes` against
   every release name a diff uses as a boundary. Extends L-774 and L-653.
-  *From:* #633, round 63, 2026-11-20.
+  *From:* #633, round 63, 2026-11-20. (Extended 2026-11-25: the mirror case,
+  kernel tags. #1028 wrote "not in any release tag yet" for its minimum kernel
+  on 11-24, and `kernel-2026.11.24`, tagged that evening, carries half of it
+  (#289). Run `git -C <kernel> tag --contains <commit> 'kernel-*'` for each PR
+  a minimum-kernel line names, at every round the PR stays open. Extends
+  L-774. *From:* #1028, round 68.)
 - **L-1046. A comment or upgrade message that names another package's version
   or behaviour goes stale while the PR waits.** #440's "once omamobile-omarchy
   0.1.34 is installed: it writes the same line" described a plan for the 4.5
@@ -146,220 +410,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   section that keeps or breaks it, and say whether it merges now as interim
   text or is rewritten at the event. Extends L-774 and L-519. *From:* #843
   with ACTIVE-SLOT-PLAN, round 62, 2026-11-18.
-- **L-945. A merge that waits for "X is in a published package" is checked
-  against the published index, not against X's merge.** Kernel #259 waits for
-  device-panther 0.1.17 to be published; #827 merged at 02:06Z, and 13 hours
-  later the development index was still the one from the morning before, with
-  0.1.16. *Check:* fetch `<channel>/aarch64/omamobile.db` into an empty
-  scratch folder, `bsdtar -tf` it for the package, and read the
-  `Last-Modified` header; say the date in the review. Extends L-259 and L-590.
-  *From:* #788 with #827 and kernel #259, round 61, 2026-11-18.
-- **L-943. A firmware map "following the DTS" is checked against
-  `firmware-name` on the published branch and through the driver that builds
-  the request.** #714's `extract-vendor-firmware -d dipper` staged into
-  `qcom/sdm845/dipper/` while `github/omamobile` asks for
-  `qcom/sdm845/Xiaomi/dipper/`, and the README repeated the tool's paths as
-  the DTS's. On #917, btqca prefixes `qca/` to the DT's name and takes the
-  rampatch from its own table unless a second name is given, so two files
-  staged at the DT's literal path would never be opened; two more had no
-  `firmware-name` at all. *Check:* `git grep -n firmware-name github/omamobile
-  -- arch/arm64/boot/dts/<vendor>/<board>*` next to the tool's `MAP`, then
-  read the driver's `snprintf`/`request_firmware` for that property and its
-  default when the property is absent. Extends L-149, L-187 and L-242. *From:*
-  #714, round 61; #917, round 63, 2026-11-20.
-- **L-941. A draft kernel PR that says "nothing was built from this commit"
-  is checked against the device's notes on omarchy-mobile's main, and a commit
-  they pin is compared with the head by blob.** Kernel #249's body disclaims
-  any test, while `device/dipper/NOTES.md` records two RAM boots of the same
-  node and pins the PR at an older head; the dtsi blob was identical, so the
-  evidence carries and the message can cite it. *Check:* `git grep -n
-  '#<N>\|<file>' origin/main -- device/<codename>` in omarchy-mobile, then
-  `git rev-parse <pinned>:<file> <head>:<file>`. Extends L-106, L-373 and
-  L-131. *From:* kernel #249, round 61, 2026-11-18.
-- **L-939. An Omarchy patch tested on a phone that has not yet updated is
-  evidence for the legacy family, and a copy in `legacy-4.0.6/` is the sign.**
-  #879's run was on Omarchy 4.0.6-1 six days after stable moved to 4.5; the
-  4.5 patch that reaches release phones had not run anywhere. *Check:* read
-  `pacman -Q omarchy` in the PR's evidence against `rootfs/packages.pinned`;
-  any new file under `legacy-4.0.6/` is checked against AGENTS' rule for that
-  directory, and the 4.5 copy gets its own run. Extends L-555 and L-361.
-  *From:* #879, round 61, 2026-11-18.
-- **L-929. A data file's licence is read at the commit the PKGBUILD pins, not
-  on the default branch, and again when the pin moves.** #888's word list came
-  from a repository whose README said CC-BY-SA-3.0 at the pinned 2019 commit
-  and 4.0 from 2020; the PR cited 4.0. The pin then moved to the first commit
-  that states 4.0, and the unchanged sha256 was the proof that only the
-  provenance changed. *Check:* fetch the README or LICENSE and the file at
-  `<pinned commit>` into an empty scratch folder, grep the licence sentence
-  and compare the sum with the PKGBUILD's; when the cited licence appears only
-  later and the bytes are equal, ask for a pin at a commit that states it.
-  Extends L-221. *From:* #888, rounds 61 and 62, 2026-11-18.
-- **L-928. A patch that rewrites an upstream file is grepped for removed
-  copyright and author lines.** #888's patch 0005 replaced most of a GPL file
-  and dropped its three notices while 238 lines of the original remained.
-  *Check:* `grep -n '^-.*\(Copyright\|Author\|SPDX\|based on\)'
-  patches/*.patch`; any hit is a request to keep the notice and add to it.
-  Extends L-62 and L-221. *From:* #888, round 61, 2026-11-18.
-- **L-918. A contributor's incident log is read for what it says about a
-  claim we published.** #881's log shows the network ending the IMS bearer
-  with the internet one; the 2026.11.15 release notes say calls and texts "use
-  a separate connection, which didn't drop". *Check:* `git grep -n -i
-  '<subsystem>' docs/release-notes/<latest>.md docs/DEVICES.md` for sentences
-  the new evidence contradicts, and put them in the maintainer's list. Extends
-  L-654 and L-433. *From:* #881, round 61, 2026-11-18.
-- **L-915. A timed client run that returns nothing is not yet a failure or a
-  pass: the timeout is compared with the receiver's recorded cold start.** On
-  #864 two of five 40 s `where-am-i` runs were empty, where the sibling PR
-  records a cold first fix of about 55 s on the other phone of that model.
-  *Check:* find the device's time to first fix in its plan or the sibling
-  thread; ask for the empty cases again with a wait above it and the daemon's
-  log for that window, before the title's claim is called shown or broken.
-  Extends L-440 and L-482. *From:* #864 with #863, round 61, 2026-11-18.
-- **L-914. A notes entry that names a package by a version an open PR claims
-  is checked against the merge order.** #846's MODEM-PLAN says
-  "omamobile-modem-sit 0.3.44, #837's branch" while #881 was about to take
-  0.3.44. *Check:* for each unmerged version a record cites, list the open PRs
-  claiming it and ask for the commit id beside it. Extends L-774 and L-426.
-  *From:* #846 with #837 and #881, round 61, 2026-11-18.
-- **L-869. A percent-per-time figure that disagrees with the measured current
-  is settled by integrating the current column, and the result is read against
-  every rule that uses the percentage.** On kernel #267, 7 % in 18 minutes was
-  103.6 mAh, 2 % of the pack: the gauge's percent runs ahead near full, which
-  is the input of the PR's own "recharge at 95 %" rule. *Check:* `awk` the
-  posted log (trapezoid over `current_now`), compare with the `capacity`
-  deltas, and grep the diff for uses of `POWER_SUPPLY_PROP_CAPACITY`. Extends
-  L-397. *From:* kernel #267, round 61, 2026-11-18.
-- **L-855. "The guard in this tree already covers it" is checked on main and
-  in the open PRs before the question it comes with is answered.** Kernel
-  #260's reply asked to enable the eMMC because the guard "already walks
-  mmcblk"; main's `initramfs/init` has no `mmcblk`, and no PR carries one.
-  *Check:* `git grep -n '<mechanism>' origin/main -- initramfs` and `gh pr
-  list --search '<device>'`; if it is only in the contributor's tree, the
-  answer is "send it first". Extends L-201, L-601 and L-321. *From:* kernel
-  #260, round 60, 2026-11-17.
-- **L-851. A test note stamped on every commit of a series is checked against
-  which commits existed when the kernel was built.** Kernel #202's
-  `Tested-on:` line named a release built from `61e15599a196` and was also on
-  the two commits made after it, one of which changes a command sequence.
-  *Check:* `git merge-base --is-ancestor <commit> <tested id>` (or `git diff
-  <tested id> <head>` per file) for each commit that carries the note. Extends
-  L-341 and L-379. *From:* kernel #202, round 60, 2026-11-17.
-- **L-841. A count of sightings ("the one case seen", "every") in a commit
-  message or a plan is compared with the linked issue at review time, not at
-  writing time, and again at each later push.** Kernel #261 was written on
-  11-15; issue #169 gained a second phone on 11-16, which also showed the
-  condition is not "every flat boot". Round 60 caught it in the commit message
-  and not in #815's plan beside it, whose third commit still said "the one
-  instance" and whose last runbook step rests on it. *Check:* for every
-  `Link:` or cited issue, `gh issue view N --json comments` filtered to
-  comments newer than the text's date; for each count word find the comment
-  that confirms or breaks it, and re-read every step whose Pass rests on it.
-  Extends L-266, L-723 and L-774. *From:* kernel #261, round 60; #815 with
-  issue #169, round 62, 2026-11-18.
-- **L-835. A cell that says "public node disabled" is checked for the node on
-  the published branch, not in the pull request that proposes it.** #871
-  called kernel #242's node "public" while #242 was open, and named an enable
-  overlay that is in no pull request. *Check:* `git grep` the node's
-  compatible in the board file on `github/omamobile`, `gh pr view` the kernel
-  PR's state, and `git ls-tree` the device's `overlays/` on main and the
-  author's open heads for each overlay a note names. Extends L-561 and L-774.
-  *From:* #871, round 60, 2026-11-17.
-- **L-832. A fix branch's "one commit on the published branch" is counted from
-  the release the phone runs.** #815's test kernel was called the fix alone;
-  its base is seven commits past `kernel-2026.11.15`, one of them in a driver
-  the 7 Pro binds. *Check:* `git log --oneline <release tag>..<fix>^`, and
-  list what touches a reference-phone driver in the runbook's push step.
-  Extends L-273 and L-646. *From:* #815 with kernel #261, round 60,
-  2026-11-17.
-- **L-826. A bring-up overlay's "the driver is blacklisted" is checked against
-  which package carries the blacklist and whether that phone installs it.**
-  #861's `gnss.dtso` leans on omamobile-gnss's `blacklist bcm4775x_gnss`;
-  panther's image and device package install no omamobile-gnss, so the promise
-  held only on the tester's phone. *Check:* `git grep -n "blacklist <module>"
-  origin/main -- packages`, then the device's `ROOTFS_PACKAGES` and its device
-  package's `depends=`; if neither brings the package, the notes name it as a
-  step before the first boot. Extends L-387, L-402 and L-442. *From:* #861,
-  round 60, 2026-11-17.
-- **L-824. A sibling device's plan that explains or contradicts an AGENTS
-  gotcha about the reference phone is listed for the maintainer, with the run
-  that would settle it.** #852 traces early RTC wakes to stale S2MPG12 reads
-  (kernel #201) while AGENTS still calls the 7 Pro's early wakes unexplained,
-  shows "Wi-Fi stays connected across s2idle" to be a disassociate and rejoin
-  there, and prices the keep flag at 52 mA. *Check:* `grep -n` AGENTS section
-  4 for each mechanism a device plan explains (the PMIC, the driver, the flag)
-  and name the 7 Pro run in the review's notes. Extends L-492 and L-657.
-  *From:* #852, round 60, 2026-11-17.
-- **L-823. A status line that quotes several measured numbers is checked for
-  the condition each was measured under.** #852's "284 mA at 2028 MHz, 184-200
-  mA at 1014 MHz, 52 mA more with Wi-Fi kept" set a Wi-Fi-kept figure beside
-  Wi-Fi-unloaded ones, doubling the apparent gain of the bus rate; the body
-  copied it. *Check:* for each number in a status line, find its results table
-  and write down every setting that differs between the runs being compared;
-  the line carries them. Extends L-529 and L-438. *From:* #852, round 60,
-  2026-11-17.
-- **L-821. A fix for "the setting only applies after a restart" is read one
-  layer down before the workaround or its patch header is accepted: the
-  component's bindings, the library's setter, and the first statement where
-  the working path and the failing path differ.** #866 and #879 blamed
-  Omarchy's idle service; it only binds `IdleMonitor.timeout`, and the
-  workaround (off, then on) differs from the failing path in one thing inside
-  Quickshell: the notification pointer passes through null, where a
-  replacement object at the same address is an equal value and never notifies.
-  *Check:* find the status IPC that prints the live value (`omarchy-shell idle
-  status`) and ask for it before and after the write; fetch the library at the
-  packaged commit, find the setter both paths share, and ask for its debug log
-  (`QT_LOGGING_RULES=<category>.debug=true`). Extends C-30, L-204 and L-652.
-  *From:* #866, round 60; #879, round 61, 2026-11-18.
-- **L-820. "logind refuses because the app is outside a session" is checked
-  against `session/auto`.** `brightnessctl` calls `SetBrightness` on
-  `/org/freedesktop/login1/session/auto`, which logind resolves to the user's
-  display session for a caller without one; a refusal points at a caller
-  inside another session (an SSH login), that is, at how the test was
-  launched. *Check:* `strings /usr/bin/brightnessctl | grep login1`, and
-  `systemd-run --user --pipe busctl get-property org.freedesktop.login1
-  /org/freedesktop/login1/session/auto org.freedesktop.login1.Session Id`
-  (read-only); ask how the app was started before accepting a session
-  workaround. Extends L-29 and L-46. *From:* #866, round 60, 2026-11-17.
-- **L-811. A stage recorded as "passed" is laid against every clause of its
-  Pass line, and a stop rule written as "any X error" against the lines the
-  run logged and kept going through.** #835's H1 passed on its kernel criteria
-  with three of its listed after-checks not done, and logged a UFS `dme-set`
-  failure line under stop conditions that begin "any UFS error"; the line is
-  benign (the 9a's plan has it on every healthy wake), but the plan didn't say
-  so. *Check:* split the Pass line at its semicolons and tick each clause
-  against the result; grep the result paragraph for `failed\|error` and match
-  each hit to a stop condition or to a sentence that excuses it by name, with
-  the sibling plan that records it (`git grep -n '<line>' origin/main --
-  device/`). Extends L-435 and L-756. *From:* #835, round 60, 2026-11-17.
-- **L-810. A phone test of a packaged drop-in starts with the merged view,
-  because a hand copy of the same name in `/etc` silently replaces the
-  package's file.** On #806 the contributor's 8 Pro had
-  `/etc/systemd/sleep.conf.d/10-omamobile.conf` from an earlier experiment;
-  with it in place the test would have "passed" on the old settings. *Check:*
-  when asking for a phone run of any `/usr/lib/systemd/*.d`, `modprobe.d`,
-  `udev/rules.d` or NetworkManager `conf.d` file, ask first for
-  `systemd-analyze cat-config`, `modprobe -c` or `NetworkManager
-  --print-config`, and for `pacman -Qo` on every file it lists under `/etc`;
-  pass the finding on to the device's other owners. Extends L-362 and L-46.
-  *From:* #806, round 60, 2026-11-17.
-- **L-802. A fix "tested on the phone" by swapping a file into the extracted
-  image by hand has not run its own code path.** #863's stub was copied over
-  the image's library, and the new function ran once inside a live namespace;
-  the profile's start, where the function sits under `set -e` before cbd,
-  never ran with it. *Check:* for a profile or runner change, ask which
-  invocation executed the new lines (the unit's start, or a hand call), and
-  whether the hand-modified image was restored before the run that counts.
-  Extends L-361 and L-436. *From:* #863, round 60, 2026-11-17.
-- **L-801. A sleep series is described by what ended each sleep and how long
-  it was, and it counts only for the path that was run.** #846's 86 of 86 were
-  all modem wakes within 29 s, while the failures being closed came on
-  RTC-woken sleeps of 120 s with the modem off; its later 300 of 300 held four
-  wakes on the touchscreen's interrupt with nobody at the phone; #912's 470
-  sleeps were `systemctl suspend -i` with 60 s alarms, for a default that
-  enables sleeps of hours with no alarm. *Check:* ask for `pm_wakeup_irq` (or
-  sleepd's "woken by" line) and the length per cycle next to any "N of N
-  woke"; name the command, wake source and length range of the path the change
-  turns on, and find rows with those on the same kernel and package; for a
-  source that isn't the test's own, `git log -S` when it became a wake source
-  and name the PR that would make it a default. Extends L-345, L-482 and
-  L-625. *From:* #846 with #758, rounds 60 and 61; #912, round 63, 2026-11-20.
