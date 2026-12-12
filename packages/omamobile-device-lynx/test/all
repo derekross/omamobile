@@ -171,12 +171,46 @@ grep -qx 'Before=bluetooth.service' "$tmp/root/usr/lib/systemd/system/omamobile-
   || fail "the address is set before bluetoothd starts"
 [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-boot-success.service") == ../omamobile-boot-success.service ]] \
   || fail "the boot-success unit is enabled by a vendor wants link"
+# USB after a replug, as on the Pixel 7 and 7 Pro: the same script and unit,
+# started at boot, with i2c-tools for its register access
+cmp -s bin/omamobile-usb-rescue ../omamobile-device-cheetah/bin/omamobile-usb-rescue \
+  || fail "omamobile-usb-rescue drifted from the cheetah package"
+cmp -s vendor/systemd/system/omamobile-usb-rescue.service \
+  ../omamobile-device-cheetah/vendor/systemd/system/omamobile-usb-rescue.service \
+  || fail "the usb-rescue unit drifted from the cheetah package"
+[[ -x $tmp/root/usr/bin/omamobile-usb-rescue ]] || fail "omamobile-usb-rescue is executable"
+[[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-usb-rescue.service") == ../omamobile-usb-rescue.service ]] \
+  || fail "omamobile-usb-rescue starts at boot"
+grep -q 'i2c-tools' PKGBUILD || fail "omamobile-usb-rescue needs i2c-tools"
+pass "omamobile-usb-rescue and its unit match the cheetah package and start at boot"
+# The haptics, as on the Pixel 7 and 7 Pro: feedbackd may drive cs40l26_vibra
+cmp -s vendor/udev/rules.d/72-omamobile-feedbackd.rules \
+  ../omamobile-device-cheetah/vendor/udev/rules.d/72-omamobile-feedbackd.rules \
+  || fail "the feedbackd rule drifted from the cheetah package"
+grep -q 'ATTRS{name}=="cs40l26_vibra"' "$tmp/root/usr/lib/udev/rules.d/72-omamobile-feedbackd.rules" \
+  || fail "feedbackd gets the CS40L26 haptics"
+pass "feedbackd gets the CS40L26 haptics, with the cheetah package's rule"
 for absent in usr/bin/omamobile-wifi-start usr/bin/omamobile-charge-guard \
               usr/bin/omamobile-camera-start; do
   [[ ! -e $tmp/root/$absent ]] || fail "install includes $absent"
 done
 [[ -f $tmp/root/usr/lib/modprobe.d/omamobile-display.conf ]] \
   || fail "install stages the display modprobe file"
+# The charger, as on the Pixel 7: it loads at boot with both of its
+# options, after the gauge; without default_ilim_ua it turns charging off
+# at probe without a Type-C source, and tcpci_maxim would take the USB-C port.
+mod=$tmp/root/usr/lib/modprobe.d
+grep -qx 'options max77759_charger default_ilim_ua=500000 temp_guard=1' "$mod/omamobile-charger.conf" \
+  || fail "the charger charges without a Type-C source, under the temperature guard"
+grep -qx 'softdep max77759_charger pre: max17042_battery' "$mod/omamobile-charger.conf" \
+  || fail "the gauge loads before the charger, for the guard's first reading"
+for m in tcpci_maxim gpio_max77759 nvmem_max77759; do
+  grep -qx "blacklist $m" "$mod/omamobile-max77759.conf" || fail "$m stays blacklisted"
+done
+grep -qx 'blacklist max77759_charger' "$mod/omamobile-max77759.conf" && fail "the charger is not blacklisted"
+[[ $(grep -h '^options max77759_charger' "$mod/omamobile-charger.conf") == "$(grep -h '^options max77759_charger' ../omamobile-device-panther/vendor/modprobe.d/omamobile-charger.conf)" ]] \
+  || fail "the charger options are the Pixel 7's"
+pass "the charger loads with its input limit and the temperature guard, after the gauge; tcpci_maxim and the GPIO and NVMEM cells stay out"
 [[ -x $tmp/root/usr/bin/omamobile-lynx-display-start ]] \
   || fail "install stages the display start script"
 [[ -f $tmp/root/usr/lib/systemd/system/omamobile-lynx-display.service ]] \
