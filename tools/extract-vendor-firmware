@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # extract-vendor-firmware: stage device-specific firmware from the owner's
-# own image. Pixel factory images support cheetah, panther, raven, tegu,
-# husky, akita and kodiak; dipper takes vendor, modem and Bluetooth
+# own image. Pixel factory images support cheetah, panther, lynx, raven,
+# tegu, husky, akita and kodiak; dipper takes vendor, modem and Bluetooth
 # partition roots (-d).
 #
 # Proprietary firmware is not ours to redistribute, so Omamobile never
@@ -35,6 +35,12 @@
 # its "R-" one to the right (bottom) one. No unsuffixed .bin is installed, so a
 # missing tuning fails to load instead of falling back to the other speaker's
 # (or to linux-firmware's generic cirrus/cs35l41-dsp1-spk-prot.bin).
+#
+# The Pixel 7a (-d lynx; <board> is "google,gs201-lynx") takes only the
+# haptics files, the same five as cheetah's. Its Wi-Fi and Bluetooth are a
+# Qualcomm WCN6855, whose firmware comes from linux-firmware, and its AoC's
+# files wait for their driver, so there is no Broadcom check and no sensor
+# registry.
 #
 # The Pixel 7 (-d panther; <board> is "google,gs201-panther") takes the same
 # files as cheetah under its own names, and also the video codec's:
@@ -223,7 +229,7 @@ Usage: extract-vendor-firmware [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
   -o DIR   staging root to write into (default: ./out/vendor-firmware); a
            successful run replaces this script's earlier outputs there
   -w DIR   scratch directory for the ~1 GB vendor.img (default: a temp dir in \$TMPDIR)
-  -d DEV   cheetah (default), panther, raven, tegu, husky, akita, kodiak or dipper
+  -d DEV   cheetah (default), panther, lynx, raven, tegu, husky, akita, kodiak or dipper
   -s SKU   husky: the hardware SKU (androidboot.hardware.sku), which picks the NVRAM
   -f       skip the device checks (android-info.txt board=$DEVICE, the vendor build.prop);
            dipper always requires vendor/build.prop to identify the backup as dipper
@@ -267,6 +273,18 @@ case $DEVICE_OPT in
     # The video codec (kernel: s5p-mfc's google,gs201-mfc), described for
     # panther only so far
     MAP+=("firmware/mfc_fw.bin|s5p-mfc-v15.fw") ;;
+  lynx)
+    # Pixel 7a: the CS40L26 haptics files only (see the header)
+    BOARD="google,gs201-lynx"
+    DEVICE="lynx"
+    BT_CHIP=""
+    MAP=(
+      "firmware/cs40l26.wmfw|cs40l26.wmfw"
+      "firmware/cs40l26.bin|cs40l26.bin"
+      "firmware/cs40l26-svc.bin|cs40l26-svc.bin"
+      "firmware/cs40l26-dvl.bin|cs40l26-dvl.bin"
+      "firmware/cs40l26-calib.wmfw|cs40l26-calib.wmfw"
+    ) ;;
   raven)
     # Pixel 6 Pro: Wi-Fi, Bluetooth, the AoC, the speaker amplifiers'
     # protection firmware and the AoC's sensor registry (device/raven/WIFI-PLAN.md,
@@ -610,8 +628,9 @@ done
 
 # The AoC's sensor registry (which sensors this board has, their buses and
 # settings), read by omamobile-sensor-proxy; without it only virtual sensors.
-# akita has no AoC driver yet and dipper no AoC sensors, so both skip it.
-if [[ $DEVICE != akita && $DEVICE != dipper ]]; then
+# akita and lynx have no AoC driver yet and dipper no AoC sensors, so they
+# skip it.
+if [[ $DEVICE != akita && $DEVICE != lynx && $DEVICE != dipper ]]; then
   reg="$new/usr/share/omamobile/sensors"
   get_dir etc/sensors/registry "$reg" ||
     die "/vendor/etc/sensors/registry is missing from this image or could not be copied"
@@ -629,7 +648,7 @@ fi
 
 # Sanity checks: right chip, text NVRAM, Cirrus file formats.
 brcm="$dest/brcm"
-if [[ $DEVICE != dipper ]]; then
+if [[ $DEVICE != dipper && $DEVICE != lynx ]]; then
   grep -aq "$WIFI_CHIP-roml" "$brcm/$FW_BASE.$BOARD.bin" ||
     die "fw_bcmdhd.bin is not a $WIFI_CHIP PCIe firmware"
   [[ -z $BT_CHIP ]] || grep -aq "$BT_CHIP" "$brcm/BCM.$BOARD.hcd" ||
@@ -655,8 +674,8 @@ if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == raven ]]; then
       die "the $f speaker tuning is not a WMDR coefficient file"
   done
 fi
-# The CS40L26 haptics (the gs201 phones, tegu, husky and kodiak)
-if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == tegu || $DEVICE == husky || $DEVICE == kodiak ]]; then
+# The CS40L26 haptics (the gs201 phones, lynx among them, tegu, husky and kodiak)
+if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == lynx || $DEVICE == tegu || $DEVICE == husky || $DEVICE == kodiak ]]; then
   for f in cs40l26.wmfw cs40l26-calib.wmfw; do wmfw_halo "$f"; done
   grep -aq 'FIRMWARE_CS40L26' "$dest/cs40l26.wmfw" ||
     die "cs40l26.wmfw is not a CS40L26 firmware"
@@ -672,7 +691,7 @@ if [[ $DEVICE == cheetah || $DEVICE == panther ]]; then
       "$dest/cirrus/cs35l41-$DEVICE-$f-media-delta.txt" || die "the $f media delta is not a word list"
   done
 fi
-if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == tegu || $DEVICE == husky || $DEVICE == kodiak ]]; then
+if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == lynx || $DEVICE == tegu || $DEVICE == husky || $DEVICE == kodiak ]]; then
   for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do
     [[ "$(head -c4 "$dest/$f")" == WMDR ]] || die "$f is not a WMDR coefficient file"
   done
@@ -690,7 +709,7 @@ if [[ $DEVICE == panther ]]; then
 fi
 
 ver= bt=""
-if [[ $DEVICE != dipper ]]; then
+if [[ $DEVICE != dipper && $DEVICE != lynx ]]; then
   ver=$(grep -ao 'Version=[0-9.]* ([^)]*)' "$brcm/$FW_BASE.$BOARD.bin" | sed -n 1p)
   [[ -z $BT_CHIP ]] || bt=$(grep -ao "$BT_CHIP[^[]*" "$brcm/BCM.$BOARD.hcd" | sed -n 1p)
 fi
@@ -702,6 +721,8 @@ cut -c67- "$new/vendor-firmware.sha256" | cmp -s - "$stage/expected" ||
 
 if [[ $DEVICE == dipper ]]; then
   say "Mapped Dipper firmware and split Qualcomm modem segments"
+elif [[ $DEVICE == lynx ]]; then
+  say "Wi-Fi and Bluetooth: linux-firmware's (Qualcomm WCN6855), nothing from this image"
 else
 say "Wi-Fi firmware: ${ver:-unknown version}"
 fi
@@ -710,7 +731,7 @@ if [[ $DEVICE == husky ]]; then
   [[ -n $SKU ]] || say "No -s SKU: stock's default NVRAM; pass the phone's SKU for its region's"
 fi
 [[ -z $BT_CHIP ]] || say "Bluetooth patch: ${bt:-unknown version}"
-[[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == tegu || $DEVICE == husky || $DEVICE == kodiak ]] &&
+[[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == lynx || $DEVICE == tegu || $DEVICE == husky || $DEVICE == kodiak ]] &&
   say "Haptics firmware: cs40l26.wmfw ($(stat -c %s "$dest/cs40l26.wmfw") bytes) and its wavetable"
 [[ $DEVICE == panther ]] &&
   say "Video codec firmware: s5p-mfc-v15.fw (version 0x$mfc_ver)"

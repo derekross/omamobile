@@ -120,6 +120,17 @@ make_vendor() {
     echo "{\"accel\": \"$g\"}" > "$v/etc/sensors/registry/fictional_accel.json"
     return
   fi
+  if [[ $dev == lynx ]]; then
+    # The haptics files, beside a Qualcomm Wi-Fi file, an AoC image and a
+    # sensor registry the tool must not take
+    halo "FIRMWARE_CS40L26 BUZZ_EFFECTS2_BUZZ_LEVEL $g" > "$v/firmware/cs40l26.wmfw"
+    halo "calib $g" > "$v/firmware/cs40l26-calib.wmfw"
+    for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do echo "WMDR $f $g" > "$v/firmware/$f"; done
+    echo "unused wlan $g" > "$v/firmware/wlanmdsp.mbn"
+    echo "aoc $g" > "$v/firmware/aoc.bin"
+    echo "{\"accel\": \"$g\"}" > "$v/etc/sensors/registry/fictional_accel.json"
+    return
+  fi
   if [[ $dev == kodiak ]]; then
     # BCM4390 B1 Wi-Fi (with _MMW txcap variant the tool must not take),
     # BCM4390B1 Bluetooth patch (plus BTFW_B.hcd not copied), AoC,
@@ -169,6 +180,7 @@ make_vendor "$t/v2" cheetah gen2
 make_vendor "$t/husky" husky gen3
 make_vendor "$t/akita" akita gen5
 make_vendor "$t/kodiak" kodiak gen6
+make_vendor "$t/lynx" lynx gen7
 make_vendor "$t/panther" panther gen4
 
 # Dipper reads local backup copies and keeps the split modem firmware beside
@@ -399,6 +411,29 @@ if run "$t/kodiak" "$t/erofs.img" -d kodiak -o "$o"; then
   pass_since "$n" "kodiak: a run over a cheetah generation stages kodiak's files and registry"
 else
   cat "$t/log"; fail "kodiak: a run over a cheetah generation succeeds"
+fi
+
+o=$t/lynx-reuse n=$failed
+seed "$o"
+if run "$t/lynx" "$t/ext4.img" -d lynx -o "$o"; then
+  [[ ! -e $o/usr/share/omamobile/sensors ]] || fail "lynx: no sensor registry (no AoC driver yet)"
+  [[ $(listed "$o" | tr '\n' ' ') == "cs40l26-calib.wmfw cs40l26-dvl.bin cs40l26-svc.bin cs40l26.bin cs40l26.wmfw " ]] ||
+    fail "lynx: the checksum list names the five haptics files only"
+  [[ $(find "$o/$FW" -type f | wc -l) == 5 ]] || fail "lynx: no cheetah firmware stays"
+  (cd "$o/$FW" && sha256sum --quiet -c "$o/vendor-firmware.sha256") || fail "lynx: the checksums match"
+  grep -qF 'Haptics firmware: cs40l26.wmfw' "$t/log" || fail "lynx: the haptics firmware is reported"
+  grep -qF 'Wi-Fi and Bluetooth: linux-firmware' "$t/log" || fail "lynx: no Broadcom Wi-Fi is expected"
+  pass_since "$n" "lynx: a run over a cheetah generation leaves only lynx's haptics files"
+else
+  cat "$t/log"; fail "lynx: a run over a cheetah generation succeeds"
+fi
+
+o=$t/lynx-wrong n=$failed
+if run "$t/panther" "$t/ext4.img" -d lynx -o "$o"; then
+  fail "lynx: panther's vendor image is refused"
+else
+  grep -qF "vendor partition is for 'panther', not lynx" "$t/log" || { cat "$t/log"; fail "lynx: the refusal names the vendor's device"; }
+  pass_since "$n" "lynx: another device's vendor image is refused"
 fi
 
 o=$t/kodiak-wrong n=$failed
