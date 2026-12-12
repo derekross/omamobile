@@ -343,9 +343,16 @@ refuse "a phone running from slot b (stock there after a system update)" --bootl
 grep -q -- '--reinstall' "$t/out" || fail "says how to confirm a reinstall"
 install --dry-run --reinstall --bootloader-slots-match cloudripper-17.0-15199429 || { cat "$t/out"; fail "a reinstall over Omamobile on slot b passes"; }
 grep -q 'slot b holds Omamobile' "$t/out" || fail "a reinstall says slot b will be replaced"
-# The reinstall rule (2026-11-13): on slot b with --reinstall, the version
-# the phone reports is slot B's own, and no slot is switched
-install --dry-run --reinstall || { cat "$t/out"; fail "a reinstall on slot b needs no --bootloader-slots-match"; }
+# The reinstall rule (2026-11-13, narrowed for #1319): on slot b with --reinstall
+# and slot-successful:b == yes, the version the phone reports is slot B's own,
+# and no slot is switched; without slot-successful:b == yes, it stops as unmeasured
+refuse "a reinstall on slot b without slot-successful:b" --reinstall
+grep -q -- '--bootloader-slots-match cloudripper-17.0-15199429' "$t/out" || fail "unmarked slot b reinstall explains --bootloader-slots-match"
+CURRENT_SLOT=b vars "" "" $'slot-successful:b:no\nslot-unbootable:b:no'
+refuse "a reinstall on slot b with slot-successful:b:no" --reinstall
+grep -q "slot b reads successful 'no'" "$t/out" || fail "slot-successful:b:no reinstall names the flag"
+CURRENT_SLOT=b vars "" "" $'slot-successful:b:yes\nslot-unbootable:b:no'
+install --dry-run --reinstall || { cat "$t/out"; fail "a reinstall on slot b with slot-successful:b:yes needs no --bootloader-slots-match"; }
 grep -q "slot B's bootloader, which the phone already runs; the install switches no slot" "$t/out" || fail "a reinstall says whose bootloader it is"
 refuse "a reinstall with a wrong confirmed version" --reinstall --bootloader-slots-match cloudripper-16.0-9
 CURRENT_SLOT=b vars "" "" $'version-bootloader-a:cloudripper-17.0-1\nversion-bootloader-b:cloudripper-16.0-9'
@@ -657,12 +664,24 @@ PROBE=yes install --dry-run || { cat "$t/out"; fail "a dry run with the caller's
 grep -c 'was not measured' "$t/out" >/dev/null || fail "a dry run says the other slot was not measured"
 tail -1 "$t/out" | grep -c 'Dry run done: nothing was written to the phone, and the other bootloader slot was not checked (the real run checks it first)' >/dev/null ||
   { tail -2 "$t/out"; fail "a dry run's last line repeats that the other slot was not checked"; }
-# A reinstall from slot b passes on slot b's own version (main's rule of
-# 2026-11-13), and the round trip never runs for it, allowed or not
+# A reinstall from slot b passes on slot b's own version only when
+# slot-successful:b is yes (#1319), and the round trip never runs for it
 phone current=b active=b unbootable_b=no
-PROBE=yes install --reinstall || { cat "$t/out"; fail "a reinstall from slot b installs on slot b's own version"; }
+PROBE=yes install --reinstall || { cat "$t/out"; fail "a reinstall from slot b with slot-successful:b:yes installs on slot b's own version"; }
 probe_calls | grep -c -e 'reboot bootloader' -e 'set-active=a' >/dev/null && { probe_calls; fail "a reinstall from slot b runs no part of the round trip"; }
 grep -c "slot B's bootloader, which the phone already runs; the install switches no slot (--reinstall)" "$t/out" >/dev/null || { cat "$t/out"; fail "a reinstall from slot b says whose bootloader it rests on"; }
+phone current=b active=b successful_b=no unbootable_b=no
+PROBE=yes stops "--reinstall from slot b when slot-successful:b is no" "$get" --reinstall
+grep -c "slot b reads successful 'no'" "$t/out" >/dev/null &&
+  grep -c -- "rerun with --bootloader-slots-match $VA" "$t/out" >/dev/null ||
+  { cat "$t/out"; fail "--reinstall from slot b with successful_b=no explains why and names --bootloader-slots-match"; }
+phone current=b active=b successful_b= unbootable_b=no
+PROBE=yes stops "--reinstall from slot b when slot-successful:b is not reported" "$get" --reinstall
+grep -c "slot b reads successful ''" "$t/out" >/dev/null &&
+  grep -c -- "rerun with --bootloader-slots-match $VA" "$t/out" >/dev/null ||
+  { cat "$t/out"; fail "--reinstall from slot b without slot-successful:b stops and names --bootloader-slots-match"; }
+phone current=b active=b successful_b=no unbootable_b=no
+PROBE=yes install --reinstall --bootloader-slots-match "$VA" || { cat "$t/out"; fail "--reinstall from slot b with successful_b=no and --bootloader-slots-match succeeds"; }
 phone
 PROBE=yes stops "--reinstall from slot a with an unmeasured slot" "$get" --reinstall
 grep -c -- "rerun with --bootloader-slots-match $VA. With --reinstall the installer does not switch slots" "$t/out" >/dev/null || { cat "$t/out"; fail "--reinstall refuses the round trip on slot a too"; }

@@ -650,7 +650,10 @@ step_preflight() {
 
 # --- Step 3: the phone, and the unlock steps that are left -------------------
 serial="" vars=""
+# fastboot variable from $vars; slot_flag reads slot-FLAG:SLOT separately
+# because var() splits on the first colon.
 var() { awk -F: -v k="$1" '$1 == k { sub(/^[^:]*:[ ]*/, ""); print; exit }' <<<"$vars"; }
+slot_flag() { sed -nE "s/^slot-$1:$2:[ ]*//p" <<<"$vars" | sed -n 1p; }
 fastboot_serials() { "$FASTBOOT" devices 2>/dev/null | awk '$2 == "fastboot" { print $1 }'; }
 # Stops unless the one phone in Fastboot Mode is the one step 3 looked at.
 # Called before each run of tools/install-phone, which is also handed that
@@ -1001,15 +1004,19 @@ phone_checks() {
 # compares it at the write: a wrong one must stop a locked phone before the
 # unlock steps, not after the unlock has erased it.
 slots_check() {
-  local bl bl_a bl_b said
+  local bl bl_a bl_b said flag_s
   bl=$(var version-bootloader)
-  # The reinstall rule (decided 2026-11-13): on slot B, with the reinstall
-  # confirmed, the version the phone reports is slot B's own, the
-  # bootloader it already starts from, and the install switches no slot.
-  # tools/install-phone applies the same rule at the write. Two per-slot
-  # versions that differ, or a --bootloader-slots-match given anyway, are
-  # still judged below.
-  if [[ $(var current-slot) == b ]] && has_pass --reinstall && ! pass_value --bootloader-slots-match >/dev/null &&
+  flag_s=$(slot_flag successful b)
+  # The reinstall rule (decided 2026-11-13, narrowed for #1319): on slot B,
+  # with the reinstall confirmed and slot-successful:b == yes, slot B has
+  # started a system from its own bootloader, so the version the phone
+  # reports is slot B's own and the install switches no slot. Otherwise
+  # (e.g. after fastboot --set-active=b on a phone that never started slot B)
+  # treat the bootloaders as unmeasured. tools/install-phone applies the same
+  # rule at the write. Two per-slot versions that differ, or a
+  # --bootloader-slots-match given anyway, are still judged below.
+  if [[ $(var current-slot) == b ]] && has_pass --reinstall && [[ $flag_s == yes ]] &&
+    ! pass_value --bootloader-slots-match >/dev/null &&
     ! grep -Ec '^version-bootloader[-_:][ab]:' <<<"$vars" >/dev/null; then
     [[ $said_slots == "$bl" ]] ||
       note "bootloader $bl: slot B's bootloader, which the phone already runs; the install switches no slot"
@@ -1052,6 +1059,24 @@ slots_check() {
     slot_probe_ask "$bl"
     return 0
   fi
+  if [[ $(var current-slot) == b ]] && has_pass --reinstall; then
+    stop_final "The phone keeps two copies of its system (slot A and slot B), each with its own" \
+      "bootloader. This phone only tells the version of the copy in use ($bl), and" \
+      "slot B reads successful '${flag_s:-not reported}' (not 'yes'), so slot B has not been" \
+      "marked as having started a system." \
+      "" \
+      "Without that mark, the installer cannot tell whether slot B's own bootloader" \
+      "is running and matches slot A's (for example after 'fastboot --set-active=b')." \
+      "" \
+      "What you can do safely:" \
+      "- if Android is on slot A and slot B has not run Omamobile, switch back to slot A" \
+      "  ('fastboot --set-active=a' then 'fastboot reboot bootloader') and rerun; or" \
+      "- if slot B already runs Omamobile (an unmarked slot), check 'fastboot getvar" \
+      "  version-bootloader' on each slot while it is current and, if both match, rerun" \
+      "  with '--bootloader-slots-match $bl' (plus '--reinstall', or answer yes again)." \
+      "Don't pass a version that nobody has read from both slots: if the two copies" \
+      "differ, the phone may not start from slot B."
+  fi
   stop_final "The phone keeps two copies of its system (slot A and slot B), each with its own" \
     "bootloader. Omamobile starts from slot B, so slot B's bootloader has to be" \
     "the same version as slot A's, and this phone only tells the version of the copy" \
@@ -1078,8 +1103,8 @@ slot_probe_allowed() {
   local flag_s flag_u
   [[ ${D[BOOTLOADER_SLOT_PROBE]:-no} == yes && $(var current-slot) == a ]] || return 1
   ! has_pass --reinstall || return 1
-  flag_s=$(sed -nE 's/^slot-successful:b:[ ]*//p' <<<"$vars" | sed -n 1p)
-  flag_u=$(sed -nE 's/^slot-unbootable:b:[ ]*//p' <<<"$vars" | sed -n 1p)
+  flag_s=$(slot_flag successful b)
+  flag_u=$(slot_flag unbootable b)
   [[ $flag_u == yes || $flag_s == no ]]
 }
 # The owner's yes to the measurement, asked once a run, of an unlocked phone
