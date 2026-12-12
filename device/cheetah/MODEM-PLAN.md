@@ -3886,7 +3886,8 @@ allows 5G, standalone included, and an answer can change what it does.
 
 ### 8.1 What is known
 
-[V] is what the add-on's author recorded on that phone (a T-Mobile-network
+[V] is what the add-on's author recorded on that phone (kernel
+`7.3.0-rc6-omamobile-g00860bdedea4`; a T-Mobile-network
 eSIM on the modem's second SIM stack, carrier profile `us_tmo`).
 
 - [V] To build its 5G capability answer the modem asks the phone side for a

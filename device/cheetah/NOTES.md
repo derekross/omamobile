@@ -6,8 +6,10 @@ Findings from real hardware, newest first. `BRINGUP-M1.md` is the research map w
 
 From a Pixel 7 Pro running `omamobile-modem-sit` 0.3.55 with a local add-on:
 the built-in eSIM on the modem's second SIM stack (`/dev/umts_ipc1`), a
-T-Mobile-network line, carrier profile `us_tmo`. The kernel release was not
-recorded. This is evidence, not the project's code: the project is to reach
+T-Mobile-network line, carrier profile `us_tmo`. Kernel
+`7.3.0-rc6-omamobile-g00860bdedea4`, read from the phone on 2026-12-12; its kernel
+package had not changed since before these runs. `omamobile-modem` 0.1.29.
+This is evidence, not the project's code: the project is to reach
 the eSIM through slot mapping (#1207, open) instead of the second stack, and
 only the capability-file answerer is ported (`omamobile-modem` 0.1.31, not
 yet run on a phone; MODEM-PLAN section 8).
