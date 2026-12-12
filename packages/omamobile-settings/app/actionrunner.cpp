@@ -16,11 +16,16 @@ void ActionRunner::post(const QString &tool, const QVariantMap &result, int id) 
 
 int ActionRunner::run(const QString &tool, const QStringList &args) {
     static const QRegularExpression word("\\A[a-z0-9]{1,16}\\z");
-    static const QStringList tools = {"display", "charge"};
+    // Ethernet takes addresses (192.168.1.20/24, fd00::1, a comma list of DNS servers, "-" for none); its backend
+    // checks every value again with Python's ipaddress before nmcli sees it.
+    static const QRegularExpression value("\\A[a-zA-Z0-9.:/,-]{1,200}\\z");
+    static const QStringList tools = {"display", "charge", "ethernet"};
     const int id = ++m_next;
     auto fail = [this, &tool, id](const QString &why) { post(tool, {{"error", why}}, id); return id; };
-    if (!tools.contains(tool) || args.size() > 3) return fail("unknown action");
-    for (const auto &a : args) if (!word.match(a).hasMatch()) return fail("bad argument");
+    const bool ethernet = tool == "ethernet";
+    if (!tools.contains(tool) || args.size() > (ethernet ? 5 : 3)) return fail("unknown action");
+    for (int i = 0; i < args.size(); ++i)
+        if (!(ethernet && i >= 2 ? value : word).match(args[i]).hasMatch()) return fail("bad argument");
     auto *p = new QProcess(this);
     // bash would run a startup file named by these
     auto env = QProcessEnvironment::systemEnvironment();
@@ -43,6 +48,8 @@ int ActionRunner::run(const QString &tool, const QStringList &args) {
     });
     p->start();
     p->closeWriteChannel();
-    QTimer::singleShot(20000, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
+    // Ethernet: a change can take two `connection up -w 10` (the change, then the old values put back), each
+    // under nmcli's own 15 s limit in the backend.
+    QTimer::singleShot(tool == "ethernet" ? 40000 : 20000, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
     return id;
 }
