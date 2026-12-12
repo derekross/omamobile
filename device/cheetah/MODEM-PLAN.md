@@ -3874,3 +3874,184 @@ panel goes dark; then M6.4 (20 sleeps through the shell's auto-sleep, the
 modem registered and a ping over `rmnet` after each, no UFS line) and M6.5
 (a day of use with the modem up). Then DEVICES' Suspend cell moves to
 "works".
+
+## 8. The capability file (5G): an answerer of our own (`omamobile-modem` 0.1.31; written 2026-12-12)
+
+Status: **this code has not run on a phone.** The answering program ran on a
+Pixel 7 Pro as an add-on on `omamobile-modem-sit` 0.3.55 (NOTES 2026-12-11);
+the unit, the ordering, the switch and the one-reader checks here are new.
+It is off by default and sets no NR mode. With the default `[network] nr =
+off` it turns 5G on for nobody; with any other value the modem's own mode
+allows 5G, standalone included, and an answer can change what it does.
+
+### 8.1 What is known
+
+[V] is what the add-on's author recorded on that phone (a T-Mobile-network
+eSIM on the modem's second SIM stack, carrier profile `us_tmo`).
+
+- [V] To build its 5G capability answer the modem asks the phone side for a
+  per-operator file by directory number and name, in blocks of a size it
+  states, on `/dev/oem_ipc1` (MODEM-SIT-RESEARCH section 7). The files are
+  Google's `firmware/uecapconfig/*.binarypb`. The phone had the 89 files of
+  the factory image whose modem firmware it runs.
+- [V] With no answer it goes on with a capability answer that lists no band
+  combination. On standalone 5G the phone registers and every data set-up
+  fails (status 36 after 15 to 19 s). As a second carrier under LTE the
+  network adds no 5G carrier, and the LTE bearer stopped carrying data too.
+- [V] The modem reads the file's two per-carrier lists the first time it
+  builds the answer in a boot, and not again, whether or not that worked: 5G
+  switched on without an answerer carries no data until a reboot.
+- [V] It fetches its files within seconds of taking its carrier profile,
+  long before 5G is switched on, with `nr = off` too. In two cold starts they
+  were handed over 29 s after boot.
+- [V] That phone had `[network] carrier_manifest` set. When or whether the
+  modem asks without one is not recorded.
+- [V] The answerer can open the channel before the modem has started: it
+  waits. Every other message on the channel was read and left unanswered
+  while 5G carried data through the soaks of NOTES 2026-12-11.
+- #1189 found the same cause independently, and answers with Google's
+  `shared_modem_platform`.
+- [I] A service started later in a boot, but before 5G is used in it, would
+  do: not tried.
+- [I] Sleep with this service running: not tested, and not reported for the
+  add-on.
+
+### 8.2 The design
+
+- **Switch.** `omamobile-modem-uecap.service` runs only with
+  `/etc/omamobile/modem-uecap-enable` (the owner's) and files under
+  `/usr/lib/omamobile-vendor/modem/root/vendor/firmware/uecapconfig`, which
+  `tools/extract-vendor-chroot -p modem` copies for the 7 Pro when the image
+  has them. No other device's modem profile gets them.
+- **Package.** `omamobile-modem`: the files are in its chroot image, the
+  channel appears with its drivers, and the answerer must not depend on the
+  phone daemon, which may be later, absent or stopped.
+- **Order.** The add-on's unit started at boot, ordered before
+  `omamobile-sitd`, and waited for the channel to appear. Here the modem unit
+  wants it, `After=omamobile-modem.service` (ready once CPIF's ports exist,
+  before the CP is powered on) and `Before=omamobile-sitd.service`. [I] So it
+  listens before the modem can first ask, both for a modem with 5G on at
+  boot and before 5G is first used.
+- **Nothing of the modem's depends on it.** `Wants=` only; it opens one
+  character device and reads one directory; a failure is a log line and the
+  unit stopped (no `Restart=`). The add-on's unit had `Restart=on-failure`.
+- **One reader.** A lock, `/run/omamobile-modem-uecap/oem_ipc1.lock`, and a
+  refusal when another process has the channel open: an `ExecCondition=` run
+  outside the unit's sandbox. (The program looks again after it opens the
+  channel; that sees other processes only in a run by hand.)
+  #1189's daemon serves the same channel: **one or the other, never both.**
+  That check can't see a program that opens the channel later, so whichever
+  of the two changes lands second has to exclude the other (for one: the
+  modem profile leaves `shared_modem_platform` unstarted while
+  `modem-uecap-enable` exists).
+- **Privacy.** The journal has a request's directory number, sizes and
+  result, never a name, and the answer's length only in 64 KiB steps: the
+  files are public, so either would give away the SIM's home network.
+  `--keep` (off; `/etc/default/omamobile-modem-uecap`) records whole messages
+  to a root-only file.
+
+### 8.3 Runbook: this head on a phone (gated, attended, on the charger)
+
+A Pixel 7 Pro whose stack is on by default and registered, with `[network]
+nr = off`. The human is at the phone and approves every reboot. Never restart
+the modem or its daemons in place. If an answerer of your own already runs on
+the phone, disable it and reboot first. `<backup>` is the newest off-repo NV
+backup.
+
+**U0, read-only (risk: none).**
+
+```sh
+tools/phone-ssh 'uname -r; pacman -Q omamobile-modem omamobile-modem-sit'
+tools/nv-backup --check <backup>
+tools/phone-ssh 'omamobile-sit status'                      # keep private
+tools/phone-ssh 'grep -hE "^(nr|carrier_manifest)[ =]" /etc/omamobile/modem-sit.conf'
+tools/phone-ssh 'ls -l /proc/[0-9]*/fd 2>/dev/null | grep -c oem_ipc1'
+tools/phone-ssh 'dmesg | grep -cE "ufshcd_err_handler|I/O error"'
+```
+
+Expect: registered with data; the NV partitions as backed up; `nr = off` or
+no `nr` line; no descriptor on `oem_ipc1` (count 0). Note whether
+`carrier_manifest` is set, without pasting its value. Stop: anything else.
+
+**U1, the files and the package (risk: low; no modem restart).** Extract from
+the factory image of the build already on the phone, and compare:
+
+```sh
+tools/extract-vendor-chroot -p modem -o ~/android/vendor-chroot-work/modem <factory zip>
+tools/phone-ssh 'cat /usr/lib/omamobile-vendor/modem/SOURCE'
+cat ~/android/vendor-chroot-work/modem/SOURCE
+```
+
+Expect: the two lines identical. Stop: anything else. Only then:
+
+```sh
+tar -C ~/android/vendor-chroot-work/modem/root/vendor/firmware -cf - uecapconfig |
+  tools/phone-ssh 'd=/usr/lib/omamobile-vendor/modem/root/vendor/firmware
+    tar -C $d -xf - --no-same-owner && chmod -R go+rX,go-w $d/uecapconfig'
+tools/phone-install-package packages/omamobile-modem
+tools/phone-ssh 'systemctl --failed --no-pager'
+```
+
+Expect: the package's `test/all` passes; no new failed unit. Rollback: remove
+the `uecapconfig` directory and reinstall the package U0 named.
+
+**U2, switch on and reboot (risk: medium: first boot of this head; ask).**
+
+```sh
+tools/phone-ssh 'touch /etc/omamobile/modem-uecap-enable'
+tools/phone-ssh 'systemctl reboot'       # only after the human says so
+```
+
+Expect: the phone back on USB, at the lock screen. Stop: it isn't back in
+five minutes; don't send commands, the human looks at it. Rollback: as below.
+
+**U3, read-only after the boot (risk: none).**
+
+```sh
+tools/phone-ssh 'uname -r; systemctl show -p ActiveState,Result,ExecMainStatus omamobile-modem-uecap'
+tools/phone-ssh 'journalctl -b --no-pager -o short-monotonic -u omamobile-modem -u omamobile-modem-uecap -u omamobile-sitd' # keep private
+tools/phone-ssh 'omamobile-sit status'                      # keep private
+tools/phone-ssh 'dmesg | grep -cE "ufshcd_err_handler|I/O error"'
+tools/nv-backup --check <backup>
+tools/phone-smoke
+```
+
+Expect: the unit active; `listening on /dev/oem_ipc1; <n> file(s) to hand
+out` with the image's file count, logged before `omamobile-sitd`'s first line
+of its own; `request for a file, directory 3, ...: sent` within about a
+minute of the boot; no name in the unit's lines. Pass: all that, and
+registration, data, IMS, an SMS and a call as at U0, no new UFS line, the NV
+partitions unchanged. Stop, and roll back: the unit failed; the modem not
+ONLINE; anything worse than U0; or, with `carrier_manifest` set, no request
+in five minutes. Without it, no request is a finding to record.
+
+**U4, sleep (risk: medium).** Close every SSH session
+(`omamobile-sleepd` doesn't sleep while one is open), let the screen go off
+and leave the phone an hour; then:
+
+```sh
+tools/phone-ssh 'journalctl -b -k --no-pager | grep -cE "PM: suspend (entry|exit)"'
+tools/phone-ssh 'systemctl is-active omamobile-modem-uecap; omamobile-sit status'   # keep private
+tools/phone-ssh 'dmesg | grep -cE "ufshcd_err_handler|I/O error"'
+```
+
+Expect: a count above 0 (it slept), the unit `active`, the phone registered
+with data, no new UFS line. Stop: no wake (the human holds Power), or the
+registration lost and not back. Rollback: as below.
+
+**Rollback at any step:** `tools/phone-ssh 'rm
+/etc/omamobile/modem-uecap-enable'`, then, when the human says so, reboot.
+
+**5G itself is not a step here.** This change sets no NR mode, and `main` has
+no setting for NR mode 1 (#1190's `nr = nsa` would be one). The order that
+worked with the add-on, for when there is one: up on LTE with data; NR mode 1
+(SET_NR_MODE, `0x0748`); then, with the eSIM on the second stack as that
+phone had it, SET_PREFERRED_DATA_MODEM (`0x0740`), whose first send in a boot
+goes unanswered. "5G in use" is an NR carrier (technology 21) in
+IND_PHYSICAL_CHANNEL_CONFIG (`0x0742`) during a transfer bound to the
+cellular interface, not the name in the status bar. A boot in which 5G was
+used with no `sent` line is repaired only by a reboot.
+
+### 8.4 Results
+
+None yet for this head.

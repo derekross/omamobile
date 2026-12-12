@@ -10,6 +10,8 @@ post_install() {
   echo "  link, and is-enabled reads 'disabled' for one). device/cheetah/MODEM-PLAN.md M4.6."
   echo "  The NV overlay (the modem's own NV writes kept on userdata) is off until"
   echo "  /etc/omamobile/modem-nv-overlay-enable exists: MODEM-PLAN \"NV overlay\"."
+  echo "  The answerer for the modem's capability files is off until"
+  echo "  /etc/omamobile/modem-uecap-enable exists: MODEM-PLAN \"The capability file\"."
   udevadm control --reload 2>/dev/null || true
 }
 post_upgrade() {

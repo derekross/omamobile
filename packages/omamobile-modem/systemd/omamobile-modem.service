@@ -31,11 +31,16 @@
 # allowed NV writes after the CP is off, and the timer pulled in here
 # captures them every 30 minutes; both do nothing without
 # /etc/omamobile/modem-nv-overlay-enable.
+#
+# The capability files (MODEM-PLAN "The capability file"): the answerer
+# wanted here runs only with /etc/omamobile/modem-uecap-enable and the
+# files in the image, and nothing about the modem depends on it.
 [Unit]
 Description=Omamobile modem (S5300: rfsd and cbd on RAM copies of NV)
 Requires=omamobile-modem-inhibit.service
 After=omamobile-modem-inhibit.service systemd-modules-load.service omamobile-aoc.service omamobile-audio.service
 Wants=omamobile-modem-nv-overlay.timer
+Wants=omamobile-modem-uecap.service
 ConditionPathExists=/usr/lib/omamobile-vendor/modem/root
 ConditionPathExists=/etc/omamobile/modem-nv.sha256
 ConditionPathExists=/var/lib/omamobile-vendor/modem/props.conf

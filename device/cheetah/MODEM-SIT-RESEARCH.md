@@ -55,7 +55,7 @@ channels) and the channel names in
 | `/dev/umts_ipc1` | 246 (`FMT_1`) | IPC_FMT | SIT, SIM slot 1 (eSIM) / RIL socket 1 |
 | `/dev/umts_boot0` | 241 | IPC_BOOT | cbd boot; libsitril's `ModemControl` uses it for CP status |
 | `/dev/umts_rfs0` | 41 | IPC_RAW | rfsd (NV file service) |
-| `/dev/oem_ipc0..7` | 129-136 | IPC_FMT | `libsit_oem` (protobuf OEM channel), not needed |
+| `/dev/oem_ipc0..7` | 129-136 | IPC_FMT | protobuf OEM channels, not SIT. `oem_ipc1` carries the modem's requests for its capability files (section 7); the others are not needed |
 | `rmnet0..rmnet29` (netdevs) | 181-210 | packet | data calls (section 4) |
 | `umts_router`, `umts_dm0`, `umts_loopback`, `umts_rcs*`, `umts_wfc*` | | | not needed |
 
@@ -406,6 +406,71 @@ still enforced behind its allow-list, and `tools/sit-sim` now speaks the
    never send it without a plan.
 6. The indication filter bits in SET_IND_CMD_FILTER (only for power saving
    later).
+
+---
+
+## 7. The capability-file channel (`/dev/oem_ipc1`; not SIT)
+
+Added 2026-12-12 (MODEM-PLAN section 8, `omamobile-modem-uecapd`). Every
+message on this channel is one protocol-buffers envelope, without the SIT
+header of section 1.3. The modem asks on it for the file it builds its 5G
+capability answer from.
+
+How this is known: an answerer written for one Pixel 7 Pro's traffic
+exchanged these messages with its modem (NOTES 2026-12-11). Its author
+records the sources as what the phone accepted and the behaviour of the
+stock phone software, with no vendor code. How the stock service's own
+reply layout was observed is not recorded.
+
+The envelope:
+
+| Field | Type | Meaning |
+|---|---|---|
+| 1 | varint | 1 request, 2 response, 3 indication |
+| 2 | fixed32 | the message number: 12 is the capability file |
+| 3 | fixed32, optional | a token |
+| 4 | varint | in a response, the result: 0 success, 3 bad request, 5 failed |
+| the message number | bytes | the message itself |
+
+**The read request** (modem to phone, `12 { 1 { ... } }`):
+
+| Field in `12.1` | Type | Meaning | Confidence |
+|---|---|---|---|
+| 1 | varint | the most bytes wanted | high: read from the modem |
+| 2 | varint | the block size | high |
+| 3 | varint | a directory number; 3 is the capability directory | high for 3 |
+| 4 | bytes | the file's name | high |
+
+**The answer** (phone to modem, `12 { 2 { ... } }`, one message per block,
+0.04 s apart):
+
+| Field | Type | Meaning | Confidence |
+|---|---|---|---|
+| envelope 1, 2 | | 2, 12 | high: the modem took the file |
+| envelope 3 | fixed32 | the request's token, one higher for each further block | high |
+| envelope 4 | varint | 0 | high |
+| `12.2.1` | varint | the block's offset in the file | high |
+| `12.2.2` | bytes | the block | high |
+| `12.2.3` | varint | the file result: 0 | high |
+| `12.2.4` | varint | 1 on the last block, else 0 | high |
+
+**Refusals** are one such message with no data, offset 0 and the last flag
+0, carrying the request's token only when it had one. Whether the modem was
+ever sent one on a phone is not recorded: **medium**.
+
+| Request | Result, file result |
+|---|---|
+| no name, a directory outside 1 to 4, or a block size of 0 or above 65536 | 3, 3 |
+| directory 1, 2 or 4; a name that is not a plain file name; no such file, or one over 4 MiB | 5, 2 |
+
+A file that is there but empty gets no message at all.
+
+**Left alone** (read, never answered): responses and indications, every
+message number but 12, a message 12 without a read request in it, and
+anything that does not decode. The answerer's names for the other message
+numbers, used only in its log: 5 modem statistics, 6 extended log, 7
+property, 8 log text, 9 file, 10 temperature, 11 test, 13 events. They are
+**low** confidence: how they are known is not recorded.
 
 ---
 

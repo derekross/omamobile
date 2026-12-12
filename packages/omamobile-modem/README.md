@@ -70,3 +70,59 @@ the start script alike. It is skipped only when all three hold:
 `omamobile-modem-sleep-policy check` prints the answer and its reason (exit 0
 for yes); the journal of `omamobile-modem` and `omamobile-modem-inhibit` has
 the same line from each boot.
+
+# The capability files (5G)
+
+The modem asks the phone side for a file that lists the band combinations it
+may offer a 5G network. Without an answer 5G carries no data.
+`omamobile-modem-uecapd` (unit `omamobile-modem-uecap.service`) answers from
+the files of the owner's own factory image. It is off by default, is for the
+Pixel 7 Pro only and sets no NR mode.
+
+**With `[network] nr` set to anything but `off` in `modem-sit.conf`,** the
+modem's own NR mode allows 5G, standalone included: answering it can then
+change how the phone behaves on 5G. Standalone 5G has not been tried with an
+answer.
+
+It runs only when both are there:
+
+- `/etc/omamobile/modem-uecap-enable`, which the owner creates;
+- `/usr/lib/omamobile-vendor/modem/root/vendor/firmware/uecapconfig` with the
+  files in it, copied by `tools/extract-vendor-chroot -p modem` when the
+  image has them. A phone set up before 0.1.31 has none: extract again
+  (MODEM-PLAN 8.3, U1).
+
+Turn it on with `sudo touch /etc/omamobile/modem-uecap-enable` and reboot: it
+has to be listening before 5G is first used in a boot. Remove the file and
+reboot to turn it off. It never stops, starts or restarts the modem, and a
+failure leaves it stopped with a line in its journal.
+
+One program per channel: it takes a lock in `/run/omamobile-modem-uecap/`,
+and the unit is skipped when another process has `/dev/oem_ipc1` open. Don't
+run it beside any other program that serves the modem's side channels.
+
+The journal gives each request as a directory number, sizes in round steps
+and a result, never a file name or its exact length: either can give away the
+SIM's home network.
+
+For a fuller look, record what the modem sends. Put
+
+```
+UECAPD_OPTIONS=--keep /run/omamobile-modem-uecap/record.bin
+```
+
+in `/etc/default/omamobile-modem-uecap` and reboot, so the requests of the
+boot are in it. Then:
+
+```sh
+sudo /usr/lib/omamobile-vendor/omamobile-modem-uecapd --all \
+  --replay /run/omamobile-modem-uecap/record.bin \
+  /usr/lib/omamobile-vendor/modem/root/vendor/firmware/uecapconfig
+```
+
+A recording holds whole messages, names included, is readable by root only,
+stops at 4 MB and goes when the unit stops: keep it on the phone and never
+attach it to an issue.
+
+The plan, the runbook and what has run on a phone: MODEM-PLAN "The capability
+file". The messages: MODEM-SIT-RESEARCH section 7.
