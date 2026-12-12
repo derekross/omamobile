@@ -171,6 +171,18 @@ grep -qx 'Before=bluetooth.service' "$tmp/root/usr/lib/systemd/system/omamobile-
   || fail "the address is set before bluetoothd starts"
 [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-boot-success.service") == ../omamobile-boot-success.service ]] \
   || fail "the boot-success unit is enabled by a vendor wants link"
+# USB after a replug, as on the Pixel 7 and 7 Pro: the same script and unit,
+# started at boot, with i2c-tools for its register access
+cmp -s bin/omamobile-usb-rescue ../omamobile-device-cheetah/bin/omamobile-usb-rescue \
+  || fail "omamobile-usb-rescue drifted from the cheetah package"
+cmp -s vendor/systemd/system/omamobile-usb-rescue.service \
+  ../omamobile-device-cheetah/vendor/systemd/system/omamobile-usb-rescue.service \
+  || fail "the usb-rescue unit drifted from the cheetah package"
+[[ -x $tmp/root/usr/bin/omamobile-usb-rescue ]] || fail "omamobile-usb-rescue is executable"
+[[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-usb-rescue.service") == ../omamobile-usb-rescue.service ]] \
+  || fail "omamobile-usb-rescue starts at boot"
+grep -q 'i2c-tools' PKGBUILD || fail "omamobile-usb-rescue needs i2c-tools"
+pass "omamobile-usb-rescue and its unit match the cheetah package and start at boot"
 for absent in usr/bin/omamobile-wifi-start usr/bin/omamobile-charge-guard \
               usr/bin/omamobile-camera-start; do
   [[ ! -e $tmp/root/$absent ]] || fail "install includes $absent"

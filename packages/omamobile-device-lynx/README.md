@@ -1,6 +1,6 @@
 # omamobile-device-lynx
 
-Omamobile's first userspace package for the Google Pixel 7a (codename lynx, Tensor G2 / gs201). It hides the Android partitions from desktop tools, holds the USB address, and gives pacman the same `[omamobile]` repository as the Pixel 7 Pro. It marks the booted slot successful after each boot, and gives the Bluetooth controller the phone's address when it appears. It sets the charger's policy, and does not drive the radio or a camera.
+Omamobile's first userspace package for the Google Pixel 7a (codename lynx, Tensor G2 / gs201). It hides the Android partitions from desktop tools, holds the USB address and brings USB back after a replug, and gives pacman the same `[omamobile]` repository as the Pixel 7 Pro. It marks the booted slot successful after each boot, and gives the Bluetooth controller the phone's address when it appears. It sets the charger's policy, and does not drive the radio or a camera.
 
 | Path | Installs to | What it does |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ Omamobile's first userspace package for the Google Pixel 7a (codename lynx, Tens
 | `bin/omamobile-lynx-display-start` | `/usr/bin` | Allows the S6E3FC5 panel's DSI commands only when the bootloader names it, restores the saved brightness and then loads `gs_decon` |
 | `vendor/systemd/system/omamobile-lynx-display.service` | `/usr/lib/systemd/system` | Runs the display start once per boot, before `display-manager.service` |
 | `vendor/modprobe.d/omamobile-display.conf` | `/usr/lib/modprobe.d` | Keeps `gs_decon` out of autoload so it probes after the gate |
+| `bin/omamobile-usb-rescue`, `vendor/systemd/system/omamobile-usb-rescue.service` | `/usr/bin`, `/usr/lib/systemd/system` (enabled for `multi-user.target`) | Brings USB back after a replug: the MAX77759 opens its USB2 data switch on unplug, and with no Type-C driver nothing closes it. While VBUS is valid, puts the switch back to 0x09 on the chip's I2C bus (USI13, which the board file enables). Reads two registers and writes that one; stands aside once a Type-C driver owns the chip. Same script and unit as the Pixel 7 Pro package; needs `i2c-tools` |
 | `vendor/modprobe.d/omamobile-max77759.conf` | `/usr/lib/modprobe.d` | Keeps `tcpci_maxim` (it would take over the USB-C port used for SSH), `gpio_max77759` and `nvmem_max77759` from loading; the gauge, the MFD core and the charger load at boot. Without the board file's `pmic@66` node nothing of the PMIC binds |
 | `vendor/modprobe.d/omamobile-charger.conf` | `/usr/lib/modprobe.d` | The charger's policy, the same as the Pixel 7's: a 500 mA input without a Type-C source (`default_ilim_ua`; without it the upstream driver turns charging off at probe), and stock's temperature bands from the gauge (`temp_guard`); the gauge loads first. Lynx's stock bands have the same outer limits |
 | `device.conf` | `/usr/share/omamobile/device.conf` | The descriptor, the same bytes as `device/lynx/device.conf` |
