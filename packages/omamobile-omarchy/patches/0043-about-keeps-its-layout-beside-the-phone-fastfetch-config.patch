@@ -1,0 +1,30 @@
+# About: Omarchy's layout, beside omamobile's phone fastfetch config.
+# omamobile-omarchy ships /etc/xdg/fastfetch/config.jsonc, a narrow layout
+# for fastfetch in a portrait terminal, and fastfetch reads that directory
+# ahead of Omarchy's /etc/fastfetch. About takes any config it finds ahead
+# of Omarchy's for the user's own, and then gives up its logo, sizing and
+# sheen. It now passes over omamobile's directory, so About renders as
+# before (patch 0030 still picks its layout by terminal size), and a config
+# in ~/.config/fastfetch is still the user's and wins.
+#
+# Against Omarchy 4.5.0 (4.5.0-3), after 0030.
+diff --git i/bin/omarchy-launch-about w/bin/omarchy-launch-about
+--- i/bin/omarchy-launch-about
++++ w/bin/omarchy-launch-about
+@@ -11,6 +11,7 @@
+ LOGO_FILE="$HOME/.config/omarchy/branding/about.txt"
+ FIT_FILE="$HOME/.local/state/omarchy/windows/about.fit"
+ OMARCHY_FASTFETCH_DIR=/etc/fastfetch
++OMAMOBILE_FASTFETCH_DIR=/etc/xdg/fastfetch
+ # Without a runtime directory there is nowhere private to put the translated
+ # copy, so the untranslated config runs as it is.
+ ABOUT_CONFIG=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/omarchy/about-fastfetch.jsonc}
+@@ -50,6 +51,8 @@
+   while IFS= read -r directory; do
+     listed=true
+     directory=${directory% (\*)}
++    # Omamobile's phone terminal config, not the user's: About keeps Omarchy's.
++    [[ ${directory%/} == "$OMAMOBILE_FASTFETCH_DIR" ]] && continue
+     [[ ${directory%/} == "$OMARCHY_FASTFETCH_DIR" ]] && return 1
+     [[ -f ${directory%/}/config.jsonc ]] && return 0
+   done < <(fastfetch --list-config-paths 2>/dev/null)

@@ -345,6 +345,7 @@ def real_package(t):
         ok(rc == 0, "real4.5: the series applies to a second root (%s)" % out.strip().splitlines()[-1])
         show_logo(t, root45, centred=True)
         about_layout(t, root45, tools=os.path.join(root45, "usr/bin"))
+        about_phone_config(t, root45, tools=os.path.join(root45, "usr/bin"))
         # The glance under qmltestrunner, on the family phones run
         lock_glance_run(root45, ex, "real4.5")
         return
@@ -953,6 +954,50 @@ while (( $# )); do echo "$1 $2:$(logo_options "$1" "$2")"; shift 2; done"""
         drawn, rc = rendered(rows, cols)
         ok(drawn == want and rc == 0, "0030: About in a %dx%d terminal draws %s, and a key closes it (%r, exit %s)"
            % (rows, cols, what, drawn, rc))
+
+
+def about_phone_config(t, root, tools=None):
+    """Patch 0043: About passes over omamobile's fastfetch config. A stand-in
+    fastfetch lists omamobile's directory (with a config in it) ahead of
+    Omarchy's, as fastfetch lists /etc/xdg/fastfetch/ then /etc/fastfetch/
+    (*). About still measures its own layout, room "118 56 57" as in 0030,
+    where a config the user put in that same spot takes it over. The
+    directory is a temporary one standing in for /etc/xdg/fastfetch, which a
+    test can't write to."""
+    launcher = os.path.join(root, "usr/bin/omarchy-launch-about")
+    stub = os.path.join(t, "about-0043-bin")
+    os.makedirs(stub)
+    xdg = os.path.join(t, "about-0043-xdg/fastfetch")
+    other = os.path.join(t, "about-0043-other/fastfetch")
+    for d in (xdg, other):
+        os.makedirs(d)
+        open(os.path.join(d, "config.jsonc"), "w").close()
+    with open(os.path.join(stub, "fastfetch"), "w") as f:
+        f.write('#!/bin/bash\n[[ $* == "--list-config-paths" ]] && { printf "%s/\\n/etc/fastfetch/ (*)\\n" "$LISTED"; exit 0; }\n'
+                '[[ $* == "--logo none" ]] && { for i in $(seq 27); do printf "%054d\\n" "$i"; done; echo; }\nexit 0\n')
+    with open(os.path.join(stub, "hyprctl"), "w") as f:
+        f.write("#!/bin/bash\necho '[]'\n")
+    for name in ("fastfetch", "hyprctl"):
+        os.chmod(os.path.join(stub, name), 0o755)
+    h = os.path.join(t, "about-0043-home")
+    os.makedirs(os.path.join(h, ".config/omarchy/branding"))
+    with open(os.path.join(h, ".config/omarchy/branding/about.txt"), "w", encoding="utf-8") as f:
+        f.write(("█" * 54 + "\n") * 26)
+    body = r"""source <(sed '/^if \[\[ \${1:-} == "--render" \]\]; then$/,$d' "$1"); OMAMOBILE_FASTFETCH_DIR=$2
+echo "room:$(layout_room)"
+"""
+
+    def room(listed):
+        env = {"PATH": stub + (":" + tools if tools else "") + ":/usr/bin:/bin", "HOME": h, "TERM": "xterm",
+               "LISTED": listed}
+        out = subprocess.run(["bash", "-c", body, "bash", launcher, xdg], env=env, capture_output=True,
+                             text=True, timeout=20).stdout
+        return dict(l.split(":", 1) for l in out.splitlines() if ":" in l).get("room")
+
+    got = room(xdg)
+    ok(got == "118 56 57", "0043: About passes over omamobile's fastfetch config: room 118 56 57 (%s)" % got)
+    got = room(other)
+    ok(got == "", "0043: a config of the user's in that spot is still theirs: no room (%r)" % got)
 
 
 # Omarchy 4.0.6's notification texts (headline, body) and what a phone shows
