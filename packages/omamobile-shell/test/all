@@ -107,10 +107,12 @@ python3 -c 'import json; assert {"id": "omamobile.back"} in json.load(open("prof
   || fail "the phone profile enables the back gesture"
 grep -c 'add_plugin omamobile.back' bin/omamobile-setup-user >/dev/null || fail "existing users get the back gesture"
 grep -c "google,zumapro-tegu' >/dev/null && scale='8 \\\\/ 3'" bin/omamobile-setup-user >/dev/null || fail "the 9a's scale is 8/3"
-# the seeded line stays valid Lua for both scales
-for sc in 3 '8 \/ 3'; do
+grep -cF "samsung,gta7litewifi' >/dev/null && { scale=1.25; tablet=1; }" bin/omamobile-setup-user >/dev/null || fail "the Galaxy Tab A7 Lite's scale is 1.25"
+grep -cF 's/^local omarchy_gdk_scale = 2$/local omarchy_gdk_scale = 1/' bin/omamobile-setup-user >/dev/null || fail "the Galaxy Tab A7 Lite's GDK scale is 1"
+# the seeded line stays valid Lua for every scale
+for sc in 3 '8 \/ 3' 1.25; do
   t=$(printf 'local omarchy_monitor_scale = 2\n' | sed "s/^local omarchy_monitor_scale = .*/local omarchy_monitor_scale = $sc/")
-  [[ $t == 'local omarchy_monitor_scale = 3' || $t == 'local omarchy_monitor_scale = 8 / 3' ]] || fail "the seeded scale line ($t)"
+  [[ $t == 'local omarchy_monitor_scale = 3' || $t == 'local omarchy_monitor_scale = 8 / 3' || $t == 'local omarchy_monitor_scale = 1.25' ]] || fail "the seeded scale line ($t)"
 done
 grep -c 'Quickshell.execDetached(BackModel.ESCAPE_ARGV)' "$b" >/dev/null || fail "back sends Escape through BackModel"
 grep -c 'WlrLayershell.namespace: "omamobile-back"' "$b" >/dev/null || fail "back strips' namespace"
