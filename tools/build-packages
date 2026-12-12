@@ -59,6 +59,9 @@
 # effect), and only after `packages/linux-omamobile/stage --verify` confirms
 # the staged build is a kernel-<date> tag on the published omamobile branch.
 #
+# omamobile-dozed freezes apps in the background, so it is built only when
+# named too, until it has run overnight as a package on a phone (#1025).
+#
 # A device package that ships boot files (its install reads
 # OMAMOBILE_BOOT_FILES) refuses to build without its boot-files/; before it
 # is built here, tools/stage-boot-files --check must find them matching this
@@ -79,7 +82,8 @@ SLOW=(mesa hyprland libcamera)
 # on-device llama.cpp runtime (#1221, #1222) are opt-in: named only, and
 # so is omamobile-device-gta7litewifi (Samsung Galaxy Tab A7 Lite Wi-Fi),
 # whose kernel is outside linux-omamobile too.
-NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 qrtr pd-mapper rmtfs tqftpserv hexagonrpc omamobile-device-r8q omamobile-llama omamobile-ai omamobile-device-gta7litewifi)
+# omamobile-dozed is opt-in too: named only.
+NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 qrtr pd-mapper rmtfs tqftpserv hexagonrpc omamobile-device-r8q omamobile-llama omamobile-ai omamobile-device-gta7litewifi omamobile-dozed)
 repo=out/repo/aarch64
 # Exit 3 means exactly "built and signed everything but the skipped device
 # packages", which <repo>/../.skipped then lists: any other exit with 3 (a
