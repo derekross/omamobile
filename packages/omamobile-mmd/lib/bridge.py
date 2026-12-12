@@ -190,6 +190,13 @@ class Bridge:
             self.create_bearer(d)
         if self.bearer:
             self.x.set(self.bearer, mm.BEARER, Connected=d['data'])
+            if not d['data']:
+                self._bearer_ip4 = False
+            elif not getattr(self, '_bearer_ip4', False):
+                ip4 = self._ip4_config()
+                if ip4:
+                    self.x.set(self.bearer, mm.BEARER, Ip4Config=ip4)
+                    self._bearer_ip4 = True
         for name in d['interfaces']:
             if not self.x.has(self.modem, name):
                 self.x.add_interface(self.modem, name, self.interface_props(name, d))
@@ -288,11 +295,38 @@ class Bridge:
     def create_bearer(self, d):
         self.bearer = self.path('Bearer')
         apn, ip_type = self.apn_settings()
-        self.x.add(self.bearer, {mm.BEARER: dict(
+        bearer = dict(
             Interface='rmnet0', Connected=d['data'], IpTimeout=20, BearerType=mm.BEARER_DEFAULT,
             ProfileId=-1, Properties={'apn': GLib.Variant('s', apn),
-                                      'ip-type': GLib.Variant('u', IP_TYPES.get(ip_type, mm.IP_V4V6))})},
-            self.handle_bearer)
+                                      'ip-type': GLib.Variant('u', IP_TYPES.get(ip_type, mm.IP_V4V6))})
+        ip4 = self._ip4_config() if d['data'] else None
+        bearer['Ip4Config'] = ip4 or {}   # always present so x.set can fill it later
+        if ip4:
+            self._bearer_ip4 = True
+        self.x.add(self.bearer, {mm.BEARER: bearer}, self.handle_bearer)
+
+    def _ip4_config(self):
+        # mmd is sandboxed (PrivateNetwork=yes, RestrictAddressFamilies=AF_UNIX),
+        # so it cannot read the rmnet link itself. omamobile-modem-sit's
+        # data_network (main namespace) publishes the bearer's IPv4 + carrier
+        # DNS to this file while the bearer is up; exposing it as the MM
+        # bearer's Ip4Config lets mmsd-tng run an MMS content retrieve, which
+        # it refuses (dropping the inbound MMS) when the bearer has no IP
+        # config. Returns None until the file is present.
+        import json
+        try:
+            with open('/run/omamobile-sit/bearer-ip4.json') as fh:
+                info = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        if not info.get('address'):
+            return None
+        ip4 = {'method': GLib.Variant('u', 2),  # MM_BEARER_IP_METHOD_STATIC
+               'address': GLib.Variant('s', info['address']),
+               'prefix': GLib.Variant('u', int(info.get('prefix', 32)))}
+        for i, server in enumerate(info.get('dns', [])[:3], 1):
+            ip4['dns%d' % i] = GLib.Variant('s', server)
+        return ip4
 
     # ---- calls ----------------------------------------------------------------
 

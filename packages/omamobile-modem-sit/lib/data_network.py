@@ -46,6 +46,10 @@ from data_call import RESPONSE
 
 RESOLVER = Path('/etc/resolv.conf')
 INTERFACE = paths.RUN / 'data-interface'
+# Published while the bearer is up for omamobile-mmd (which is sandboxed
+# with PrivateNetwork=yes and cannot read the rmnet link itself) to expose
+# as the MM bearer's Ip4Config; mode 0600 (umask 0o077), removed on teardown.
+BEARER_IP4 = paths.RUN / 'bearer-ip4.json'
 # rmnet0-rmnet7 are tried; CPIF creates 30, a phone uses a handful.
 CANDIDATES = 8
 
@@ -418,6 +422,10 @@ def main():
     try:
         dev = find_device(address, data[2], stopped=lambda: stopping)
         addressed = True
+        try:
+            BEARER_IP4.write_text(json.dumps({'address': address, 'prefix': 32, 'dns': dns}))
+        except OSError:
+            pass
         resolver = resolver_for(dns, dev)
         if roaming_blocked():
             run('ip', 'route', 'del', 'default', 'dev', dev, 'metric', '700')
@@ -491,6 +499,7 @@ def main():
         # Stopped while probing: find_device has put the candidate back.
         pass
     finally:
+        BEARER_IP4.unlink(missing_ok=True)
         if sleeps:
             sleeps.close()
         if resolver:
