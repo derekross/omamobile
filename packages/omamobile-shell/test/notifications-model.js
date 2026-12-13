@@ -157,8 +157,12 @@ test("parse reads Omarchy 4.5's live.json and history.json, newest first", () =>
   assert.deepStrictEqual(rows.map((r) => r.key), ["nlive", "nnew", "ncode", "nold"])
   assert.strictEqual(rows[0].timestamp, 1760000300500, "ts in seconds, as milliseconds")
   const [one] = M.parse(store45([], [closed45({})]))
-  assert.deepStrictEqual(one, { key: "nmgx1a2b3", file: "nmgx1a2b3", app: "Signal", summary: "Ana", body: "See you soon & bye",
-                                glyph: "", execArgv: "[\"omarchy-launch-wifi\"]", urgency: 1, timestamp: 1760000000123 })
+  assert.deepStrictEqual(one, {
+    key: "nmgx1a2b3", file: "nmgx1a2b3", app: "Signal", desktopEntry: "signal-desktop",
+    summary: "Ana", body: "See you soon & bye", glyph: "", execArgv: "[\"omarchy-launch-wifi\"]",
+    execActions: "", actions: [], live: false, inlineReply: false, replyPlaceholder: "",
+    urgency: 1, timestamp: 1760000000123
+  })
   assert.deepStrictEqual(M.tapArgv(one), ["omarchy-launch-wifi"])
 })
 
@@ -194,6 +198,186 @@ test("4.0: shown lists every file name for Clear all too", () => {
   const raw = Array.from({ length: 11 }, (_, i) => file({ timestamp: 100 + i, id: i })).join("\n")
   assert.strictEqual(M.shown(raw, {}, 0).files.length, 11)
   assert.strictEqual(M.shown(raw, {}, 0).files[0], "110-10.json")
+  assert.strictEqual(M.shown(raw, {}, 0, 15000, 50).entries.length, 11, "explicit limit overrides LIMIT")
+})
+
+test("live actions, exec actions and inline reply metadata", () => {
+  const execJson = JSON.stringify([
+    { label: "Open", argv: ["omarchy-launch-wifi"] },
+    { label: "Bad", argv: ["-rf"] },
+    { label: "   ", argv: ["echo", "x"] },
+    { label: "View", argv: ["loupe", "/tmp/a.png"] }
+  ])
+  const liveRow = row45({
+    key: "nlive1",
+    ts: 1760000500,
+    execActions: execJson,
+    actions: [
+      { id: "default", text: "Open" },
+      { id: "mark-read", text: "Mark read" },
+      { id: "settings", text: "Settings" },
+      { id: "inline-reply", text: "Write a reply..." }
+    ]
+  })
+  const historyRow = closed45({
+    key: "nhist1",
+    ts: 1760000400,
+    execActions: execJson,
+    actions: [{ id: "mark-read", text: "Mark read" }],
+    inlineReply: true,
+    replyPlaceholder: "Should not appear"
+  })
+  const [live, hist] = M.parse(store45([liveRow], [historyRow]))
+  assert.strictEqual(live.live, true)
+  assert.strictEqual(live.inlineReply, true)
+  assert.strictEqual(live.replyPlaceholder, "Write a reply...")
+  assert.deepStrictEqual(M.rowActions(live), [
+    { id: "exec-0", label: "Open", kind: "exec", argv: ["omarchy-launch-wifi"] },
+    { id: "exec-3", label: "View", kind: "exec", argv: ["loupe", "/tmp/a.png"] },
+    { id: "mark-read", label: "Mark read", kind: "sender", argv: null }
+  ])
+  assert.strictEqual(hist.live, false)
+  assert.strictEqual(hist.inlineReply, false, "history rows never offer inline reply")
+  assert.strictEqual(hist.replyPlaceholder, "")
+  assert.deepStrictEqual(M.rowActions(hist).map((a) => a.kind), ["exec", "exec"], "history rows drop sender actions")
+})
+
+test("appGroupKey normalizes appName/app, desktopEntry and summary fallbacks", () => {
+  assert.strictEqual(M.appGroupKey({ appName: "  Signal  " }), "app:signal")
+  assert.strictEqual(M.appGroupKey({ app: "signal", desktopEntry: "org.signal.Signal" }), "app:signal")
+  assert.strictEqual(M.appGroupKey({ app: "", desktopEntry: "org.gnome.Calendar.desktop" }), "desktop:org.gnome.calendar")
+  assert.strictEqual(M.appGroupKey({ app: "", desktopEntry: "", summary: "Battery Low" }), "summary:battery low")
+  assert.strictEqual(M.appGroupKey({ key: "k9", app: "", desktopEntry: "", summary: "" }), "item:k9")
+})
+
+test("groupNotifications collapses multi-item apps newest-first and expands with a header", () => {
+  const items = [
+    { key: "s1", file: "s1", app: "Signal", summary: "Ana", body: "first", timestamp: 1000 },
+    { key: "m1", file: "m1", app: "Mail", summary: "Receipt", body: "order", timestamp: 2000 },
+    { key: "s2", file: "s2", app: "signal", summary: "Ana", body: "second", timestamp: 3000 },
+    { key: "s3", file: "s3", app: "Signal", summary: "Ben", body: "third", timestamp: 4000 },
+    { key: "c1", file: "c1", app: "", desktopEntry: "org.gnome.Calendar.desktop", summary: "Standup", body: "10:00", timestamp: 2500 }
+  ]
+
+  const collapsed = M.groupNotifications(items, {})
+  assert.deepStrictEqual(collapsed.map((r) => r.rowKey), ["s3", "c1", "m1"], "groups ordered newest-first")
+  assert.strictEqual(collapsed[0].rowKind, "group-summary")
+  assert.strictEqual(collapsed[0].groupKey, "app:signal")
+  assert.strictEqual(collapsed[0].groupCount, 3)
+  assert.strictEqual(collapsed[0].extraCount, 2)
+  assert.strictEqual(collapsed[0].extraLabel, "+2 more")
+  assert.deepStrictEqual(collapsed[0].groupIds, ["s3", "s2", "s1"])
+  assert.deepStrictEqual(collapsed[0].groupFiles, ["s3", "s2", "s1"])
+  assert.strictEqual(collapsed[1].rowKind, "item")
+  assert.strictEqual(collapsed[1].groupCount, 1)
+  assert.strictEqual(collapsed[1].extraCount, 0)
+  assert.strictEqual(collapsed[2].rowKind, "item")
+
+  const expanded = M.groupNotifications(items, { "app:signal": true })
+  assert.deepStrictEqual(expanded.map((r) => r.rowKey), ["group-header:app:signal", "s3", "s2", "s1", "c1", "m1"])
+  assert.strictEqual(expanded[0].rowKind, "group-header")
+  assert.strictEqual(expanded[0].groupCount, 3)
+  assert.deepStrictEqual(expanded[0].groupIds, ["s3", "s2", "s1"])
+  assert.strictEqual(expanded[1].rowKind, "item")
+  assert.strictEqual(expanded[1].inExpandedGroup, true)
+  assert.strictEqual(expanded[2].rowKey, "s2")
+  assert.strictEqual(expanded[3].rowKey, "s1")
+  assert.strictEqual(expanded[4].inExpandedGroup, false)
+
+  // Expanded groups also accept an Array or Set.
+  assert.deepStrictEqual(
+    M.groupNotifications(items, ["app:signal"]).map((r) => r.rowKey),
+    ["group-header:app:signal", "s3", "s2", "s1", "c1", "m1"]
+  )
+  assert.deepStrictEqual(
+    M.groupNotifications(items, new Set(["app:signal"])).map((r) => r.rowKey),
+    ["group-header:app:signal", "s3", "s2", "s1", "c1", "m1"]
+  )
+
+  // withoutKeys clears an entire group.
+  assert.deepStrictEqual(M.withoutKeys(items, collapsed[0].groupIds).map((r) => r.key), ["m1", "c1"])
+})
+
+test("diffKeyedList and syncListModel update in place without delegate churn", () => {
+  // Fake QML ListModel recording every structural and property mutation.
+  function fakeListModel() {
+    const rows = []
+    const log = []
+    return {
+      rows,
+      log,
+      get count() { return rows.length },
+      get(i) { return rows[i] },
+      insert(i, obj) { log.push(["insert", i, obj.rowKey]); rows.splice(i, 0, Object.assign({}, obj)) },
+      remove(i, n) { log.push(["remove", i, rows[i].rowKey]); rows.splice(i, n || 1) },
+      move(from, to, n) {
+        log.push(["move", from, to, rows[from].rowKey])
+        const moved = rows.splice(from, n || 1)
+        rows.splice(to, 0, ...moved)
+      },
+      setProperty(i, prop, val) { log.push(["set", i, prop, val]); rows[i][prop] = val }
+    }
+  }
+
+  // Direct diffKeyedList checks: insert, remove, reorder, duplicates.
+  const insOps = M.diffKeyedList(["k2", "k1"], ["k3", "k2", "k1"])
+  assert.deepStrictEqual(insOps.filter((o) => o.op !== "update"), [{ op: "insert", index: 0, key: "k3" }])
+
+  const remOps = M.diffKeyedList(["k3", "k2", "k1"], ["k3", "k1"])
+  assert.deepStrictEqual(remOps.filter((o) => o.op !== "update"), [{ op: "remove", index: 1, key: "k2" }])
+
+  const movOps = M.diffKeyedList(["k1", "k2", "k3"], ["k3", "k1", "k2"])
+  assert.deepStrictEqual(movOps.filter((o) => o.op !== "update"), [{ op: "move", from: 2, to: 0, key: "k3" }])
+
+  const dupOps = M.diffKeyedList(["a", "a", "b"], ["b", "a"])
+  assert.deepStrictEqual(dupOps.filter((o) => o.op !== "update"), [
+    { op: "remove", index: 1, key: "a" },
+    { op: "move", from: 1, to: 0, key: "b" }
+  ])
+
+  // Stateful syncListModel: initial fill, arrival at head, in-place update, expand, collapse, remove.
+  const model = fakeListModel()
+  const base = [
+    { key: "s2", file: "s2", app: "Signal", summary: "Ana", body: "hello", timestamp: 2000 },
+    { key: "s1", file: "s1", app: "Signal", summary: "Ana", body: "older", timestamp: 1000 },
+    { key: "m1", file: "m1", app: "Mail", summary: "Bill", body: "due", timestamp: 1500 }
+  ]
+  M.syncListModel(model, M.groupNotifications(base, {}))
+  assert.deepStrictEqual(model.rows.map((r) => r.rowKey), ["s2", "m1"])
+  assert.strictEqual(model.rows[0].extraLabel, "+1 more")
+
+  // New notification arrives at head for another app: surviving rows never removed/reinserted.
+  model.log.length = 0
+  const withNew = [{ key: "c1", file: "c1", app: "Clock", summary: "Timer", body: "done", timestamp: 3000 }].concat(base)
+  M.syncListModel(model, M.groupNotifications(withNew, {}))
+  assert.deepStrictEqual(model.rows.map((r) => r.rowKey), ["c1", "s2", "m1"])
+  assert.deepStrictEqual(model.log, [["insert", 0, "c1"]], "only the new row is inserted; zero churn on surviving rows")
+
+  // In-place update (body text changes) uses setProperty alone.
+  model.log.length = 0
+  const edited = withNew.map((n) => n.key === "m1" ? Object.assign({}, n, { body: "paid" }) : n)
+  M.syncListModel(model, M.groupNotifications(edited, {}))
+  assert.deepStrictEqual(model.log, [["set", 2, "body", "paid"]])
+
+  // Expand Signal group: inserts header + s1, updates s2 in-place without removing s2, c1 or m1!
+  model.log.length = 0
+  M.syncListModel(model, M.groupNotifications(edited, { "app:signal": true }))
+  assert.deepStrictEqual(model.rows.map((r) => r.rowKey), ["c1", "group-header:app:signal", "s2", "s1", "m1"])
+  const expandStruct = model.log.filter((e) => e[0] !== "set")
+  assert.deepStrictEqual(expandStruct, [
+    ["insert", 1, "group-header:app:signal"],
+    ["insert", 3, "s1"]
+  ])
+
+  // Collapse Signal group: removes header + s1 only, s2 stays alive!
+  model.log.length = 0
+  M.syncListModel(model, M.groupNotifications(edited, {}))
+  assert.deepStrictEqual(model.rows.map((r) => r.rowKey), ["c1", "s2", "m1"])
+  const collapseStruct = model.log.filter((e) => e[0] !== "set")
+  assert.deepStrictEqual(collapseStruct, [
+    ["remove", 3, "s1"],
+    ["remove", 1, "group-header:app:signal"]
+  ])
 })
 
 let failed = 0

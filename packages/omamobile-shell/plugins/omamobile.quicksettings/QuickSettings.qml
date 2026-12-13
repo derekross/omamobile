@@ -68,8 +68,9 @@ Item {
       Qt.callLater(root.dismiss)
       return
     }
-    wifiPicker.close()
-    bluetoothPanelItem.close()
+    closePanel(wifiLoader)
+    closePanel(bluetoothLoader)
+    closePanel(recordLoader)
     if (editing) finishEditing()
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
@@ -132,6 +133,10 @@ Item {
   function close() {
     if (editing) finishEditing()
     confirmClear = false
+    replyKey = ""
+    replyInputFocused = false
+    expandedGroups = ({})
+    syncShadeModel()
     opened = false
   }
 
@@ -154,8 +159,8 @@ Item {
       torch: torch.available ? torch.enabled : null,
       brightness: brightness.available ? brightness.percent : null,
       volume: audio.available ? Math.round(audio.volume * 100) : null,
-      wifiPanel: wifiPicker.opened,
-      bluetoothPanel: bluetoothPanelItem.opened,
+      wifiPanel: !!wifiLoader.item && wifiLoader.item.opened,
+      bluetoothPanel: !!bluetoothLoader.item && bluetoothLoader.item.opened,
       notifications: notifications.length,
       media: media.player ? { app: MediaModel.appName(media.player), title: String(media.player.trackTitle || ""),
                               playing: MediaModel.playing(media.player) } : null
@@ -194,11 +199,28 @@ Item {
   function openBluetooth() {
     if (!bluetooth.available) return "unavailable"
     openBluetoothPanel()
-    return bluetoothPanelItem.snapshot()
+    return bluetoothPanel()
   }
 
   function bluetoothPanel() {
-    return bluetoothPanelItem.snapshot()
+    if (bluetoothLoader.item) return bluetoothLoader.item.snapshot()
+    return JSON.stringify({
+      opened: false,
+      adapter: bluetooth.adapter ? bluetooth.adapter.name : null,
+      enabled: bluetooth.enabled,
+      discovering: !!bluetooth.adapter && bluetooth.adapter.discovering,
+      visible: !!bluetooth.adapter && bluetooth.adapter.discoverable,
+      pairable: !!bluetooth.adapter && bluetooth.adapter.pairable,
+      helper: "stopped",
+      paired: [],
+      available: [],
+      unnamed: 0,
+      showUnnamed: false,
+      action: null,
+      failure: null,
+      sheet: "",
+      pairing: { phase: "idle", address: "", request: null }
+    })
   }
 
   // `shell call omamobile.quicksettings openWifi ''`: the same as the tile's
@@ -206,11 +228,27 @@ Item {
   function openWifi() {
     if (!wifi.available) return "unavailable"
     openWifiPanel()
-    return wifiPicker.snapshot()
+    return wifiPanel()
   }
 
   function wifiPanel() {
-    return wifiPicker.snapshot()
+    if (wifiLoader.item) return wifiLoader.item.snapshot()
+    var rows = WifiModel.buildRows(wifi.device && wifi.device.networks ? wifi.device.networks.values : [],
+                                   WifiSecurityType.Open, WifiSecurityType.Owe)
+    return JSON.stringify({
+      opened: false,
+      device: wifi.device ? wifi.device.name : null,
+      enabled: wifi.enabled,
+      connected: rows.connected ? rows.connected.ssid : null,
+      available: rows.available.map(function(row) {
+        return { ssid: row.ssid, signal: row.signal, secured: row.secured, known: row.known }
+      }),
+      savedOutOfRange: [],
+      action: null,
+      failure: null,
+      sheet: "",
+      listAtEnd: false
+    })
   }
 
   // `shell call omamobile.quicksettings toggleTile <name>`: the same
@@ -578,7 +616,8 @@ Item {
       probeLater.restart()
     }
     function start(audio) {
-      recordPanelItem.close()
+      root.recordAudio = audio
+      root.closePanel(recordLoader)
       root.setOptimistic("screen-record", true)
       root.dismiss()
       Quickshell.execDetached(["sh", root.scriptPath("tile-action.sh"), "screen-record", "on", audio])
@@ -704,33 +743,56 @@ Item {
     root.dismiss()
   }
 
-  // One page at a time.
-  function openPage(page) {
-    if (page !== "wifi") wifiPicker.close()
-    if (page !== "bluetooth") bluetoothPanelItem.close()
-    if (page !== "record") recordPanelItem.close()
-    if (page === "wifi") wifiPicker.open()
-    else if (page === "bluetooth") bluetoothPanelItem.open()
-    else if (page === "record") recordPanelItem.open()
+  // Last chosen recording audio source, preserved across on-demand panel unloads.
+  property string recordAudio: "mic"
+
+  function closePanel(loader) {
+    if (!loader) return
+    if (loader.item && typeof loader.item.close === "function") loader.item.close()
+    if (typeof loader.release === "function") loader.release()
   }
 
-  RecordPanel {
-    id: recordPanelItem
-    onBackRequested: root.backToSheet(recordPanelItem)
-    onStartRequested: function(audio) { screenRecord.start(audio) }
+  // One page at a time.
+  function openPage(page) {
+    if (page !== "wifi") closePanel(wifiLoader)
+    if (page !== "bluetooth") closePanel(bluetoothLoader)
+    if (page !== "record") closePanel(recordLoader)
+    if (page === "wifi") wifiLoader.load().open()
+    else if (page === "bluetooth") bluetoothLoader.load().open()
+    else if (page === "record") recordLoader.load().open()
+  }
+
+  OnDemandLoader {
+    id: recordLoader
+    keepAlive: (!!item && item.busy) || screenRecord.enabled
+    sourceComponent: Component {
+      RecordPanel {
+        audio: root.recordAudio
+        onAudioChanged: root.recordAudio = audio
+        onBackRequested: root.backToSheet(recordLoader)
+        onStartRequested: function(audio) { screenRecord.start(audio) }
+        onOpenedChanged: if (!opened) recordLoader.release()
+      }
+    }
   }
 
   // A page's back glyph: close it and bring the sheet back.
-  function backToSheet(page) {
-    page.close()
+  function backToSheet(loader) {
+    closePanel(loader)
     var summoned = root.shell && typeof root.shell.summon === "function" && root.shell.summon(root.pluginId, "{}")
     if (!summoned) root.open("{}")
   }
 
-  WifiPanel {
-    id: wifiPicker
-    device: wifi.device
-    onBackRequested: root.backToSheet(wifiPicker)
+  OnDemandLoader {
+    id: wifiLoader
+    keepAlive: !!item && item.busy
+    sourceComponent: Component {
+      WifiPanel {
+        device: wifi.device
+        onBackRequested: root.backToSheet(wifiLoader)
+        onOpenedChanged: if (!opened) wifiLoader.release()
+      }
+    }
   }
 
   // ---------------------------------------------------------------- Bluetooth
@@ -773,13 +835,19 @@ Item {
   }
 
   // The panel behind the Bluetooth tile's chevron or a long-press; its own
-  // window, like the Wi-Fi picker.
-  BluetoothPanel {
-    id: bluetoothPanelItem
-    adapter: bluetooth.adapter
-    powerPending: bluetooth.pending
-    onBackRequested: root.backToSheet(bluetoothPanelItem)
-    onPowerToggleRequested: bluetooth.toggle()
+  // window, loaded on demand like the Wi-Fi picker.
+  OnDemandLoader {
+    id: bluetoothLoader
+    keepAlive: !!item && item.busy
+    sourceComponent: Component {
+      BluetoothPanel {
+        adapter: bluetooth.adapter
+        powerPending: bluetooth.pending
+        onBackRequested: root.backToSheet(bluetoothLoader)
+        onPowerToggleRequested: bluetooth.toggle()
+        onOpenedChanged: if (!opened) bluetoothLoader.release()
+      }
+    }
   }
 
   Timer {
@@ -848,9 +916,73 @@ Item {
   property var notifications: []
   // The forget name of every notification the last read found.
   property var notificationFiles: []
+  // Expanded multi-notification app groups (groupKey -> true).
+  property var expandedGroups: ({})
+  // Key of the live notification whose inline reply field is open, and whether
+  // its TextInput currently holds active focus (drops layer to Top for OSK).
+  property string replyKey: ""
+  property bool replyInputFocused: false
   property double nowMs: Date.now()
   property double seenStamp: 0
   property double seenWritten: 0
+
+  ListModel { id: shadeModel }
+
+  function syncShadeModel() {
+    var counts = {}
+    var replyStillLive = false
+    for (var i = 0; i < notifications.length; i++) {
+      var n = notifications[i]
+      if (!n) continue
+      var gKey = NotificationsModel.appGroupKey(n)
+      counts[gKey] = (counts[gKey] || 0) + 1
+      if (replyKey !== "" && n.key === replyKey && n.live && n.inlineReply)
+        replyStillLive = true
+    }
+    var pruned = {}
+    var changedGroups = false
+    for (var k in expandedGroups) {
+      if (!expandedGroups.hasOwnProperty(k)) continue
+      if (expandedGroups[k] === true && counts[k] > 1) pruned[k] = true
+      else changedGroups = true
+    }
+    if (changedGroups) expandedGroups = pruned
+    if (replyKey !== "" && !replyStillLive) {
+      replyKey = ""
+      replyInputFocused = false
+    }
+    var rows = NotificationsModel.groupNotifications(notifications, expandedGroups)
+    NotificationsModel.syncListModel(shadeModel, rows)
+  }
+
+  function toggleNotificationGroup(groupKey) {
+    var key = String(groupKey || "")
+    if (!key) return
+    var next = Object.assign({}, expandedGroups)
+    if (next[key]) delete next[key]
+    else next[key] = true
+    expandedGroups = next
+    syncShadeModel()
+  }
+
+  function openReply(key) {
+    replyKey = String(key || "")
+  }
+
+  function closeReply(key) {
+    if (!key || replyKey === String(key)) {
+      replyKey = ""
+      replyInputFocused = false
+    }
+  }
+
+  function setReplyFocus(key, focused) {
+    if (focused) {
+      replyInputFocused = true
+    } else if (!key || replyKey === String(key) || replyKey === "") {
+      replyInputFocused = false
+    }
+  }
 
   function refreshNotifications() {
     nowMs = Date.now()
@@ -870,16 +1002,76 @@ Item {
   property var forgetQueue: []
 
   function forgetNotification(entry) {
-    if (!entry || !entry.key || !entry.file) return false
+    var key = String(entry && entry.key || "")
+    var file = String(entry && entry.file || "")
+    if (!key || !file) return false
     var marks = Object.assign({}, hiddenNotifications)
-    marks[entry.key] = Date.now()
+    marks[key] = Date.now()
     hiddenNotifications = marks
-    forgetQueue = forgetQueue.concat([entry.file])
+    forgetQueue = forgetQueue.concat([file])
+    if (replyKey === key) {
+      replyKey = ""
+      replyInputFocused = false
+    }
     // Later, not now: the row asking is a delegate of this list.
     Qt.callLater(function() {
-      root.notifications = NotificationsModel.without(root.notifications, entry.key)
+      root.notifications = NotificationsModel.without(root.notifications, key)
+      root.syncShadeModel()
       root.runForget()
     })
+    return true
+  }
+
+  function forgetNotificationGroup(groupKey, groupIds, groupFiles) {
+    var ids = Array.isArray(groupIds) ? groupIds.map(String).filter(function(id) { return !!id }) : []
+    var files = Array.isArray(groupFiles) ? groupFiles.map(String).filter(function(f) { return !!f }) : []
+    if (ids.length === 0) return false
+    var now = Date.now()
+    var marks = Object.assign({}, hiddenNotifications)
+    for (var i = 0; i < ids.length; i++) marks[ids[i]] = now
+    hiddenNotifications = marks
+    if (files.length > 0) forgetQueue = forgetQueue.concat(files)
+    if (groupKey && expandedGroups[groupKey]) {
+      var nextGroups = Object.assign({}, expandedGroups)
+      delete nextGroups[groupKey]
+      expandedGroups = nextGroups
+    }
+    if (replyKey !== "" && ids.indexOf(replyKey) >= 0) {
+      replyKey = ""
+      replyInputFocused = false
+    }
+    Qt.callLater(function() {
+      root.notifications = NotificationsModel.withoutKeys(root.notifications, ids)
+      root.syncShadeModel()
+      root.runForget()
+    })
+    return true
+  }
+
+  function invokeNotificationAction(entry, action) {
+    if (!action) return false
+    var key = String(entry && entry.key || "")
+    if (action.kind === "exec" && Array.isArray(action.argv) && action.argv.length > 0) {
+      root.dismiss()
+      Quickshell.execDetached(action.argv)
+      return true
+    }
+    if (action.kind === "sender" && action.id && key) {
+      Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "invokeKeyAction", key, String(action.id)])
+      notificationsLater.restart()
+      return true
+    }
+    return false
+  }
+
+  function sendNotificationReply(entry, text) {
+    var key = String(entry && entry.key || "")
+    var body = String(text || "").trim()
+    if (!key || !body) return false
+    Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "sendReply", key, body])
+    replyKey = ""
+    replyInputFocused = false
+    notificationsLater.restart()
     return true
   }
 
@@ -909,13 +1101,13 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        var view = NotificationsModel.shown(text, root.hiddenNotifications, Date.now())
+        var view = NotificationsModel.shown(text, root.hiddenNotifications, Date.now(), undefined, 50)
         root.hiddenNotifications = view.hidden
         root.notificationFiles = view.files
-        // Only a change replaces the rows: a new list rebuilds every row, and
-        // one being swiped would be dropped from under the finger.
-        if (JSON.stringify(view.entries) !== JSON.stringify(root.notifications))
+        if (JSON.stringify(view.entries) !== JSON.stringify(root.notifications)) {
           root.notifications = view.entries
+          root.syncShadeModel()
+        }
         var newest = NotificationsModel.newest(root.notifications)
         if (root.opened && newest > root.seenStamp) {
           root.seenStamp = newest
@@ -970,6 +1162,10 @@ Item {
 
   function clearAllNotifications() {
     notifications = []
+    expandedGroups = ({})
+    replyKey = ""
+    replyInputFocused = false
+    syncShadeModel()
     if (clearProc.running) return
     clearProc.command = ["sh", "-c",
       "if [ -e \"$2/history.json\" ]; then shell=$1; shift 2; qs ipc -p \"$shell\" call notifications dismissAll; "
@@ -1453,9 +1649,9 @@ Item {
     visible: root.opened || root.reveal > 0
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
-    exclusionMode: ExclusionMode.Ignore
+    exclusionMode: root.replyInputFocused ? ExclusionMode.Normal : ExclusionMode.Ignore
     WlrLayershell.namespace: "omamobile-quicksettings"
-    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.layer: root.replyInputFocused ? WlrLayer.Top : WlrLayer.Overlay
     WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
     Rectangle {
@@ -1486,7 +1682,7 @@ Item {
       padding: root.pad
 
       focus: root.opened
-      Keys.onEscapePressed: root.editing ? root.finishEditing() : root.dismiss()
+      Keys.onEscapePressed: root.replyKey !== "" ? root.closeReply("") : root.editing ? root.finishEditing() : root.dismiss()
 
       // Swallow taps inside the sheet so they don't reach the scrim, and turn
       // an upward swipe anywhere on it into a dismiss. Tiles take their taps
@@ -1645,10 +1841,11 @@ Item {
             readonly property real tileWidth: (width - columnSpacing * (columns - 1)) / columns
 
             Repeater {
-              model: root.quickTiles
+              model: root.quickTiles.length
               delegate: BoundTile {
+                required property int index
                 host: root
-                tileId: modelData
+                tileId: root.quickTiles[index] || ""
                 width: quickGrid.tileWidth
               }
             }
@@ -1666,9 +1863,12 @@ Item {
             highlightRangeMode: ListView.StrictlyEnforceRange
             boundsBehavior: Flickable.StopAtBounds
             clip: true
-            model: root.tilePages
+            model: root.tilePages.length
 
             delegate: Item {
+              id: pageItem
+              required property int index
+              readonly property var pageTiles: root.tilePages[index] || []
               width: pager.width
               height: pager.height
 
@@ -1681,17 +1881,18 @@ Item {
                 readonly property real tileWidth: (width - columnSpacing * (columns - 1)) / columns
 
                 Repeater {
-                  model: modelData
+                  model: pageItem.pageTiles.length
                   delegate: BoundTile {
+                    required property int index
                     host: root
-                    tileId: modelData
+                    tileId: pageItem.pageTiles[index] || ""
                     width: pageGrid.tileWidth
                   }
                 }
               }
 
               Text {
-                visible: modelData.length === 0
+                visible: pageItem.pageTiles.length === 0
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
                 text: "No tiles. Tap 󰏫 to add some."
@@ -1873,8 +2074,10 @@ Item {
                 columns: root.editColumns
 
                 Repeater {
-                  model: root.spareTiles
+                  model: root.spareTiles.length
                   delegate: Item {
+                    required property int index
+                    readonly property string spareId: root.spareTiles[index] || ""
                     width: spareGrid.width / root.editColumns
                     height: root.editTileHeight + root.gap
 
@@ -1882,8 +2085,8 @@ Item {
                       x: root.gap / 2
                       width: parent.width - root.gap
                       height: root.editTileHeight
-                      icon: root.backends[modelData] ? root.backends[modelData].icon : ""
-                      label: TilesModel.label(modelData)
+                      icon: root.backends[parent.spareId] ? root.backends[parent.spareId].icon : ""
+                      label: TilesModel.label(parent.spareId)
                       adding: true
                       opacity: spareTouch.pressed ? 0.7 : 1
                     }
@@ -1892,7 +2095,7 @@ Item {
                       id: spareTouch
                       anchors.fill: parent
                       cursorShape: Qt.PointingHandCursor
-                      onClicked: root.addTile(modelData)
+                      onClicked: root.addTile(parent.spareId)
                     }
                   }
                 }
@@ -1986,7 +2189,7 @@ Item {
       readonly property real insets: shade.contentTopInset + shade.contentBottomInset
       readonly property real listHeight: root.notifications.length > 0 ? shadeList.contentHeight : shadeEmpty.implicitHeight
       // The media card and the gap under it, when a player is up.
-      readonly property real mediaRoom: mediaCard.visible ? mediaCard.height + shadeColumn.spacing : 0
+      readonly property real mediaRoom: mediaCardLoader.visible ? mediaCardLoader.height + shadeColumn.spacing : 0
       readonly property real natural: insets + mediaRoom + shadeHeader.height + shadeColumn.spacing + listHeight
 
       visible: !root.editing && root.reveal > 0 && room >= insets + mediaRoom + shadeHeader.height
@@ -2013,14 +2216,23 @@ Item {
         spacing: Style.spacing.md
 
         // ---------- What is playing, above the notifications
-        MediaCard {
-          id: mediaCard
-          objectName: "mediaCard"
+        OnDemandLoader {
+          id: mediaCardLoader
+          requested: !!mediaSource.player && (root.opened || root.reveal > 0)
+          keepAlive: !!mediaSource.player
           width: parent.width
-          height: implicitHeight
-          player: mediaSource.player
-          foreground: root.foreground
-          onOpened: root.openMediaApp(mediaSource.player)
+          height: item && item.visible ? item.implicitHeight : 0
+          visible: !!item && item.visible
+          sourceComponent: Component {
+            MediaCard {
+              objectName: "mediaCard"
+              width: mediaCardLoader.width
+              height: implicitHeight
+              player: mediaSource.player
+              foreground: root.foreground
+              onOpened: root.openMediaApp(mediaSource.player)
+            }
+          }
         }
 
         Item {
@@ -2083,10 +2295,10 @@ Item {
             spacing: Style.spacing.xs
 
             Repeater {
-              model: root.notifications
+              model: shadeModel
               delegate: NotificationRow {
                 host: root
-                entry: modelData
+                entry: model
                 width: shadeRows.width
                 swipeEnabled: !shadeList.moving
               }

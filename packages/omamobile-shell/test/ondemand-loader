@@ -1,0 +1,20 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# OnDemandLoader.qml lifecycle under real Qt bindings in qmltestrunner:
+# lazy construction on first request, reuse within grace period, unload after
+# grace, and keepAlive blocking teardown until released. Exits 77 without
+# qmltestrunner.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugin=$here/../plugins/omamobile.quicksettings
+runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner || command -v /usr/lib64/qt6/bin/qmltestrunner || command -v qmltestrunner || true)
+[[ -n $runner ]] || { echo "ondemand-loader: no qmltestrunner" >&2; exit 77; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/quicksettings"
+cp "$plugin/OnDemandLoader.qml" "$work/quicksettings/"
+cp "$here/ondemand-loader.qml" "$work/tst_ondemand_loader.qml"
+
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+exec "$runner" -input "$work/tst_ondemand_loader.qml"

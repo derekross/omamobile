@@ -941,7 +941,24 @@ if [[ $rc == 77 ]]; then
 elif [[ $rc != 0 ]]; then
   printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "the shade under touch (test/shade-touch)"
 else
-  pass "the shade under touch: a swipe forgets one, a short one springs back, a tap taps, a drag scrolls"
+  pass "the shade under touch: a swipe forgets one, a short one springs back, a tap taps, a drag scrolls, groups expand/collapse/clear, actions and inline reply"
+fi
+# Heavy sub-panels load on demand and unload after a reuse grace period, while
+# keepAlive blocks teardown during active async work; inline reply drops the
+# quick-settings layer to Top so the on-screen keyboard appears above the shade.
+grep -c 'WlrLayershell.layer: root.replyInputFocused ? WlrLayer.Top : WlrLayer.Overlay' plugins/omamobile.quicksettings/QuickSettings.qml >/dev/null \
+  || fail "quick settings drops layer to Top while inline reply input has focus"
+grep -c 'NotificationsModel.syncListModel(shadeModel,' plugins/omamobile.quicksettings/QuickSettings.qml >/dev/null \
+  || fail "the shade updates its keyed ListModel incrementally"
+[[ $(grep -c 'OnDemandLoader {' plugins/omamobile.quicksettings/QuickSettings.qml) -ge 4 ]] \
+  || fail "sub-panels and media card load on demand through OnDemandLoader"
+rc=0; out=$(bash test/ondemand-loader 2>&1) || rc=$?
+if [[ $rc == 77 ]]; then
+  pass "on-demand panel loader # SKIP no qmltestrunner"
+elif [[ $rc != 0 ]]; then
+  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "on-demand panel loader (test/ondemand-loader)"
+else
+  pass "on-demand panel loader: lazy load, reuse within grace, unload after grace, keepAlive blocks teardown"
 fi
 # The notification viewport keeps its settled height during sheet motion.
 rc=0

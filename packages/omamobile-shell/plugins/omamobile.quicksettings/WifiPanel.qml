@@ -35,6 +35,7 @@ Item {
   property bool opened: false
   property var device: null
   property color foreground: Commons.Color.popups.text
+  readonly property bool busy: root.opened || root.reveal > 0 || root.actionKind !== "" || root.sheet !== "" || pskConnect.running || forgetProc.running
 
   // The back glyph: the owner closes this and brings quick settings back.
   signal backRequested()

@@ -46,6 +46,7 @@ Item {
   property var adapter: null
   property bool powerPending: false
   property color foreground: Commons.Color.popups.text
+  readonly property bool busy: opened || reveal > 0 || actionKind !== "" || activeSheet !== "" || pairing.phase !== "idle" || agent.running || visibleRemaining > 0 || owesDiscoveryStop
 
   // The back glyph: the owner closes this and brings quick settings back.
   signal backRequested()

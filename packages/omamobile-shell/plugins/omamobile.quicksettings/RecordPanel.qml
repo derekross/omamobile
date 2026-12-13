@@ -17,6 +17,7 @@ Item {
   property color foreground: Commons.Color.popups.text
   // "system" | "mic" | "none"; the last choice is kept for the next time.
   property string audio: "mic"
+  readonly property bool busy: opened || reveal > 0
 
   // The back glyph: the owner closes this and brings quick settings back.
   signal backRequested()
