@@ -2653,3 +2653,18 @@ Notes: <free text>
 - **Sahara MEMORY_DEBUG resets are not the trigger.** `omamobile-r8q-modem-efs.service` logged 14 `target resetting` events this boot (07:56:50, 07:56:55, 13:05:55, 14:15:36, 14:17:06, 14:48:15, 15:55:12, 16:18:35 and others), each a mode=2 HELLO, a dump of `m9kefs1`/`m9kefs2` (2097152 B) and a RESET. None coincided with the WDS tests at 16:27:17 and 16:27:29. `/run/omamobile/sdx55-efs/` holds `m9kefs1`, `m9kefs2`, `table.json` and a 51-byte `crash-reasons.txt` header with zero crash-keyword hits; those dumps are that phone's NV and are never committed or pasted.
 - **Conclusion:** the blocker is that the modem never brings its IP_HW0 data path up, so it drains neither the channel rings nor ER4/ER5, and every TX fails with `-EAGAIN`. It is not the channel config, not the DTR fix, not ModemManager, not NetworkManager and not a WDS teardown. Registration, SMS and GNSS keep working; only packet data is blocked.
 - **Next lead (one reversible test):** give the modem the MCFG it did not fetch this boot. Restore `tqftpserv`'s firmware root to the 11-25 layout and provide `ota_firewall/ruleset`, restart the modem stack, re-run `mmcli --simple-connect`, and watch `tx_dropped`, `tx_packets` and the ER4 `rp` value. If ER4 `rp` starts moving and `tx_packets` climbs, the data path was gated on the MCFG fetch; if it does not move, the next step is to compare the SDX55M WDS and data-port setup on stock.
+
+### Test (`2026-12-13`, MCFG fetch hypothesis refuted)
+
+- **Kernel:** same daily `7.3.0-rc6-omamobile-push1-g5e73b5c96309` (`5e73b5c96`).
+- **Test:** restart the modem stack (via full reboot), reconnect LTE, and watch ER4 `rp` and TX counters.
+- **Result:**
+  - Modem came back after reboot, SIM was locked (PIN 7438 provided by human), unlocked successfully.
+  - LTE connected: `Bearer/1`, address `100.65.146.180`, `connected: yes`.
+  - **ER4 `rp` still pinned at base** (`0x1ffe8000`), `wp` ahead at `0x1ffebff0`.
+  - **TX counters still zero:** `tx_packets=0`, `tx_bytes=0`, `rx_packets=0`, `rx_bytes=0`.
+  - **IRQ 247/248 (rings 4/5) still at 0** for the whole boot.
+  - Manual `qmicli` with mux bind (Meizu 18X script approach, same SDX55M on SM8250): `--wds-bind-mux-data-port` succeeds, but `--wds-start-network` times out.
+  - **MCFG not fetched via TFTP:** `tqftpserv` only has `mcfg.tmp` (1 byte) and `server_check.txt`, no `so/549_7_0.mbn` or `mcfg_hw`/`mcfg_sw` files served.
+- **Conclusion:** the MCFG fetch hypothesis is refuted. The data path is broken at a deeper level than the MCFG fetch. The modem firmware is not consuming from the IP_HW0 event rings (ER4/ER5), and the start-network command times out, suggesting the modem is not responding to WDS requests on the data path.
+- **Next step:** compare the SDX55M MHI channel configuration with a working setup, or investigate why the modem is not servicing ER4/ER5. The Meizu 18X project (`meizu-m2172-mainline/modem-userspace`) shows the correct approach for the same SDX55M on SM8250, but the r8q modem is not responding to the data-path requests.
