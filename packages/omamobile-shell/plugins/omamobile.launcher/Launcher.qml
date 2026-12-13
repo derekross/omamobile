@@ -1432,6 +1432,13 @@ Item {
           return
         }
         hold.stop()
+        if (swipeY === 0 && swipeX === 0 && centroid && centroid.pressPosition && centroid.position) {
+          swipeX = centroid.position.x - centroid.pressPosition.x
+          swipeY = centroid.position.y - centroid.pressPosition.y
+          if (!axis && (Math.abs(swipeX) >= 8 || Math.abs(swipeY) >= 8)) {
+            axis = Math.abs(swipeX) > Math.abs(swipeY) * 1.15 ? "x" : "y"
+          }
+        }
         var now = typeof root.clock === "function" ? root.clock() : Date.now()
         var vx = speedOf(samplesX, now)
         var vy = speedOf(samplesY, now)
@@ -1465,6 +1472,11 @@ Item {
           // opens, as the dock's swipe does, and the keyboard goes.
           root.keyboardCall("hideKeyboard")
           root.expand()
+          return
+        }
+        if (root.appOnScreen && swipeY <= -85 && vy > -220) {
+          if (sw && typeof sw.commitOpen === "function") sw.commitOpen(0)
+          else root.showRecents()
           return
         }
         if (swipeY <= -24 || (vy <= -280 && swipeY < -14)) {

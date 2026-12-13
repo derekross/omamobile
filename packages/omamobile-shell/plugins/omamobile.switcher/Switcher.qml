@@ -446,9 +446,9 @@ Item {
 
     // Kept mapped for the life of the shell (as Launcher.qml keeps its drawer)
     // so the surface never stalls on cold wake-up; input passes through unless
-    // open or mid-gesture.
+    // open (keeping mask empty mid-gesture prevents cancelling dock swipes).
     visible: true
-    mask: Region { item: (root.opened || root.gestureActive) ? switcherSheet : null }
+    mask: Region { item: root.opened ? switcherSheet : null }
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
