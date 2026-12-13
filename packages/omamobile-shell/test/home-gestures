@@ -18,9 +18,10 @@ runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner 
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/omamobile.home" "$work/omamobile.launcher"
+mkdir -p "$work/omamobile.home" "$work/omamobile.launcher" "$work/omamobile.quicksettings"
 cp "$plugins/omamobile.home/"{HomePager.qml,DrawerSwipe.qml,AppTile.qml,LongPressEdit.qml,HomeModel.js,Readable.js} "$work/omamobile.home/"
 cp "$plugins/omamobile.launcher/"{DrawerLink.js,DrawerLinkClient.qml,LauncherModel.js} "$work/omamobile.launcher/"
+cp "$plugins/omamobile.quicksettings/"{ShadeLink.js,ShadeLinkClient.qml} "$work/omamobile.quicksettings/"
 cp "$here/home-gestures-drawer.qml" "$work/FakeDrawer.qml"
 cp "$here/home-gestures.qml" "$work/tst_home_gestures.qml"
 

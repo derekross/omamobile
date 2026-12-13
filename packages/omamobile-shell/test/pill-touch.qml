@@ -73,9 +73,9 @@ Item {
       harness.oskOpen = !!state.osk
       harness.fullscreenOnScreen = !!state.fullscreen
       harness.sessionLocked = !!state.locked
-      return { dock: harness.dockZone, strip: harness.stripZone,
-               total: harness.dockZone + harness.stripZone,
-               reserving: (harness.dockZone > 0 ? 1 : 0) + (harness.stripZone > 0 ? 1 : 0) }
+      return { dock: harness.dockZone, strip: harness.stripZone, fullscreen: harness.fullscreenZone,
+               total: harness.dockZone + harness.stripZone + harness.fullscreenZone,
+               reserving: (harness.dockZone > 0 ? 1 : 0) + (harness.stripZone > 0 ? 1 : 0) + (harness.fullscreenZone > 0 ? 1 : 0) }
     }
 
     function voiceCalls(method) {
@@ -328,6 +328,41 @@ Item {
       var strip = find(harness, "keyboardStrip")
       swipeUp(strip, 60, strip.height / 2)
       compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed))
+    }
+
+    function test_swipe_up_and_pause_opens_recent_apps() {
+      var strip = find(harness, "pillStrip")
+      var x = strip.width / 2, y = strip.height / 2
+      var t = touchEvent(strip)
+      t.press(0, strip, x, y).commit()
+      for (var dy = 6; dy <= 60; dy += 6) {
+        t.move(0, strip, x, y - dy).commit()
+        wait(10)
+      }
+      wait(160)
+      t.release(0, strip, x, y - 60).commit()
+      wait(30)
+      compare(calls("omamobile.switcher"), 1, JSON.stringify(Quickshell.executed))
+      compare(calls("hl.dsp.focus"), 0, "pausing opens recent apps, not home")
+    }
+
+    function test_horizontal_swipe_on_pill_cycles_apps() {
+      var dirs = []
+      harness.switcherRef = { cycleApp: function(d) { dirs.push(d); return true } }
+      var strip = find(harness, "pillStrip")
+      var x = strip.width / 2, y = strip.height / 2
+      var t = touchEvent(strip)
+      t.press(0, strip, x, y).commit()
+      for (var dx = 6; dx <= 60; dx += 6) {
+        t.move(0, strip, x + dx, y).commit()
+        wait(5)
+      }
+      t.release(0, strip, x + 60, y).commit()
+      wait(30)
+      harness.switcherRef = null
+      compare(dirs.length, 1, "sideways swipe calls cycleApp")
+      compare(dirs[0], -1, "swipe right steps to older app")
+      compare(calls("hl.dsp.focus"), 0)
     }
   }
 }

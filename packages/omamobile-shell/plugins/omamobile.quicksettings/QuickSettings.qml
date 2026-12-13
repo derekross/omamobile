@@ -15,6 +15,7 @@ import "NotificationsModel.js" as NotificationsModel
 import "Readable.js" as Readable
 import "MediaModel.js" as MediaModel
 import "WifiModel.js" as WifiModel
+import "ShadeLink.js" as ShadeLink
 
 // Pull-down quick settings for the phone. The sheet drops from the top edge
 // over the status bar, collapsed as on Android: a clock header, the first
@@ -376,9 +377,74 @@ Item {
 
   ListModel { id: editModel }
 
+  // Interactive 1:1 pull-down state driven over ShadeLink by omamobile.bar
+  // and omamobile.home. Interruptible: catching a closing sheet picks up from
+  // its current `reveal` position without jumping.
+  property bool pullActive: false
+  property real pullProgress: 0
+  property real pullBase: 0
+
+  function beginPull(wantExpanded) {
+    if (opened) return false
+    wifiPicker.close()
+    bluetoothPanelItem.close()
+    recordPanelItem.close()
+    if (editing) finishEditing()
+    expanded = !!wantExpanded
+    pullBase = reveal > 0.02 ? reveal : 0
+    pullActive = true
+    pullProgress = Math.max(0.02, pullBase)
+    return true
+  }
+
+  function updatePull(p) {
+    if (!pullActive) return
+    pullProgress = Math.max(0.01, Math.min(1, pullBase + (Number(p) || 0)))
+  }
+
+  function endPull(speed) {
+    if (!pullActive) return false
+    var p = pullProgress
+    var v = Number(speed) || 0
+    // Project final resting position from current progress and release velocity.
+    var projected = p + (v / 1000) * 0.14
+    if (projected >= 0.24 || p >= 0.16) {
+      var payload = JSON.stringify({ expanded: expanded })
+      if (shell && typeof shell.summon === "function") shell.summon(pluginId, payload)
+      else open(payload)
+      pullActive = false
+      pullBase = 0
+      return true
+    }
+    pullActive = false
+    pullBase = 0
+    pullProgress = 0
+    return false
+  }
+
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "quick settings"
+      item.handler = function() {
+        if (wifiPicker.opened) { root.backToSheet(wifiPicker); return true }
+        if (bluetoothPanelItem.opened) { root.backToSheet(bluetoothPanelItem); return true }
+        if (recordPanelItem.opened) { root.backToSheet(recordPanelItem); return true }
+        if (!root.opened) return false
+        if (root.editing) { root.finishEditing(); return true }
+        root.dismiss()
+        return true
+      }
+      item.active = Qt.binding(function() {
+        return root.opened || wifiPicker.opened || bluetoothPanelItem.opened || recordPanelItem.opened
+      })
+    }
+  }
+
   // Probe once at load so the first open doesn't show every probed tile
   // dimmed while the pass runs.
-  Component.onCompleted: refreshProbe()
+  Component.onCompleted: { refreshProbe(); ShadeLink.publish(root) }
+  Component.onDestruction: ShadeLink.withdraw(root)
 
   // ---------------------------------------------------------------- probed tiles
 
@@ -1424,10 +1490,14 @@ Item {
 
   // ---------------------------------------------------------------- surface
 
-  // 0 = tucked above the screen, 1 = fully down. Driving the window's
-  // visibility from this lets the sheet finish sliding up before it unmaps.
-  property real reveal: opened ? 1 : 0
-  Behavior on reveal { NumberAnimation { id: revealAnimation; duration: 220; easing.type: Easing.OutCubic } }
+  // 0 = tucked above the screen, 1 = fully down. Keeping the overlay window
+  // always mapped with an empty input mask while closed (same pattern as
+  // Launcher.qml) lets 1:1 pull-down from the bar or home screen track the
+  // finger without mapping a fresh Overlay surface mid-drag (which would
+  // cancel the active touch on the underlying surface).
+  property real reveal: pullActive ? pullProgress : (opened ? 1 : 0)
+  Behavior on reveal { enabled: !root.pullActive; NumberAnimation { id: revealAnimation; duration: 200; easing.type: Easing.OutCubic } }
+  FrameAnimation { id: pullTicker; running: root.pullActive; onTriggered: {} }
 
   readonly property color foreground: Commons.Color.popups.text
   readonly property int pad: Style.spacing.panelPadding
@@ -1450,13 +1520,20 @@ Item {
   PanelWindow {
     id: window
 
-    visible: root.opened || root.reveal > 0
+    visible: true
+    mask: Region { item: root.opened ? qsMaskTarget : null }
+    Item { id: qsMaskTarget; anchors.fill: parent }
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "omamobile-quicksettings"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+
+    Item {
+      id: qsSurface
+      anchors.fill: parent
+      visible: root.opened || root.pullActive || root.reveal > 0
 
     Rectangle {
       anchors.fill: parent
@@ -1466,7 +1543,15 @@ Item {
 
     MouseArea {
       anchors.fill: parent
-      onClicked: root.dismiss()
+      property real startY: 0
+      onPressed: function(mouse) { startY = mouse.y; drag.beginDrag(mouse.y) }
+      onPositionChanged: function(mouse) { drag.moveDrag(mouse.y, false) }
+      onReleased: function(mouse) {
+        var moved = Math.abs(mouse.y - startY)
+        if (moved < Style.space(12)) { drag.cancelDrag(); root.dismiss() }
+        else drag.endDrag(Style.space(34))
+      }
+      onCanceled: drag.cancelDrag()
     }
 
     BorderSurface {
@@ -1497,17 +1582,38 @@ Item {
         id: drag
         anchors.fill: parent
         property real startY: 0
+        property real lastY: 0
+        property double lastT: 0
+        property real vy: 0
+        property bool dragging: false
         property real offset: 0
-        onPressed: function(mouse) { startY = mouse.y; offset = 0 }
-        onPositionChanged: function(mouse) {
-          offset = Math.min(0, mouse.y - startY)
-          if (mouse.y - startY > Style.space(40) && !root.expanded) root.expanded = true
+        Behavior on offset {
+          enabled: !drag.dragging
+          NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
         }
-        onReleased: {
-          if (offset < -Style.space(60)) root.dismiss()
+        function beginDrag(y) {
+          startY = y; lastY = y; lastT = Date.now(); vy = 0; dragging = true; offset = 0
+        }
+        function moveDrag(y, allowExpand) {
+          var now = Date.now()
+          if (now > lastT) vy = (y - lastY) * 1000 / (now - lastT)
+          lastY = y; lastT = now
+          offset = Math.min(0, y - startY)
+          if (allowExpand && y - startY > Style.space(40) && !root.expanded) root.expanded = true
+        }
+        function endDrag(threshold) {
+          dragging = false
+          var th = threshold || Style.space(48)
+          var projected = offset + vy * 0.14
+          if (offset < -th || (offset < -Style.space(14) && projected < -th * 1.15)) root.dismiss()
           offset = 0
+          vy = 0
         }
-        onCanceled: offset = 0
+        function cancelDrag() { dragging = false; offset = 0; vy = 0 }
+        onPressed: function(mouse) { beginDrag(mouse.y) }
+        onPositionChanged: function(mouse) { moveDrag(mouse.y, true) }
+        onReleased: endDrag(Style.space(52))
+        onCanceled: cancelDrag()
       }
 
       Flickable {
@@ -1964,7 +2070,32 @@ Item {
           width: Math.max(96, Style.space(120))
           height: Math.max(44, parent.height)
           cursorShape: Qt.PointingHandCursor
-          onClicked: root.expanded = !root.expanded
+          property real sy: 0
+          property bool swiped: false
+          onPressed: function(m) { sy = m.y; swiped = false; drag.beginDrag(m.y) }
+          onPositionChanged: function(m) {
+            var dy = m.y - sy
+            if (dy > Style.space(28) && !root.expanded) { swiped = true; root.expanded = true }
+            else if (dy < -Style.space(10)) { swiped = true; drag.moveDrag(m.y, false) }
+          }
+          onReleased: function(m) {
+            var dy = m.y - sy
+            if (!swiped && Math.abs(dy) < Style.space(12)) {
+              drag.cancelDrag()
+              root.expanded = !root.expanded
+              return
+            }
+            if (drag.vy < -360 && dy < -Style.space(20)) {
+              drag.cancelDrag()
+              root.dismiss()
+            } else if (dy < -Style.space(34) && root.expanded) {
+              drag.cancelDrag()
+              root.expanded = false
+            } else {
+              drag.endDrag(Style.space(42))
+            }
+          }
+          onCanceled: drag.cancelDrag()
         }
       }
     }
@@ -2094,6 +2225,7 @@ Item {
           }
         }
       }
+    }
     }
   }
 

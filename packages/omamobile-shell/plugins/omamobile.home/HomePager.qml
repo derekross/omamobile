@@ -19,7 +19,7 @@ ListView {
   id: pager
 
   orientation: ListView.Horizontal
-  boundsBehavior: Flickable.StopAtBounds
+  boundsBehavior: Flickable.DragAndOvershootBounds
   snapMode: ListView.NoSnap
   highlightRangeMode: ListView.NoHighlightRange
   // The neighbours are built and kept, so a swipe never waits for one.

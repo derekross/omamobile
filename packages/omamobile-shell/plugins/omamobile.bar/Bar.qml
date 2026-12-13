@@ -3,6 +3,7 @@ import QtQuick
 import Qt.labs.folderlistmodel
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Services.UPower
@@ -296,15 +297,52 @@ Item {
   function panelWidgetIdAt(section, index) { return "" }
   function debugBarGeometry() { return [{ position: position, size: barSize }] }
 
-  function openQuickSettings() {
-    if (shell && typeof shell.summon === "function")
-      shell.summon(quickSettingsId, JSON.stringify({ source: "bar" }))
+  Loader {
+    id: shadeLink
+    source: Qt.resolvedUrl("../omamobile.quicksettings/ShadeLinkClient.qml")
+  }
+  readonly property var shadeRef: shadeLink.item ? shadeLink.item.shade : null
+
+  function isControlCenterZone(x, width) {
+    return width > 0 && x >= width * 0.58
   }
 
-  function toggleQuickSettings() {
-    if (shell && typeof shell.toggle === "function")
-      shell.toggle(quickSettingsId, JSON.stringify({ source: "bar" }))
+  function openQuickSettings(wantExpanded) {
+    if (shell && typeof shell.summon === "function")
+      shell.summon(quickSettingsId, JSON.stringify({ source: "bar", expanded: wantExpanded === true }))
   }
+
+  function toggleQuickSettings(wantExpanded) {
+    if (shell && typeof shell.toggle === "function")
+      shell.toggle(quickSettingsId, JSON.stringify({ source: "bar", expanded: wantExpanded === true }))
+  }
+
+  // Track real fullscreen windows (mode bit 2) so an invisible top edge strip
+  // can still pull down quick settings and notifications over fullscreen apps.
+  property int hyprRevision: 0
+  readonly property bool fullscreenOnScreen: {
+    var _rev = hyprRevision
+    var ws = Hyprland.focusedWorkspace
+    if (!ws) return false
+    var wins = ws.toplevels ? ws.toplevels.values : []
+    for (var i = 0; i < wins.length; i++) {
+      var ipc = wins[i].lastIpcObject || ({})
+      if ((Number(ipc.fullscreen) & 2) !== 0) return true
+    }
+    return false
+  }
+  Connections {
+    target: Hyprland
+    ignoreUnknownSignals: true
+    function onRawEvent(event) {
+      switch (event.name) {
+      case "fullscreen": case "openwindow": case "closewindow": case "activewindowv2": case "workspacev2":
+        fsRefresh.restart()
+      }
+    }
+  }
+  Timer { id: fsRefresh; interval: 100; onTriggered: { Hyprland.refreshToplevels(); fsSettle.restart() } }
+  Timer { id: fsSettle; interval: 250; onTriggered: root.hyprRevision++ }
 
   // IPC for scripts and tests: `omarchy-shell omamobile.bar pullDown`. No
   // gesture or key binds it yet (docs/TOUCH-PLAN.md 1.2 and 3.7).
@@ -430,7 +468,16 @@ Item {
             anchors.centerIn: parent
             width: parent.width
             height: Math.max(parent.height, root.barSize)
-            onClicked: Quickshell.execDetached(["omaphone", "--in-call"])
+            property real sy: 0
+            property bool pulled: false
+            onPressed: function(m) { sy = m.y; pulled = false }
+            onPositionChanged: function(m) {
+              if (!pulled && m.y - sy > Style.space(14)) {
+                pulled = true
+                root.openQuickSettings(false)
+              }
+            }
+            onClicked: if (!pulled) Quickshell.execDetached(["omaphone", "--in-call"])
           }
         }
 
@@ -659,25 +706,133 @@ Item {
         }
       }
 
-      // The whole strip is the touch target. A downward pull past a small
-      // threshold opens the sheet; a tap toggles it.
+      // The whole strip is the touch target. Pulling down on the right 42%
+      // opens expanded quick settings; pulling down on the left/centre opens
+      // the collapsed sheet + notification shade, tracking the finger 1:1
+      // through ShadeLink.
       MouseArea {
         id: touch
         anchors.fill: parent
+        property real pressX: 0
         property real pressY: 0
+        property real lastY: 0
+        property double lastT: 0
+        property real vy: 0
         property bool pulled: false
-        readonly property real pullThreshold: Style.space(14)
+        property bool linked: false
+        readonly property real pullThreshold: Style.space(10)
 
-        onPressed: function(mouse) { pressY = mouse.y; pulled = false }
+        onPressed: function(mouse) {
+          pressX = mouse.x
+          pressY = mouse.y
+          lastY = mouse.y
+          lastT = Date.now()
+          vy = 0
+          pulled = false
+          linked = false
+        }
         onPositionChanged: function(mouse) {
-          if (!pulled && mouse.y - pressY > pullThreshold) {
+          var dy = mouse.y - pressY
+          var now = Date.now()
+          if (now > lastT) vy = (mouse.y - lastY) * 1000 / (now - lastT)
+          lastY = mouse.y
+          lastT = now
+          if (!pulled && dy > pullThreshold) {
             pulled = true
-            root.openQuickSettings()
+            var wantCC = root.isControlCenterZone(pressX, width)
+            if (root.shadeRef && typeof root.shadeRef.beginPull === "function") {
+              linked = root.shadeRef.beginPull(wantCC) === true
+            }
+            if (!linked) root.openQuickSettings(wantCC)
           }
+          if (linked && root.shadeRef && typeof root.shadeRef.updatePull === "function") {
+            var span = Math.max(240, (barWindow.screen ? barWindow.screen.height : 900) * 0.40)
+            root.shadeRef.updatePull(Math.max(0, dy) / span)
+          }
+        }
+        onReleased: function(mouse) {
+          if (linked && root.shadeRef && typeof root.shadeRef.endPull === "function") {
+            root.shadeRef.endPull(vy)
+          }
+          linked = false
+        }
+        onCanceled: {
+          if (linked && root.shadeRef && typeof root.shadeRef.endPull === "function") {
+            root.shadeRef.endPull(0)
+          }
+          linked = false
         }
         // With bar.cardsOnTap a tap on an empty part does nothing (the items
         // take their own taps); without it the whole strip toggles quick settings.
-        onClicked: if (!pulled && !root.cardsOnTap) root.toggleQuickSettings()
+        onClicked: function(mouse) {
+          if (!pulled && !root.cardsOnTap) root.toggleQuickSettings(root.isControlCenterZone(mouse.x, width))
+        }
+      }
+    }
+  }
+
+  // Invisible top pull-down strip over fullscreen windows (TOUCH-PLAN 3.7):
+  // reserves no space and draws nothing, so fullscreen video/games stay full
+  // bleed while quick settings and notifications remain reachable by touch.
+  Variants {
+    model: Quickshell.screens
+
+    PanelWindow {
+      id: fullscreenBarStrip
+      required property var modelData
+      screen: modelData
+
+      visible: root.fullscreenOnScreen
+      anchors { top: true; left: true; right: true }
+      implicitHeight: Math.max(20, Style.space(22))
+      exclusionMode: ExclusionMode.Ignore
+      color: "transparent"
+      WlrLayershell.namespace: "omamobile-bar-fullscreen"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+      MouseArea {
+        anchors.fill: parent
+        property real pressX: 0
+        property real pressY: 0
+        property real lastY: 0
+        property double lastT: 0
+        property real vy: 0
+        property bool pulled: false
+        property bool linked: false
+        readonly property real pullThreshold: Style.space(10)
+
+        onPressed: function(mouse) {
+          pressX = mouse.x; pressY = mouse.y; lastY = mouse.y; lastT = Date.now()
+          vy = 0; pulled = false; linked = false
+        }
+        onPositionChanged: function(mouse) {
+          var dy = mouse.y - pressY
+          var now = Date.now()
+          if (now > lastT) vy = (mouse.y - lastY) * 1000 / (now - lastT)
+          lastY = mouse.y; lastT = now
+          if (!pulled && dy > pullThreshold) {
+            pulled = true
+            var wantCC = root.isControlCenterZone(pressX, width)
+            if (root.shadeRef && typeof root.shadeRef.beginPull === "function")
+              linked = root.shadeRef.beginPull(wantCC) === true
+            if (!linked) root.openQuickSettings(wantCC)
+          }
+          if (linked && root.shadeRef && typeof root.shadeRef.updatePull === "function") {
+            var span = Math.max(240, (fullscreenBarStrip.screen ? fullscreenBarStrip.screen.height : 900) * 0.40)
+            root.shadeRef.updatePull(Math.max(0, dy) / span)
+          }
+        }
+        onReleased: {
+          if (linked && root.shadeRef && typeof root.shadeRef.endPull === "function")
+            root.shadeRef.endPull(vy)
+          linked = false
+        }
+        onCanceled: {
+          if (linked && root.shadeRef && typeof root.shadeRef.endPull === "function")
+            root.shadeRef.endPull(0)
+          linked = false
+        }
       }
     }
   }

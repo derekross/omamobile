@@ -9,6 +9,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "Readable.js" as Readable
 import "SwitcherModel.js" as SwitcherModel
+import "SwitcherLink.js" as SwitcherLink
 
 // Recent apps, after Android: every open window as a card with a live
 // preview. Swipe sideways through them, tap one to switch to it, flick it up
@@ -41,23 +42,226 @@ Item {
   readonly property string pluginId: (manifest && manifest.id) || "omamobile.switcher"
 
   property bool opened: false
+  property var mruList: []
+  property int mruRev: 0
+  property double mruFreezeUntil: 0
+  property int cycleIndex: 0
+  property real progress: 0
+  property real gestureBase: 0
+  property bool gestureActive: false
+  property bool warm: false
+  property real gestureSpeed: 0
+  readonly property real travel: Math.max(1, overlay.height > 0 ? overlay.height : 1000)
 
-  // Newest first, like Android's recents.
+  Timer { id: warmTimer; interval: 600; onTriggered: root.warm = false }
+
+  NumberAnimation {
+    id: switcherSettle
+    target: root
+    property: "progress"
+    easing.type: Easing.OutCubic
+    onFinished: {
+      if (!root.opened && !root.gestureActive) root.warm = false
+    }
+  }
+
+  function settleTo(wantOpen, speed) {
+    switcherSettle.stop()
+    var target = wantOpen ? 1 : 0
+    var dist = Math.abs(target - progress) * travel
+    if (dist <= 1) {
+      progress = target
+      if (!wantOpen && !gestureActive) warm = false
+      return
+    }
+    var spd = Math.abs(Number(speed) || 0)
+    var ms = spd > 300 ? Math.round((dist / spd) * 1000) : (wantOpen ? 165 : 135)
+    ms = Math.max(105, Math.min(wantOpen ? 190 : 155, ms))
+    switcherSettle.from = progress
+    switcherSettle.to = target
+    switcherSettle.duration = ms
+    switcherSettle.start()
+  }
+
+  function promoteToplevel(tl) {
+    if (!tl || root.opened || root.gestureActive) return
+    if (Date.now() < mruFreezeUntil) return
+    var next = [tl]
+    for (var i = 0; i < mruList.length; i++) {
+      if (mruList[i] && mruList[i] !== tl) next.push(mruList[i])
+    }
+    mruList = next
+    mruRev += 1
+  }
+
+  Connections {
+    target: Hyprland
+    ignoreUnknownSignals: true
+    function onActiveToplevelChanged() {
+      var htl = Hyprland.activeToplevel
+      if (htl && htl.wayland) root.promoteToplevel(htl.wayland)
+    }
+  }
+
+  // Wake the resident layer surface's render loop on the first upward pixel
+  // so opening never waits on a cold compositor wake-up.
+  function gesturePrepare() {
+    if (opened) return false
+    warm = true
+    warmTimer.restart()
+    if (!gestureActive && progress <= 0.001) cards.centreOn(0)
+    return true
+  }
+
+  function gestureBegin() {
+    if (opened) return false
+    switcherSettle.stop()
+    warm = true
+    warmTimer.restart()
+    gestureActive = true
+    gestureBase = progress > 0.01 ? progress : 0
+    if (gestureBase <= 0.01) cards.centreOn(0)
+    progress = Math.max(0.01, gestureBase)
+    return true
+  }
+
+  function gestureMove(px) {
+    if (!gestureActive) return
+    progress = Math.max(0.01, Math.min(1, gestureBase + (Number(px) || 0) / travel))
+  }
+
+  function gestureEnd(speed) {
+    if (!gestureActive) return false
+    gestureActive = false
+    gestureBase = 0
+    var v = Number(speed) || 0
+    // Project final resting position from current progress and release velocity.
+    var projected = progress + (-v / travel) * 0.14
+    if (projected >= 0.22 || progress >= 0.18 || v <= -260) {
+      gestureSpeed = v
+      if (shell && typeof shell.summon === "function") shell.summon(pluginId, JSON.stringify({ gesture: true }))
+      else open(JSON.stringify({ gesture: true }))
+      return true
+    }
+    settleTo(false, v)
+    return false
+  }
+
+  function commitOpen(speed) {
+    gestureActive = false
+    gestureSpeed = Number(speed) || 0
+    if (shell && typeof shell.summon === "function") shell.summon(pluginId, JSON.stringify({ gesture: true }))
+    else open(JSON.stringify({ gesture: true }))
+    return true
+  }
+
+  function cancelGesture() {
+    gestureActive = false
+    if (!opened) {
+      warmTimer.stop()
+      if (progress > 0.001) settleTo(false, 0)
+      else warm = false
+    }
+  }
+
+  // Sideways bottom-bar quick app switch: direction = -1 (swipe right ->
+  // older app), direction = +1 (swipe left -> newer app). Freezes MRU order
+  // for 2.5 s so chained swipes walk the stack deterministically.
+  function cycleApp(direction) {
+    var list = root.windows || []
+    if (list.length === 0) return false
+    var now = Date.now()
+    var cur = -1
+    var htl = Hyprland.activeToplevel
+    var activeWayland = htl && htl.wayland ? htl.wayland : null
+    if (activeWayland) cur = list.indexOf(activeWayland)
+    if (cur < 0) {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].activated) { cur = i; break }
+      }
+    }
+    var targetIdx = 0
+    if (cur < 0) {
+      targetIdx = 0
+    } else if (list.length === 1) {
+      targetIdx = 0
+    } else {
+      var baseIdx = (now < mruFreezeUntil && cycleIndex >= 0 && cycleIndex < list.length) ? cycleIndex : cur
+      var step = direction < 0 ? 1 : -1
+      targetIdx = (baseIdx + step + list.length) % list.length
+    }
+    cycleIndex = targetIdx
+    mruFreezeUntil = now + 2500
+    var target = list[targetIdx]
+    if (target && typeof target.activate === "function") {
+      target.activate()
+      return true
+    }
+    return false
+  }
+
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "app switcher"
+      item.handler = function() {
+        if (!root.opened) return false
+        if (root.actionsOpen && root.actionPage === "pick") { root.actionPage = "menu"; return true }
+        if (root.actionsOpen) { root.closeActions(); return true }
+        root.dismiss()
+        return true
+      }
+      item.active = Qt.binding(function() { return root.opened })
+    }
+  }
+
+  Component.onCompleted: SwitcherLink.publish(root)
+  Component.onDestruction: SwitcherLink.withdraw(root)
+
+  // Most recently used first, falling back to newest-created order.
   readonly property var windows: {
-    var list = ToplevelManager.toplevels.values.slice()
-    list.reverse()
-    return list
+    var _rev = mruRev
+    var raw = ToplevelManager.toplevels.values.slice()
+    raw.reverse()
+    if (!mruList || mruList.length === 0) return raw
+    var ordered = []
+    for (var i = 0; i < mruList.length; i++) {
+      if (raw.indexOf(mruList[i]) >= 0 && ordered.indexOf(mruList[i]) < 0) ordered.push(mruList[i])
+    }
+    for (var j = 0; j < raw.length; j++) {
+      if (ordered.indexOf(raw[j]) < 0) ordered.push(raw[j])
+    }
+    return ordered
   }
 
   // Host lifecycle (`shell summon` / `shell hide`).
   function open(payloadJson) {
-    opened = true
+    var payload = ({})
+    try { payload = JSON.parse(payloadJson || "{}") || ({}) } catch (e) { payload = ({}) }
     confirmClear = false
+    if (!gestureActive && progress <= 0.001) cards.centreOn(0)
+    opened = true
+    if (payload.gesture === true || warm || progress > 0.001) {
+      settleTo(true, gestureSpeed)
+    } else {
+      switcherSettle.stop()
+      progress = 1
+    }
+    gestureSpeed = 0
   }
   function close() {
     opened = false
+    gestureActive = false
     confirmClear = false
     closeActions()
+    if (warm || (progress > 0 && progress < 1)) {
+      settleTo(false, gestureSpeed)
+    } else {
+      switcherSettle.stop()
+      progress = 0
+      warm = false
+    }
+    gestureSpeed = 0
   }
 
   function dismiss() {
@@ -240,7 +444,11 @@ Item {
   PanelWindow {
     id: overlay
 
-    visible: root.opened
+    // Kept mapped for the life of the shell (as Launcher.qml keeps its drawer)
+    // so the surface never stalls on cold wake-up; input passes through unless
+    // open or mid-gesture.
+    visible: true
+    mask: Region { item: (root.opened || root.gestureActive) ? switcherSheet : null }
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
@@ -248,7 +456,22 @@ Item {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
-    onVisibleChanged: if (visible) cards.centreOn(0)
+    FrameAnimation {
+      id: switcherTicker
+      running: root.warm || root.gestureActive || switcherSettle.running
+    }
+
+    Connections {
+      target: root
+      function onOpenedChanged() { if (root.opened && !root.gestureActive && root.progress <= 0.001) cards.centreOn(0) }
+    }
+
+    Item {
+      id: switcherSheet
+      width: parent.width
+      height: parent.height
+      y: root.progress > 0.001 ? Math.round((1 - root.progress) * parent.height) : parent.height + 4
+      enabled: root.opened
 
     Rectangle {
       anchors.fill: parent
@@ -298,7 +521,7 @@ Item {
       highlightRangeMode: ListView.StrictlyEnforceRange
       preferredHighlightBegin: (width - cardWidth) / 2
       preferredHighlightEnd: (width + cardWidth) / 2
-      boundsBehavior: Flickable.StopAtBounds
+      boundsBehavior: Flickable.DragAndOvershootBounds
       highlightMoveDuration: 180
       model: root.windows
 
@@ -392,7 +615,7 @@ Item {
             // still running, the compositor ended it with the window and the
             // shell's next request was a protocol error, which took the whole
             // shell down (it restarted, home screen and all).
-            captureSource: root.opened && !root.closingAll && !card.closing ? slot.modelData : null
+            captureSource: (root.opened || root.gestureActive) && !root.closingAll && !card.closing ? slot.modelData : null
             live: true
           }
 
@@ -402,17 +625,38 @@ Item {
             onLongPressed: root.openActions(slot.modelData)
           }
 
-          // Flick up to close; anything shorter springs back.
+          // Flick up to close, swipe down to jump back into the app, else spring back.
           DragHandler {
             id: drag
             target: null
             xAxis.enabled: false
+            dragThreshold: 6
             property real lift: 0
-            onActiveTranslationChanged: lift = Math.min(0, activeTranslation.y)
+            property var samples: []
+            property real vy: 0
+            onActiveTranslationChanged: {
+              if (!active) return
+              var ty = activeTranslation.y
+              // Logarithmic rubber-band damping when pulling a card downward.
+              lift = ty < 0 ? ty : (ty / (1 + ty / 180))
+              var now = Date.now()
+              var s = []
+              for (var i = 0; i < samples.length; i++) if (now - samples[i].t <= 160) s.push(samples[i])
+              s.push({ t: now, y: ty })
+              samples = s
+              if (s.length >= 2) {
+                var dt = s[s.length - 1].t - s[0].t
+                if (dt >= 8) vy = (s[s.length - 1].y - s[0].y) / dt * 1000
+              }
+            }
             onActiveChanged: {
-              if (active) return
-              if (lift < -card.height * 0.25) {
+              if (active) { samples = []; vy = 0; springBack.stop(); return }
+              var projectedLift = lift + vy * 0.14
+              if (lift < -card.height * 0.22 || (lift < -Style.space(36) && projectedLift < -card.height * 0.26)) {
                 closeOut.start()
+              } else if (lift > Style.space(52) || (lift > Style.space(22) && vy > 480)) {
+                springBack.start()
+                root.switchTo(slot.modelData)
               } else {
                 springBack.start()
               }
@@ -465,6 +709,19 @@ Item {
       z: 1
 
       MouseArea { anchors.fill: parent }
+      DragHandler {
+        id: bandHomeSwipe
+        target: null
+        xAxis.enabled: false
+        dragThreshold: 4
+        property real dy: 0
+        onActiveTranslationChanged: if (active) dy = activeTranslation.y
+        onActiveChanged: {
+          if (active) { dy = 0; return }
+          if (dy <= -28) root.goHome()
+          dy = 0
+        }
+      }
     }
 
     Row {
@@ -610,6 +867,7 @@ Item {
           }
         }
       }
+    }
     }
   }
 

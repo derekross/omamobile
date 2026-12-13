@@ -233,9 +233,11 @@ elif [[ $rc != 0 ]]; then
 else
   pass "the home pill under touch: a double tap toggles the keyboard, a tap does nothing, swipes go home, the hide key, the reserved strip, the search pill, the hold for voice"
 fi
-grep -c '} else if (!recents && swipeY < -24) root.goHome()' "$l" >/dev/null || fail "a short swipe goes home"
-grep -c 'if (recents || root.opened) return' "$l" >/dev/null || fail "over the drawer a swipe opens no recent apps"
-grep -c 'if (swipeY < -120) {' "$l" >/dev/null || fail "a long swipe opens recent apps"
+grep -c 'root.goHome()' "$l" >/dev/null || fail "a short swipe goes home"
+grep -c 'if (recents || root.opened || qsOpen()) return' "$l" >/dev/null || fail "over the drawer or quick settings a swipe opens no recent apps"
+grep -c 'hold.interval !== wantMs' "$l" >/dev/null || fail "a swipe-up pause opens recent apps"
+head -3 plugins/omamobile.switcher/SwitcherLink.js | grep -c '^\.pragma library$' >/dev/null || fail "SwitcherLink.js is one instance per engine (.pragma library)"
+head -3 plugins/omamobile.quicksettings/ShadeLink.js | grep -c '^\.pragma library$' >/dev/null || fail "ShadeLink.js is one instance per engine (.pragma library)"
 # Drawer: pull down to close, and a pull is not also a tap on an app.
 grep -c 'if (LauncherModel.drawerEndsOpen(root.progress, speed, true)) root.settleTo(true, speed)' "$l" >/dev/null || fail "pulling the drawer down closes it"
 grep -c 'onClicked: if (!root.pullMoved) cell.tapped()' "$l" >/dev/null || fail "a pull doesn't launch the app under it"
@@ -317,10 +319,10 @@ for panel in power network bluetooth; do
 done
 [[ $(grep -c 'Component.onCompleted: root.clickTargets = root.clickTargets.concat(\[this\])' "$b") == 5 ]] || fail "all five items are click targets of an open card"
 [[ $(grep -c 'function triggerPress(button)' "$b") == 5 ]] || fail "a tap an open card hands on opens that item's card"
-awk '/id: touch$/,/^      }$/' "$b" | grep -cF 'onClicked: if (!pulled && !root.cardsOnTap) root.toggleQuickSettings()' >/dev/null || fail "a tap on the strip toggles quick settings only with bar.cardsOnTap off"
+awk '/id: touch$/,/^      }$/' "$b" | grep -cF 'if (!pulled && !root.cardsOnTap) root.toggleQuickSettings(' >/dev/null || fail "a tap on the strip toggles quick settings only with bar.cardsOnTap off"
 grep -cF 'readonly property bool cardsOnTap: setting("cardsOnTap", false) === true' "$b" >/dev/null || fail "the cards are behind bar.cardsOnTap, off by default"
 [[ $(grep -c 'enabled: root.cardsOnTap' "$b") == 5 && $(grep -c 'active: root.cardsOnTap' "$b") == 5 ]] || fail "with bar.cardsOnTap off no item takes a tap and no card is loaded"
-awk '/id: touch$/,/^      }$/' "$b" | grep -c 'root.openQuickSettings()' >/dev/null || fail "a pull on the bar opens quick settings"
+awk '/id: touch$/,/^      }$/' "$b" | grep -c 'root.openQuickSettings(' >/dev/null || fail "a pull on the bar opens quick settings"
 grep -cF 'sourceComponent: CellularPanel {' "$b" >/dev/null || fail "the signal opens the mobile network card"
 grep -cF 'sourceComponent: TimePanel {' "$b" >/dev/null || fail "the clock opens the time card"
 for f in CellularPanel TimePanel; do

@@ -31,6 +31,9 @@ EXPECT = {
     "omamobile.voice/Voice.qml": ["voice settings", "voice result"],
     "omamobile.home/Home.qml": ["home screen"],
     "omamobile.home/OwlCell.qml": ["widget screen"],
+    "omamobile.launcher/Launcher.qml": ["app drawer"],
+    "omamobile.switcher/Switcher.qml": ["app switcher"],
+    "omamobile.quicksettings/QuickSettings.qml": ["quick settings"],
 }
 
 
@@ -81,6 +84,9 @@ FAKES = '''
   property alias languages: languageWindow
   property alias screen: owl
   property alias cell: owlCell
+  property alias wifi: wifiPicker
+  property alias bt: bluetoothPanelItem
+  property alias rec: recordPanelItem
   QtObject {
     id: root
     property bool oskOpen: false
@@ -88,6 +94,9 @@ FAKES = '''
     property bool opened: false
     property bool screenOpen: false
     property bool authPending: false
+    property bool editing: false
+    property bool actionsOpen: false
+    property string actionPage: "menu"
     property string phase: "idle"
     property bool homeShown: false
     property string backLevel: ""
@@ -95,12 +104,20 @@ FAKES = '''
     property var calls: []
     function note(n) { calls = calls.concat([n]) }
     function hideKeyboard() { note("hideKeyboard"); oskOpen = false }
+    function keyboardCall(m) { note("keyboardCall:" + m) }
     function closeLanguages() { note("closeLanguages"); languagesOpen = false }
     function back() { note("back"); opened = false; screenOpen = false; return true }
+    function dismiss(speed) { note("dismiss"); opened = false }
+    function finishEditing() { note("finishEditing"); editing = false }
+    function closeActions() { note("closeActions"); actionsOpen = false; actionPage = "menu" }
+    function backToSheet(p) { note("backToSheet:" + p.tag); p.opened = false }
     function dismissSettings() { note("dismissSettings"); opened = false }
     function reset() { note("reset"); phase = "idle" }
     function backOneLevel() { note("backOneLevel"); backLevel = ""; return true }
   }
+  QtObject { id: wifiPicker; property string tag: "wifi"; property bool opened: false }
+  QtObject { id: bluetoothPanelItem; property string tag: "bt"; property bool opened: false }
+  QtObject { id: recordPanelItem; property string tag: "rec"; property bool opened: false }
   QtObject {
     id: languageWindow
     property bool onAdd: false
@@ -146,6 +163,9 @@ TestCase {
   Component { id: vres; SurfVoiceResult {} }
   Component { id: home; SurfHomeScreen {} }
   Component { id: wscreen; SurfWidgetScreen {} }
+  Component { id: drawer; SurfAppDrawer {} }
+  Component { id: switcher; SurfAppSwitcher {} }
+  Component { id: qsettings; SurfQuickSettings {} }
   Component { id: plain; BackLinkClient {} }
 
   function init() { BackLink.clear(); Quickshell.executed = [] }
@@ -177,6 +197,37 @@ TestCase {
   }
   function test_widgetScreen() {
     alone(make(wscreen), "widget screen", function(o) { o.fake.homeShown = true; o.screen.screenOpen = true }, "closeScreen")
+  }
+  function test_appDrawer() {
+    alone(make(drawer), "app drawer", function(o) { o.fake.opened = true }, "keyboardCall:hideKeyboard,dismiss")
+  }
+  function test_appSwitcherStepsOutOfHoldActionsThenDismisses() {
+    var o = make(switcher)
+    o.fake.opened = true
+    o.fake.actionsOpen = true
+    o.fake.actionPage = "pick"
+    compare(back(), "app switcher")
+    compare(o.fake.actionPage, "menu")
+    compare(back(), "app switcher")
+    compare(o.fake.calls.join(","), "closeActions")
+    compare(back(), "app switcher")
+    compare(o.fake.calls.join(","), "closeActions,dismiss")
+    compare(names(), "")
+    compare(sent(), 0)
+  }
+  function test_quickSettingsClosesSubPanelsEditThenSheet() {
+    var o = make(qsettings)
+    o.wifi.opened = true
+    compare(back(), "quick settings")
+    compare(o.fake.calls.join(","), "backToSheet:wifi")
+    o.fake.opened = true
+    o.fake.editing = true
+    compare(back(), "quick settings")
+    compare(o.fake.calls.join(","), "backToSheet:wifi,finishEditing")
+    compare(back(), "quick settings")
+    compare(o.fake.calls.join(","), "backToSheet:wifi,finishEditing,dismiss")
+    compare(names(), "")
+    compare(sent(), 0)
   }
 
   function test_languageSheetGoesBackAPageThenCloses() {

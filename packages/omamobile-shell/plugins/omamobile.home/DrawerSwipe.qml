@@ -29,8 +29,15 @@ Item {
   property var home: null
   property Item pages: null
   property var drawer: null
+  // Optional stand-in for tests; in the live shell ShadeLinkClient supplies it.
+  property var shade: shadeLink.item ? shadeLink.item.shade : null
   // HomeModel.drawerSwipeAllowed: nothing over the home screen.
   property bool active: true
+
+  Loader {
+    id: shadeLink
+    source: Qt.resolvedUrl("../omamobile.quicksettings/ShadeLinkClient.qml")
+  }
 
   // The finger is moving the drawer now, and how far up it has gone (px).
   readonly property bool swiping: drag.active && drag.up
@@ -40,8 +47,9 @@ Item {
   // The time (ms) the finger's speed is measured by; the tests set their own.
   property var clock: function() { return Date.now() }
 
-  // Without the drawer in reach: open it through the host.
+  // Without the drawer or shade in reach: open through the host.
   signal fallbackOpen()
+  signal fallbackShade()
 
   // The item under a point (scene coordinates) that claims vertical drags
   // for itself, if any, below `pages`.
@@ -101,42 +109,65 @@ Item {
       acceptedDevices: PointerDevice.TouchScreen
       enabled: swipe.active && !swipe.blocked
 
-      // Going up (decided at activation), the drawer took the swipe, and
-      // the finger's recent positions (scene y), for its speed.
+      // Going up or down (decided at activation), whether the drawer or shade
+      // took the swipe, and the finger's recent positions (scene y), for speed.
       property bool up: false
+      property bool down: false
       property bool linked: false
+      property bool shadeLinked: false
       property var samples: []
 
       onActiveChanged: {
         if (active) {
           up = centroid.scenePosition.y < centroid.scenePressPosition.y
+          down = !up
           samples = HomeModel.addSample([], swipe.clock(), centroid.scenePosition.y)
           swipe.travel = 0
           linked = false
-          if (!up) return
+          shadeLinked = false
           if (swipe.home && typeof swipe.home.sawTouch === "function") swipe.home.sawTouch()
-          try { linked = !!swipe.drawer && swipe.drawer.gestureBegin() === true } catch (e) { linked = false }
+          if (up) {
+            try { linked = !!swipe.drawer && swipe.drawer.gestureBegin() === true } catch (e) { linked = false }
+          } else if (down && swipe.shade && typeof swipe.shade.beginPull === "function") {
+            try { shadeLinked = swipe.shade.beginPull(false) === true } catch (e) { shadeLinked = false }
+          }
           return
         }
-        if (!up) return
-        up = false
         var speed = HomeModel.speedOf(samples, swipe.clock())
         var travel = swipe.travel
         swipe.travel = 0
-        if (linked) {
-          linked = false
-          try { swipe.drawer.gestureEnd(speed) } catch (e) { }
-        } else if (HomeModel.drawerFallbackOpens(travel, speed)) {
-          swipe.fallbackOpen()
+        if (up) {
+          up = false
+          if (linked) {
+            linked = false
+            try { swipe.drawer.gestureEnd(speed) } catch (e) { }
+          } else if (HomeModel.drawerFallbackOpens(travel, speed)) {
+            swipe.fallbackOpen()
+          }
+        } else if (down) {
+          down = false
+          if (shadeLinked && swipe.shade && typeof swipe.shade.endPull === "function") {
+            shadeLinked = false
+            try { swipe.shade.endPull(speed) } catch (e) { }
+          } else if (travel >= 48 || speed >= 300) {
+            swipe.fallbackShade()
+          }
         }
       }
 
       onCentroidChanged: {
-        if (!active || !up) return
-        swipe.travel = Math.max(0, centroid.scenePressPosition.y - centroid.scenePosition.y)
+        if (!active) return
         samples = HomeModel.addSample(samples, swipe.clock(), centroid.scenePosition.y)
-        if (linked) {
-          try { swipe.drawer.gestureMove(swipe.travel) } catch (e) { linked = false }
+        if (up) {
+          swipe.travel = Math.max(0, centroid.scenePressPosition.y - centroid.scenePosition.y)
+          if (linked) {
+            try { swipe.drawer.gestureMove(swipe.travel) } catch (e) { linked = false }
+          }
+        } else if (down) {
+          swipe.travel = Math.max(0, centroid.scenePosition.y - centroid.scenePressPosition.y)
+          if (shadeLinked && swipe.shade && typeof swipe.shade.updatePull === "function") {
+            try { swipe.shade.updatePull(swipe.travel / 320) } catch (e) { shadeLinked = false }
+          }
         }
       }
     }

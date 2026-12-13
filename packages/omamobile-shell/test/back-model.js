@@ -85,6 +85,10 @@ test("a swipe in past the threshold goes back; short, outward or mostly vertical
   assert.ok(!M.fires(60, 70, 56))
   assert.ok(!M.fires(60, -70, 56))
   assert.ok(M.fires(M.THRESHOLD, 0))
+  // A short fast flick inward also triggers back; a slow short drag does not.
+  assert.ok(M.fires(M.FLICK_MIN, 0, M.THRESHOLD, M.FLICK_VELOCITY))
+  assert.ok(!M.fires(M.FLICK_MIN, 0, M.THRESHOLD, M.FLICK_VELOCITY - 1))
+  assert.ok(!M.fires(M.FLICK_MIN - 1, 0, M.THRESHOLD, M.FLICK_VELOCITY + 200))
 })
 
 let failed = 0

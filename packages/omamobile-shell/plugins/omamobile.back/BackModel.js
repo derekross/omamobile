@@ -47,10 +47,11 @@ var ESCAPE_ARGV = ["sh", "-c",
 // asks. `shell call omamobile.back home ''` runs it too.
 var HOME_ARGV = ["omamobile-home"]
 
-// How far the finger has to come in from the edge (logical px), and how far
-// a swipe may wander along the edge for each pixel it comes in: a mostly
-// vertical drag that starts on the strip is not a back.
-var THRESHOLD = 56
+// How far the finger has to come in from the edge (logical px), and the
+// shorter distance + inward speed (px/s) that still counts as a quick flick.
+var THRESHOLD = 44
+var FLICK_MIN = 24
+var FLICK_VELOCITY = 380
 
 // 0 at the edge, 1 once a release would go back.
 function progress(inward, threshold) {
@@ -59,11 +60,14 @@ function progress(inward, threshold) {
   return v <= 0 ? 0 : Math.min(1, v / t)
 }
 
-// inward: px towards the middle of the screen; across: px along the edge.
-function fires(inward, across, threshold) {
+// inward: px towards the middle of the screen; across: px along the edge;
+// velocity: optional inward speed (px/s) at release.
+function fires(inward, across, threshold, velocity) {
   var t = threshold > 0 ? threshold : THRESHOLD
   var i = Number(inward) || 0
-  return i >= t && Math.abs(Number(across) || 0) < i
+  var v = Number(velocity) || 0
+  var a = Math.abs(Number(across) || 0)
+  return (i >= t || (i >= FLICK_MIN && v >= FLICK_VELOCITY)) && a < i * 1.15
 }
 
 // The finger's travel towards the middle, from a drag's x translation.
@@ -74,7 +78,8 @@ function inwardFor(rightEdge, translationX) {
 
 if (typeof module !== "undefined") {
   module.exports = { TERMINALS: TERMINALS, isTerminal: isTerminal,
-    ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
+    ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, HOME_ARGV: HOME_ARGV,
+    THRESHOLD: THRESHOLD, FLICK_MIN: FLICK_MIN, FLICK_VELOCITY: FLICK_VELOCITY,
     progress: progress, fires: fires, inwardFor: inwardFor
   }
 }

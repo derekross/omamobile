@@ -78,7 +78,7 @@ Item {
     function openWith(windows) {
       ToplevelManager.toplevels.values = windows
       sw.open("")
-      tryVerify(function() { return overlay.visible })
+      tryVerify(function() { return overlay.visible && sw.progress === 1 })
       waitForRendering(overlay.contentItem)
     }
 
@@ -240,6 +240,38 @@ Item {
       tap(overlay.contentItem.width / 2, overlay.contentItem.height / 2)
       compare(foot.activations, 1)
       verify(!sw.opened)
+    }
+
+    function test_mru_order_and_cycleApp() {
+      var a = fakeWindow.createObject(top, { appId: "foot", title: "A" })
+      var b = fakeWindow.createObject(top, { appId: "chromium", title: "B" })
+      var c = fakeWindow.createObject(top, { appId: "firefox", title: "C" })
+      ToplevelManager.toplevels.values = [a, b, c]
+      sw.promoteToplevel(b)
+      compare(sw.windows[0], b, "promoted window is first in MRU order")
+      verify(sw.cycleApp(-1), "cycleApp activates top window from home")
+      compare(b.activations, 1)
+    }
+
+    function test_gesture_begin_move_end_opens_smoothly() {
+      var foot = fakeWindow.createObject(top)
+      ToplevelManager.toplevels.values = [foot]
+      verify(sw.gestureBegin())
+      sw.gestureMove(200)
+      verify(sw.progress > 0.1)
+      verify(sw.gestureEnd(-400))
+      verify(sw.opened)
+      tryCompare(sw, "progress", 1, 1000)
+      // Interruptible catch: closing and grabbing mid-flight picks up from current progress.
+      sw.close()
+      sw.progress = 0.45
+      verify(sw.gestureBegin())
+      verify(sw.progress >= 0.45, "mid-flight catch preserves progress without jumping to 0")
+      sw.gestureMove(120)
+      verify(sw.progress > 0.5)
+      verify(sw.gestureEnd(0))
+      verify(sw.opened)
+      tryCompare(sw, "progress", 1, 1000)
     }
 
     // The window's first child with an id-like role: the cards list is the

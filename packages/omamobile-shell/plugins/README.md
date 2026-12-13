@@ -26,6 +26,28 @@ logical at scale 3).
 | `omamobile.mobilenetwork` | `panel` (keepLoaded) | The Mobile network page: carrier, signal, mobile data, data roaming, the APN and (under Advanced) the attach APN, the SIM PIN lock; Setup > Mobile network or the Mobile data tile's chevron. "No modem" without the modem stack (docs/TELEPHONY-APPS-PLAN.md 7.6) |
 | lockpad | none | Not built; see [Lock screen](#lock-screen-pin-pad) for why and what upstream needs |
 
+## Gestures
+
+All system touch navigation works across apps, home screens, shell sheets, and fullscreen windows without adding visual chrome:
+
+| Surface | Gesture | Action |
+| --- | --- | --- |
+| Bottom home pill / fullscreen bottom edge | Quick swipe up | Go home (or dismiss open Quick Settings / App Drawer; on home with OSK up, hide OSK and open App Drawer) |
+| Bottom home pill / fullscreen bottom edge | Swipe up and pause | Open Recent Apps (App Switcher) |
+| Bottom home pill / home dock | Swipe left or right | Quick app switch through MRU windows (2.5 s MRU-freeze cursor while chaining swipes) |
+| Bottom home pill | Double-tap | Toggle on-screen keyboard |
+| Bottom home pill / home search pill | Long-press | Start voice input |
+| Home dock | Swipe up | Open Recent Apps 1:1 under the finger |
+| Home screen | Swipe up anywhere | Open App Drawer 1:1 under the finger |
+| Home screen | Swipe down anywhere | Pull down Notification Shade 1:1 under the finger |
+| Home screen | Swipe left or right | Switch home pages |
+| Top status bar / fullscreen top edge | Pull down (left 58%) | Pull down Notification Shade 1:1 under the finger (collapsed Quick Settings + notifications) |
+| Top status bar / fullscreen top edge | Pull down (right 42%) | Pull down expanded Quick Settings 1:1 under the finger |
+| Quick Settings / Notification Shade | Swipe up (sheet, scrim, or handle) / swipe down on handle | Dismiss with projected velocity / expand or collapse sheet |
+| Recent Apps (App Switcher) | Swipe card up / down | Close app (projected velocity) / jump straight back into app |
+| Recent Apps (App Switcher) | Swipe up on bottom action band | Go home |
+| Left or right screen edge | Swipe inward (distance or fast flick) | System Back (`BackLink`: hides OSK, then closes topmost shell surface including App Drawer, Recent Apps, Quick Settings & sub-panels, else sends Escape to app or Home on terminals) |
+
 ## Enabling
 
 `phone/profile/shell.json` already does this:

@@ -35,6 +35,16 @@ Item {
   // folder, as Home.qml loads it, and a drawer published from elsewhere.
   Loader { id: link; source: "omamobile.launcher/DrawerLinkClient.qml" }
   FakeDrawer { id: fakeDrawer }
+  QtObject {
+    id: fakeShade
+    property int begins: 0
+    property real progress: 0
+    property var ends: []
+    function reset() { begins = 0; progress = 0; ends = [] }
+    function beginPull(exp) { begins++; progress = 0.02; return true }
+    function updatePull(p) { progress = p }
+    function endPull(speed) { ends = ends.concat([speed]); return true }
+  }
   property bool linkOn: true
   readonly property var drawer: linkOn && link.item ? link.item.drawer : null
   property int fallbacks: 0
@@ -96,6 +106,7 @@ Item {
     home: homeStub
     pages: pager
     drawer: view.drawer
+    shade: fakeShade
     clock: function() { return view.now }
     active: !homeStub.editing && homeStub.sheet === ""
     onFallbackOpen: view.fallbacks++
@@ -118,6 +129,7 @@ Item {
       view.linkOn = true
       view.fallbacks = 0
       fakeDrawer.reset()
+      fakeShade.reset()
       pager.goTo(0, false)
       waitForRendering(pager)
     }
@@ -252,6 +264,9 @@ Item {
       swipeFinger(Qt.point(300, 200), 0, 200, 10, 20, 0)
       compare(fakeDrawer.begins, 0)
       compare(pager.page, 0)
+      compare(fakeShade.begins, 1, "a swipe down pulls the notification shade 1:1")
+      verify(fakeShade.progress > 0.4, "shade progress tracked the drag: " + fakeShade.progress)
+      compare(fakeShade.ends.length, 1)
     }
 
     function test_no_swipe_while_editing_or_with_a_sheet() {

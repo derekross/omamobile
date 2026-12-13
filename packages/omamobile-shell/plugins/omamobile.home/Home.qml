@@ -641,6 +641,11 @@ Item {
     source: Qt.resolvedUrl("../omamobile.launcher/DrawerLinkClient.qml")
   }
   readonly property var drawer: drawerLink.item ? drawerLink.item.drawer : null
+  Loader {
+    id: shadeLink
+    source: Qt.resolvedUrl("../omamobile.quicksettings/ShadeLinkClient.qml")
+  }
+  readonly property var shade: shadeLink.item ? shadeLink.item.shade : null
   readonly property real drawerProgress: drawer && drawer.progress !== undefined ? Number(drawer.progress) || 0 : 0
   // The dock (omamobile.launcher) reserves no space, so that no window
   // changes size as the drawer opens over it; the home screen keeps its
@@ -1339,10 +1344,11 @@ Item {
         home: root
         pages: pager
         drawer: root.drawer
+        shade: root.shade
         active: HomeModel.drawerSwipeAllowed(root.appOnScreen, root.editing, root.sheet)
-        // The drawer out of reach (DrawerLink.js): open it through the
-        // host, without the keyboard, as a swipe opens it.
+        // The drawer or shade out of reach: open through the host.
         onFallbackOpen: Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.launcher", "{\"gesture\":true}"])
+        onFallbackShade: Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.quicksettings", "{\"expanded\":false}"])
       }
 
       // ---------- a short notice, with Undo after a remove

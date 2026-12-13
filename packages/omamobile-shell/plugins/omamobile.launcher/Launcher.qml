@@ -412,6 +412,26 @@ Item {
   Component.onCompleted: DrawerLink.publish(root)
   Component.onDestruction: DrawerLink.withdraw(root)
 
+  Loader {
+    id: switcherLink
+    source: Qt.resolvedUrl("../omamobile.switcher/SwitcherLinkClient.qml")
+  }
+  readonly property var switcherRef: switcherLink.item ? switcherLink.item.switcher : null
+
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "app drawer"
+      item.handler = function() {
+        if (!root.opened) return false
+        root.keyboardCall("hideKeyboard")
+        root.dismiss(0)
+        return true
+      }
+      item.active = Qt.binding(function() { return root.opened })
+    }
+  }
+
   // ---------------------------------------------------------------- dock
 
   Variants {
@@ -443,15 +463,83 @@ Item {
         anchors.fill: parent
 
         DragHandler {
+          id: dockSwipe
           target: null
-          xAxis.enabled: false
+          xAxis.enabled: true
+          yAxis.enabled: true
+          dragThreshold: 6
+          property string axis: ""
+          property real swipeX: 0
           property real swipeY: 0
-          onActiveTranslationChanged: swipeY = activeTranslation.y
+          property var samplesX: []
+          property var samplesY: []
+          property bool linked: false
+          function addSample(list, t, v) {
+            var out = []
+            for (var i = 0; i < list.length; i++) if (t - list[i].t <= 140) out.push(list[i])
+            out.push({ t: t, v: v })
+            return out
+          }
+          function speedOf(list, now) {
+            var fresh = []
+            for (var i = 0; i < list.length; i++) if (now - list[i].t <= 140) fresh.push(list[i])
+            if (fresh.length < 2) return 0
+            var dt = fresh[fresh.length - 1].t - fresh[0].t
+            return dt >= 8 ? (fresh[fresh.length - 1].v - fresh[0].v) * 1000 / dt : 0
+          }
+          onActiveTranslationChanged: {
+            if (!active) return
+            var dx = activeTranslation.x
+            var dy = activeTranslation.y
+            swipeX = dx
+            swipeY = dy
+            var now = typeof root.clock === "function" ? root.clock() : Date.now()
+            samplesX = addSample(samplesX, now, dx)
+            samplesY = addSample(samplesY, now, dy)
+            if (!axis && (Math.abs(dx) >= 8 || Math.abs(dy) >= 8)) {
+              axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? "x" : "y"
+            }
+            var sw = typeof root.switcherRef !== "undefined" ? root.switcherRef : null
+            if (axis === "y" && dy < -6) {
+              if (!linked && sw && typeof sw.gestureBegin === "function") {
+                linked = sw.gestureBegin() === true
+              }
+              if (linked && sw && typeof sw.gestureMove === "function") {
+                sw.gestureMove(-dy)
+              }
+            }
+          }
           onActiveChanged: {
-            if (active) swipeY = 0
+            if (active) {
+              axis = ""
+              swipeX = 0
+              swipeY = 0
+              samplesX = []
+              samplesY = []
+              linked = false
+              return
+            }
+            var now = typeof root.clock === "function" ? root.clock() : Date.now()
+            var vx = speedOf(samplesX, now)
+            var vy = speedOf(samplesY, now)
+            var sw = typeof root.switcherRef !== "undefined" ? root.switcherRef : null
+            if (axis === "x") {
+              if (linked && sw && typeof sw.cancelGesture === "function") sw.cancelGesture()
+              linked = false
+              if (Math.abs(swipeX) >= 30 || (Math.abs(vx) >= 340 && Math.abs(swipeX) >= 14)) {
+                if (sw && typeof sw.cycleApp === "function") sw.cycleApp(swipeX > 0 ? -1 : 1)
+              }
+              return
+            }
+            if (linked && sw && typeof sw.gestureEnd === "function") {
+              sw.gestureEnd(vy)
+              linked = false
+              return
+            }
+            linked = false
             // Through the CLI, like Omarchy's background does: a plugin may
             // only summon panels it owns, and the switcher is its own plugin.
-            else if (swipeY < -24)
+            if (swipeY < -24 || (vy <= -280 && swipeY < -14))
               Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.switcher", "{}"])
           }
         }
@@ -724,6 +812,33 @@ Item {
           anchors.fill: parent
           strip: root.oskOpen ? "keyboard" : "pill"
         }
+      }
+    }
+  }
+
+  // Invisible touch-only bottom edge strip while a fullscreen window covers
+  // the screen (ExclusionMode.Ignore, zero drawn chrome) so fullscreen apps
+  // never trap the user.
+  Variants {
+    model: Quickshell.screens
+
+    PanelWindow {
+      id: fullscreenStrip
+      required property var modelData
+      screen: modelData
+
+      visible: root.fullscreenOnScreen && !root.opened && !root.sessionLocked
+      anchors { bottom: true; left: true; right: true }
+      implicitHeight: Math.max(24, Style.space(26))
+      exclusionMode: ExclusionMode.Ignore
+      color: "transparent"
+      WlrLayershell.namespace: "omamobile-home-fullscreen"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+      HomeSwipe {
+        anchors.fill: parent
+        strip: "fullscreen"
       }
     }
   }
@@ -1233,47 +1348,141 @@ Item {
     DragHandler {
       id: swipe
       target: null
-      xAxis.enabled: false
+      xAxis.enabled: true
+      yAxis.enabled: true
+      dragThreshold: 4
+      property string axis: ""
+      property real swipeX: 0
       property real swipeY: 0
+      property var samplesX: []
+      property var samplesY: []
       property bool recents: false
+      property bool prepared: false
+      function addSample(list, t, v) {
+        var out = []
+        for (var i = 0; i < list.length; i++) if (t - list[i].t <= 140) out.push(list[i])
+        out.push({ t: t, v: v })
+        return out
+      }
+      function speedOf(list, now) {
+        var fresh = []
+        for (var i = 0; i < list.length; i++) if (now - list[i].t <= 140) fresh.push(list[i])
+        if (fresh.length < 2) return 0
+        var dt = fresh[fresh.length - 1].t - fresh[0].t
+        return dt >= 8 ? (fresh[fresh.length - 1].v - fresh[0].v) * 1000 / dt : 0
+      }
+      function qsOpen() {
+        return typeof root.shell !== "undefined" && !!root.shell
+          && typeof root.shell.isPluginOpen === "function"
+          && root.shell.isPluginOpen("omamobile.quicksettings")
+      }
       onActiveTranslationChanged: {
-        swipeY = activeTranslation.y
-        // Over the open drawer a swipe only closes it: recent apps from
-        // there left the drawer half open over the next app.
-        if (recents || root.opened) return
-        if (swipeY < -120) {
-          recents = true
+        if (!active) return
+        var dx = activeTranslation.x
+        var dy = activeTranslation.y
+        swipeX = dx
+        swipeY = dy
+        var now = typeof root.clock === "function" ? root.clock() : Date.now()
+        samplesX = addSample(samplesX, now, dx)
+        samplesY = addSample(samplesY, now, dy)
+        if (!axis && (Math.abs(dx) >= 8 || Math.abs(dy) >= 8)) {
+          axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? "x" : "y"
+        }
+        var sw = typeof root.switcherRef !== "undefined" ? root.switcherRef : null
+        if (axis === "x") {
           hold.stop()
-          root.showRecents()
-        } else if (swipeY < -24) {
-          hold.restart()
+          if (prepared && sw && typeof sw.cancelGesture === "function") {
+            sw.cancelGesture()
+            prepared = false
+          }
+          return
+        }
+        // Over the open drawer or quick settings a swipe only closes it.
+        if (recents || root.opened || qsOpen()) return
+        if (dy < -6 && !prepared && sw && typeof sw.gesturePrepare === "function") {
+          prepared = sw.gesturePrepare() === true
+        }
+        // Quick upward flick keeps restarting `hold` so release goes home;
+        // slowing down / pausing past -42 px opens recent apps cleanly.
+        if (dy <= -42) {
+          var vy = speedOf(samplesY, now)
+          var wantMs = dy <= -115 ? 65 : 110
+          var speedGate = dy <= -115 ? -340 : -240
+          if (hold.interval !== wantMs) hold.interval = wantMs
+          if (vy < speedGate) {
+            hold.restart()
+          } else if (!hold.running) {
+            hold.start()
+          }
+        } else {
+          hold.stop()
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; return }
+        if (active) {
+          axis = ""
+          swipeX = 0
+          swipeY = 0
+          samplesX = []
+          samplesY = []
+          recents = false
+          prepared = false
+          hold.interval = 110
+          hold.stop()
+          return
+        }
         hold.stop()
+        var now = typeof root.clock === "function" ? root.clock() : Date.now()
+        var vx = speedOf(samplesX, now)
+        var vy = speedOf(samplesY, now)
+        var sw = typeof root.switcherRef !== "undefined" ? root.switcherRef : null
+        if (axis === "x") {
+          if (prepared && sw && typeof sw.cancelGesture === "function") sw.cancelGesture()
+          prepared = false
+          if (Math.abs(swipeX) >= 34 || (Math.abs(vx) >= 360 && Math.abs(swipeX) >= 16)) {
+            if (sw && typeof sw.cycleApp === "function") sw.cycleApp(swipeX > 0 ? -1 : 1)
+          }
+          return
+        }
         console.log("omamobile-home-indicator: swipe", Math.round(swipeY), recents ? "recents" : "", "(" + swipeArea.strip + ")")
-        if (!recents && swipeY < -24 && root.opened) {
+        if (recents) { prepared = false; return }
+        if (prepared && sw && typeof sw.cancelGesture === "function") sw.cancelGesture()
+        prepared = false
+        if (qsOpen() && (swipeY <= -22 || (vy <= -260 && swipeY < -10))) {
+          root.shell.hide("omamobile.quicksettings")
+          return
+        }
+        if (root.opened && (swipeY <= -22 || (vy <= -260 && swipeY < -10))) {
           // Over the drawer (searching): the keyboard goes and the drawer
           // closes, back to the home screen.
           root.keyboardCall("hideKeyboard")
-          root.dismiss(0)
-        } else if (!recents && swipeY < -24 && !root.appOnScreen) {
+          root.dismiss(vy)
+          return
+        }
+        if (swipeY > -22 && vy > -260) return
+        if (!root.appOnScreen && (swipeY <= -24 || (vy <= -280 && swipeY < -14))) {
           // On the home screen (the keyboard's strip, no app): the drawer
           // opens, as the dock's swipe does, and the keyboard goes.
           root.keyboardCall("hideKeyboard")
           root.expand()
-        } else if (!recents && swipeY < -24) root.goHome()
+          return
+        }
+        if (swipeY <= -24 || (vy <= -280 && swipeY < -14)) {
+          if (root.oskOpen) root.keyboardCall("hideKeyboard")
+          root.goHome()
+        }
       }
     }
 
     Timer {
       id: hold
-      interval: 350
+      interval: 110
       onTriggered: {
-        if (!swipe.active || swipe.recents || root.opened) return
+        if (!swipe.active || swipe.recents || swipe.axis === "x" || root.opened || swipe.qsOpen()) return
         swipe.recents = true
-        root.showRecents()
+        var sw = typeof root.switcherRef !== "undefined" ? root.switcherRef : null
+        if (sw && typeof sw.commitOpen === "function") sw.commitOpen(0)
+        else root.showRecents()
       }
     }
   }

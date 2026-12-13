@@ -72,7 +72,7 @@ Item {
   }
 
   // The touchable strip at each edge, and the width its window draws in.
-  readonly property int edge: 14
+  readonly property int edge: 18
   readonly property int arrowSize: Math.max(40, Style.space(40))
   readonly property int reach: arrowSize + 24
 
@@ -164,12 +164,30 @@ Item {
         DragHandler {
           id: swipe
           target: null
+          dragThreshold: 4
+          property var samples: []
+          property real vx: 0
           readonly property real inward: active ? BackModel.inwardFor(win.rightEdge, activeTranslation.x) : 0
           readonly property real across: active ? activeTranslation.y : 0
           readonly property real progress: BackModel.progress(inward, BackModel.THRESHOLD)
-          readonly property bool armed: BackModel.fires(inward, across, BackModel.THRESHOLD)
+          readonly property bool armed: BackModel.fires(inward, across, BackModel.THRESHOLD, vx)
           property real atY: 0
           property bool wasArmed: false
+          onActiveTranslationChanged: {
+            if (!active) return
+            var now = Date.now()
+            var inv = BackModel.inwardFor(win.rightEdge, activeTranslation.x)
+            var s = []
+            for (var i = 0; i < samples.length; i++) if (now - samples[i].t <= 140) s.push(samples[i])
+            s.push({ t: now, x: inv })
+            samples = s
+            if (s.length >= 2) {
+              var dt = s[s.length - 1].t - s[0].t
+              vx = dt >= 8 ? (s[s.length - 1].x - s[0].x) / dt * 1000 : 0
+            } else {
+              vx = 0
+            }
+          }
           onCentroidChanged: if (active) atY = centroid.position.y
           // One threshold tick per gesture, even if the finger crosses back.
           property bool feedbackSent: false
