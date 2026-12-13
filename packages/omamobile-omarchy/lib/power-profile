@@ -5,12 +5,22 @@
 # nothing to drive: the placeholder it falls back to offers only Power-saver
 # and Balanced and changes nothing. This package's drop-in starts the daemon
 # with its fake driver, which offers all three and changes nothing either,
-# and this follows the active profile and sets each cpufreq policy's limits:
+# and this follows the active profile and sets each cpufreq policy's limits
+# along with optional scheduler and GPU devfreq/runtime-PM knobs:
 #   power-saver  ceiling at the highest step at or below POWER_SAVER_PERCENT
-#                of the cluster's top frequency (60 by default)
-#   balanced     the cluster's full range
+#                of the cluster's top frequency (60 by default), slower
+#                schedutil rate_limit_us (10000), RT uclamp floor off (0),
+#                slower GPU devfreq polling/thresholds and tighter GPU
+#                autosuspend delay ceiling (min 50 ms)
+#   balanced     the cluster's full range and every knob's recorded boot value
 #   performance  floor at the highest step at or below PERFORMANCE_PERCENT of
-#                the top (50 by default), ceiling at the top
+#                the top (50 by default), ceiling at the top, faster schedutil
+#                rate_limit_us (500) and GPU devfreq polling/thresholds, boot
+#                values for RT uclamp and GPU autosuspend
+# Each optional scheduler/GPU knob's original kernel boot value is snapshotted
+# once into /run/omamobile-power-profile/boot-values before modification so
+# balanced and restore always return exact board-native defaults. Missing or
+# read-only sysfs/proc knobs are silently skipped.
 # schedutil still picks the speed between them, and thermal limits still win.
 # A phone is on Performance only when its owner picks it: Omarchy picks it on
 # AC when it is offered and nothing is saved for that source, so
@@ -23,11 +33,15 @@
 # against. The unit doesn't start there either.
 #   power-profile watch          follow power-profiles-daemon (the service)
 #   power-profile apply PROFILE  set the limits for PROFILE once
-#   power-profile restore        give every cluster its full range back
+#   power-profile restore        give every cluster its full range and boot values back
 # /etc/omamobile/power-profile.conf may set POWER_SAVER_PERCENT and
 # PERFORMANCE_PERCENT (10-100).
 set -euo pipefail
 cpufreq=${OMAMOBILE_CPUFREQ:-/sys/devices/system/cpu/cpufreq}
+proc_kernel=${OMAMOBILE_PROC_KERNEL:-/proc/sys/kernel}
+devfreq=${OMAMOBILE_DEVFREQ:-/sys/class/devfreq}
+state_dir=${OMAMOBILE_POWER_PROFILE_STATE:-/run/omamobile-power-profile}
+boot_file=$state_dir/boot-values
 conf=${OMAMOBILE_POWER_PROFILE_CONF:-/etc/omamobile/power-profile.conf}
 off=${OMAMOBILE_POWER_PROFILE_OFF:-/usr/share/omamobile/power-profile-off}
 bus=org.freedesktop.UPower.PowerProfiles
@@ -52,9 +66,152 @@ step_below() {
   (( best > 0 )) && echo "$best" || echo "$limit"
 }
 
+label() {
+  local f=$1
+  case $f in
+    "$cpufreq"/*) echo "${f#"$cpufreq"/}" ;;
+    "$devfreq"/*) echo "${f#"$devfreq"/}" ;;
+    "$proc_kernel"/*) echo "${f#"$proc_kernel"/}" ;;
+    *) echo "$f" ;;
+  esac
+}
+
+try_write() { # FILE VALUE (returns 1 on write failure, quiet)
+  local cur=""
+  read -r cur < "$1" 2>/dev/null || true
+  [[ $cur == "$2" ]] && return 0
+  echo "$2" > "$1" 2>/dev/null
+}
+
 write() { # FILE VALUE
-  [[ $(<"$1") == "$2" ]] && return 0
-  echo "$2" > "$1" 2>/dev/null || echo "power-profile: ${1#"$cpufreq"/}: could not set $2" >&2
+  try_write "$1" "$2" || echo "power-profile: $(label "$1"): could not set $2" >&2
+}
+
+# Record FILE's original kernel boot value once in $boot_file and print it.
+# Returns 1 if FILE cannot be read as an integer or the snapshot cannot be saved.
+boot_val() {
+  local file=$1 key val
+  if [[ -r $boot_file ]]; then
+    while IFS=$'\t' read -r key val || [[ -n $key ]]; do
+      if [[ $key == "$file" ]]; then
+        [[ $val =~ ^-?[0-9]+$ ]] || return 1
+        printf '%s\n' "$val"
+        return 0
+      fi
+    done < "$boot_file"
+  fi
+  [[ -r $file ]] || return 1
+  val=""
+  read -r val < "$file" || [[ -n $val ]] || return 1
+  [[ $val =~ ^-?[0-9]+$ ]] || return 1
+  mkdir -p "$state_dir" 2>/dev/null || return 1
+  printf '%s\t%s\n' "$file" "$val" >> "$boot_file" 2>/dev/null || return 1
+  printf '%s\n' "$val"
+}
+
+apply_schedutil() {
+  local profile=$1 rl boot target
+  for rl in "$cpufreq"/policy*/schedutil/rate_limit_us; do
+    [[ -r $rl && -w $rl ]] || continue
+    boot=$(boot_val "$rl") || continue
+    case $profile in
+      power-saver) target=10000 ;;
+      performance) target=500 ;;
+      *) target=$boot ;;
+    esac
+    write "$rl" "$target"
+  done
+}
+
+apply_uclamp_rt() {
+  local profile=$1 f=$proc_kernel/sched_util_clamp_min_rt_default boot target
+  [[ -r $f && -w $f ]] || return 0
+  boot=$(boot_val "$f") || return 0
+  case $profile in
+    power-saver) target=0 ;;
+    *) target=$boot ;;
+  esac
+  write "$f" "$target"
+}
+
+is_gpu_devfreq() {
+  local d=$1 name=${1##*/}
+  [[ -d $d/device/drm ]] && return 0
+  case ${name,,} in
+    *gpu*|*mali*|*adreno*|*kgsl*|*panfrost*|*panthor*|*pvr*) return 0 ;;
+  esac
+  return 1
+}
+
+# simple_ondemand requires downdifferential <= upthreshold on every write.
+# Lowering upthreshold writes downdifferential first; raising upthreshold
+# writes upthreshold first. Falls back to the opposite order on write error.
+write_thresholds() { # UP_FILE DOWN_FILE NEW_UP NEW_DOWN
+  local uf=$1 df=$2 nu=$3 nd=$4 cur_up=""
+  read -r cur_up < "$uf" 2>/dev/null || true
+  if [[ $cur_up =~ ^[0-9]+$ ]] && (( nu < cur_up )); then
+    if try_write "$df" "$nd"; then
+      write "$uf" "$nu"
+    else
+      write "$uf" "$nu"
+      write "$df" "$nd"
+    fi
+  else
+    if try_write "$uf" "$nu"; then
+      write "$df" "$nd"
+    else
+      write "$df" "$nd"
+      write "$uf" "$nu"
+    fi
+  fi
+}
+
+apply_devfreq() {
+  local profile=$1 d gov pi uf df as boot boot_up boot_down target t_up t_down
+  for d in "$devfreq"/*; do
+    [[ -d $d ]] || continue
+    is_gpu_devfreq "$d" || continue
+
+    gov=""
+    [[ -r $d/governor ]] && { read -r gov < "$d/governor" || true; }
+    if [[ ! -e $d/governor || $gov == simple_ondemand ]]; then
+      pi=$d/polling_interval
+      if [[ -r $pi && -w $pi ]] && boot=$(boot_val "$pi") && (( boot > 0 )); then
+        case $profile in
+          power-saver) target=100 ;;
+          performance) target=20 ;;
+          *) target=$boot ;;
+        esac
+        write "$pi" "$target"
+      fi
+
+      uf=$d/upthreshold
+      df=$d/downdifferential
+      if [[ -r $uf && -w $uf && -r $df && -w $df ]] \
+        && boot_up=$(boot_val "$uf") && boot_down=$(boot_val "$df"); then
+        case $profile in
+          power-saver) t_up=90 t_down=5 ;;
+          performance) t_up=60 t_down=10 ;;
+          *) t_up=$boot_up t_down=$boot_down ;;
+        esac
+        write_thresholds "$uf" "$df" "$t_up" "$t_down"
+      fi
+    fi
+
+    # Strictly a ceiling: never modify when autosuspend is disabled (<= 0)
+    # and never raise the delay above the board's boot value.
+    as=$d/device/power/autosuspend_delay_ms
+    if [[ -r $as && -w $as ]] && boot=$(boot_val "$as") && (( boot > 0 )); then
+      case $profile in
+        power-saver)
+          target=50
+          (( boot < target )) && target=$boot
+          ;;
+        *) target=$boot ;;
+      esac
+      write "$as" "$target"
+    fi
+  done
 }
 
 apply() {
@@ -75,6 +232,9 @@ apply() {
     write "$p/scaling_max_freq" "$ceiling"
     write "$p/scaling_min_freq" "$floor"
   done
+  apply_schedutil "$profile"
+  apply_uclamp_rt "$profile"
+  apply_devfreq "$profile"
   echo "power-profile: $profile"
 }
 

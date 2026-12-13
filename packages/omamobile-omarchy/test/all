@@ -70,9 +70,18 @@ bash test/run-mode.sh || fail "the /run mode rule"
   || fail "the power-profile unit starts with the daemon"
 grep -qxF 'ConditionPathExists=!/usr/share/omamobile/power-profile-off' "$u/omamobile-power-profile.service" \
   || fail "the power-profile unit stays off on a device that ships power-profile-off"
+grep -qxF 'RuntimeDirectory=omamobile-power-profile' "$u/omamobile-power-profile.service" \
+  || fail "the power-profile unit keeps a runtime directory for boot snapshots"
+grep -qxF 'RuntimeDirectoryPreserve=yes' "$u/omamobile-power-profile.service" \
+  || fail "the power-profile unit preserves boot snapshots across restarts"
 grep -qxF 'ExecStart=/usr/lib/omamobile-omarchy/power-profile watch' "$u/omamobile-power-profile.service" || fail "the unit follows the profile"
 grep -qxF 'ExecStopPost=/usr/lib/omamobile-omarchy/power-profile restore' "$u/omamobile-power-profile.service" \
   || fail "the unit gives the top frequency back when it stops"
+if command -v systemd-analyze >/dev/null; then
+  systemd-analyze verify --root="$t/stage" --man=no "$u/omamobile-power-profile.service" 2>&1 \
+    | grep -v "power-profiles-daemon\.service\|Failed to prepare filename\|is not executable" | grep . \
+    && fail "systemd-analyze verify omamobile-power-profile.service"
+fi
 grep -qxF 'Environment=POWER_PROFILE_DAEMON_FAKE_DRIVER=1' "$u/power-profiles-daemon.service.d/10-omamobile.conf" \
   || fail "power-profiles-daemon offers all three profiles"
 pass "install stages the power-profile follower, starts it at boot, and gives the daemon all three profiles"

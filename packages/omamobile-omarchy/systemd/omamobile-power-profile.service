@@ -1,5 +1,5 @@
 [Unit]
-Description=Omamobile: power profiles set the CPU ceilings
+Description=Omamobile: power profiles set CPU, scheduler and GPU knobs
 Documentation=https://github.com/derekross/omamobile/issues/1027
 After=power-profiles-daemon.service
 # Started with the daemon, not by multi-user.target: the daemon's own unit is
@@ -11,6 +11,8 @@ ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0
 ConditionPathExists=!/usr/share/omamobile/power-profile-off
 
 [Service]
+RuntimeDirectory=omamobile-power-profile
+RuntimeDirectoryPreserve=yes
 ExecStart=/usr/lib/omamobile-omarchy/power-profile watch
 ExecStopPost=/usr/lib/omamobile-omarchy/power-profile restore
 Restart=on-failure
