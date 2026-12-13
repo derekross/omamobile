@@ -237,8 +237,9 @@ Usage: extract-vendor-firmware [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
   -s SKU   husky: the hardware SKU (androidboot.hardware.sku), which picks the NVRAM
   -f       skip the device checks (android-info.txt board=$DEVICE, the vendor build.prop);
            dipper always requires vendor/build.prop to identify the backup as dipper
-  -c FILE  also copy the camera HAL APEX (/vendor/apex/com.google.pixel.camera.hal.apex)
-           to FILE, for tools/extract-camera-data --apex (tools/phone-provision uses it)
+  -c FILE  cheetah and stallion: also copy the camera HAL APEX
+           (/vendor/apex/com.google.pixel.camera.hal.apex) to FILE, for
+           tools/extract-camera-data --apex (tools/phone-provision uses it)
 
 Install on the phone (from the omamobile repo):
   tar -C OUTDIR -cf - usr | tools/phone-ssh 'tar -C / -xf -'
@@ -431,8 +432,10 @@ case $DEVICE_OPT in
   *) die "unknown device $DEVICE_OPT (cheetah, panther, raven, tegu, stallion, husky, akita, kodiak or dipper)" ;;
 esac
 [[ $DEVICE == husky || -z $SKU ]] || die "-s is for husky only"
-# The camera data flow (tools/extract-camera-data) exists for cheetah only
-[[ $DEVICE == cheetah || -z $CAMERA_APEX ]] || die "-c is cheetah's (no camera support for $DEVICE yet)"
+# The camera data flow (tools/extract-camera-data, through tools/phone-provision)
+# exists for cheetah and stallion
+[[ $DEVICE == cheetah || $DEVICE == stallion || -z $CAMERA_APEX ]] ||
+  die "-c is for cheetah and stallion (no camera support for $DEVICE yet)"
 SRC=$(readlink -f "$1")
 if [[ $DEVICE == dipper ]]; then
   [[ -d $SRC ]] || die "dipper SOURCE must be a local backup directory containing vendor/, modem/ and bluetooth/"

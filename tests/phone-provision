@@ -23,6 +23,10 @@
 # 600, its other lines kept on a second run), the six lines into
 # modem-nv.sha256, the refusals with nothing written, and the value never in
 # the output, a bash -x trace or the laptop's staging.
+# Stallion uses the same first-install checks, with stand-in extractors and
+# a fake venv: firmware, sensor registry, its three chroots and three camera
+# files reach the stand-in phone; no service is started or enabled. Without
+# unicorn cameras are skipped, and a dry run never extracts or contacts it.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 SRC=$PWD
@@ -115,16 +119,18 @@ pass "--fingerprint works from a backup directory with a space in its path"
 # ssh records any call, so a call made before the refusal is caught even
 # if the tool ignores its failure
 : > "$t/factory.zip"
-for o in --fingerprint "--fingerprint --restore-td" --import-home --restore-config --restore-wifi --with-waves --force "--restore $t" "--backup $t"; do
-  # shellcheck disable=SC2086 # the --restore and --backup cases are two words on purpose
-  if out=$(PHONE_SSH=$t/no-ssh tools/phone-provision -d raven --dry-run --work "$t/work" $o "$t/factory.zip" 2>&1); then
-    fail "-d raven refuses $o"
-  fi
-  named=${o%% *}; [[ $named == --backup ]] && named=--restore
-  grep -qF -- "-d raven doesn't support $named" <<<"$out" || { echo "$out"; fail "says it refuses $o"; }
-  [[ ! -e $t/ssh.calls ]] || { cat "$t/ssh.calls"; fail "-d raven refuses $o without contacting the phone"; }
+for dev in raven stallion; do
+  for o in --fingerprint "--fingerprint --restore-td" --import-home --restore-config --restore-wifi --with-waves --force "--restore $t" "--backup $t"; do
+    # shellcheck disable=SC2086 # the --restore and --backup cases are two words on purpose
+    if out=$(PHONE_SSH=$t/no-ssh tools/phone-provision -d "$dev" --dry-run --work "$t/work" $o "$t/factory.zip" 2>&1); then
+      fail "-d $dev refuses $o"
+    fi
+    named=${o%% *}; [[ $named == --backup ]] && named=--restore
+    grep -qF -- "-d $dev doesn't support $named" <<<"$out" || { echo "$out"; fail "says it refuses $o"; }
+    [[ ! -e $t/ssh.calls ]] || { cat "$t/ssh.calls"; fail "-d $dev refuses $o without contacting the phone"; }
+  done
+  pass "-d $dev refuses cheetah's backup and fingerprint options"
 done
-pass "-d raven refuses cheetah's backup and fingerprint options"
 
 out=$(PHONE_SSH=$t/no-ssh tools/phone-provision --dry-run --skip-extract --restore "$B" --work "$t/work" --user alice 2>&1)
 grep -q 'speaker.conf\|nmconnection\|home.json\|omamobile-fp' <<<"$out" && fail "config, Wi-Fi, home and fingerprint stay opt-in"
@@ -282,7 +288,7 @@ cat > "$t/check-ssh" <<'EOF'
 case $* in
   true | "getent passwd 'alice' >/dev/null") exit 0 ;;
   "uname -r") echo 7.3.0-test; exit 0 ;;
-  "BOOTCONFIG='"*"' ACTION=check sh -s") exec sh -c "$1" ;;
+  "BOOTCONFIG='"*"' ACTION=check"*' sh -s') exec sh -c "$1" ;;
 esac
 printf '%s\n' "$*" >> "$T/pushes"
 cat > /dev/null
@@ -450,22 +456,40 @@ cp tools/phone-provision "$t/raven-repo/tools/phone-provision"
 cat > "$t/raven-repo/tools/extract-vendor-firmware" <<'EOF'
 #!/bin/bash
 set -euo pipefail
-echo "fw" >> "$T/extract.calls"
-out=""
-while (($#)); do [[ $1 == -o ]] && out=$2; shift; done
+echo "fw $*" >> "$T/extract.calls"
+out="" apex="" dev=""
+while (($#)); do
+  case $1 in -o) out=$2 ;; -c) apex=$2 ;; -d) dev=$2 ;; esac
+  shift
+done
 mkdir -p "$out/usr/lib/firmware/updates" "$out/usr/share/omamobile/sensors/registry"
-: > "$out/usr/lib/firmware/updates/fw.bin"
-: > "$out/usr/share/omamobile/sensors/registry/reg.json"
+if [[ $dev == stallion ]]; then
+  mkdir -p "$out/usr/lib/firmware/updates/brcm"
+  echo "fake AoC" > "$out/usr/lib/firmware/updates/aoc-stallion.bin"
+  echo "fake Wi-Fi" > "$out/usr/lib/firmware/updates/brcm/brcmfmac4383-pcie.google,zumapro-stallion.bin"
+else
+  : > "$out/usr/lib/firmware/updates/fw.bin"
+fi
+echo "fake registry" > "$out/usr/share/omamobile/sensors/registry/reg.json"
+[[ -z $apex ]] || echo "fake APEX" > "$apex"
 [[ -z ${MUTATE_SUMS:-} ]] || sed -i -E 's/^0/1/; t; s/^./0/' "$MUTATE_SUMS"
 EOF
 cat > "$t/raven-repo/tools/extract-vendor-chroot" <<'EOF'
 #!/bin/bash
 set -euo pipefail
-echo "chroot" >> "$T/extract.calls"
-out=""
-while (($#)); do [[ $1 == -o ]] && out=$2; shift; done
-mkdir -p "$out"
-: > "$out/MANIFEST"
+echo "chroot $*" >> "$T/extract.calls"
+out="" profile="" dev=""
+while (($#)); do
+  case $1 in -o) out=$2 ;; -p) profile=$2 ;; -d) dev=$2 ;; esac
+  shift
+done
+if [[ $dev == stallion ]]; then
+  case $profile in modem | modem-svc | gnss-slsi) ;; *) exit 1 ;; esac
+fi
+mkdir -p "$out/root"
+echo "$profile" > "$out/MANIFEST"
+echo "fake stub list" > "$out/STUBS"
+echo "fake vendor file" > "$out/root/vendor-file"
 EOF
 chmod +x "$t/raven-repo/tools/extract-vendor-firmware" "$t/raven-repo/tools/extract-vendor-chroot"
 raven_real() {
@@ -485,10 +509,10 @@ raven_staged_ok "single read despite later file change"
 rm -f "$t/extract.calls" "$t/pushes"
 pass "raven real run (no Docker): refuses bad SHA256SUMS before extraction and reads SHA256SUMS once"
 
-# Under bash -x, neither Raven nor cheetah first-install traces any NV checksum,
-# and xtrace stays active after the NV helpers return
-for dev in raven cheetah; do
-  extra=(--user alice --first-install)
+# Under bash -x, no device's first-install traces any NV checksum, and
+# xtrace stays active after the NV helpers return.
+for dev in raven cheetah stallion; do
+  extra=(-d "$dev" --user alice --first-install)
   [[ $dev != raven ]] || extra=(-d raven --getprop "$t/raven-getprop.txt")
   out=$(HOME=$H PHONE_SSH=$t/no-ssh bash -x tools/phone-provision "${extra[@]}" \
     --dry-run --nv-backup "$N" --work "$t/work" "$t/factory.zip" 2>&1) ||
@@ -497,7 +521,130 @@ for dev in raven cheetah; do
   no_nv_sums "NV checksums never appear in a bash -x trace ($dev)"
 done
 [[ ! -e $t/ssh.calls ]] || fail "bash -x dry runs never contact the phone"
-pass "bash -x dry runs (raven and cheetah first-install): succeed with no NV checksum in the trace"
+pass "bash -x dry runs (raven, cheetah and stallion first-install): succeed with no NV checksum in the trace"
+
+# Stallion: the same fake factory/extractors, a venv that handles only the
+# dependency probe and the three documented camera invocations, and a phone
+# that unpacks push_tree's tar streams into a temporary root. Nothing runs
+# on a real phone, and any service/modprobe/reboot command is refused.
+mkdir -p "$H/.cache/omamobile-venv/bin" "$t/stallion-phone"
+cat > "$H/.cache/omamobile-venv/bin/python" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+if [[ $1 == -c ]]; then exit "${NO_UNICORN:-0}"; fi
+echo "camera $*" >> "$T/extract.calls"
+[[ $1 == tools/extract-camera-data && $2 == --apex && -f $3 && $4 == --sensor ]] || exit 1
+if [[ $# == 7 && $5 == none && $6 == --phy-output && ${7##*/} == zumapro-dcphy.bin ]]; then
+  echo "fake PHY" > "$7"
+else
+  [[ $# == 8 ]] || exit 1
+  case $5:$6:$7:${8##*/} in
+    s5kgn8:--no-phy:-o:s5kgn8-main.bin | imx712:--no-phy:-o:imx712-uw.bin) ;;
+    *) exit 1 ;;
+  esac
+  printf 'fake %s\n' "$5" > "$8"
+fi
+EOF
+chmod +x "$H/.cache/omamobile-venv/bin/python"
+cat > "$t/stallion-ssh" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$T/stallion.calls"
+root=$T/stallion-phone
+case $* in
+  true | "getent passwd 'alice' >/dev/null") exit 0 ;;
+  "uname -r") echo 7.3.0-test; exit 0 ;;
+  "BOOTCONFIG='"*"' ACTION=check DEVICE=stallion sh -s") exec sh -c "$1" ;;
+  "BOOTCONFIG='"*"' ACTION=write DEVICE=stallion sh -s")
+    # Only remap the destination into the temporary phone root; run the
+    # actual writer, including its check, with no host-root chown needed.
+    sed -e "s|d=/var/lib/omamobile-vendor/modem|d=$root/var/lib/omamobile-vendor/modem|" \
+        -e '/^chown 0:0 /d' -e 's/stat -c %a:%u:%g/stat -c %a/' -e 's/ = 600:0:0 / = 600 /' |
+      sh -c "$1"
+    exit ;;
+  "cd '"*" && sha256sum -c --quiet")
+    dest=${1#*\'}; dest=${dest%%\'*}
+    cd "$root$dest"; exec sha256sum -c --quiet ;;
+  "chmod -R go+rX,go-w /usr/lib/omamobile-vendor/gnss-slsi")
+    chmod -R go+rX,go-w "$root/usr/lib/omamobile-vendor/gnss-slsi"; exit ;;
+  "set -e"*)
+    dest=${1#*mkdir -p \'}; dest=${dest%%\'*}
+    mkdir -p "$root$dest"
+    # Root's tar preserves file modes; this stand-in runs unprivileged.
+    tar -C "$root$dest" -xpf - --no-same-owner --no-overwrite-dir
+    exit ;;
+esac
+echo "unexpected phone command" >&2
+exit 1
+EOF
+chmod +x "$t/stallion-ssh"
+stallion() {
+  (umask 077 && HOME=$H PHONE_SSH=${STALLION_SSH:-$t/stallion-ssh} PHONE_BOOTCONFIG=$t/bootconfig \
+    "$t/raven-repo/tools/phone-provision" -d stallion --user alice --nv-backup "$N" \
+    --work "$t/work" "$@" "$t/factory.zip" < /dev/null) 2>&1
+}
+rm -f "$t/extract.calls" "$t/stallion.calls"
+out=$(STALLION_SSH=$t/no-ssh stallion --dry-run --first-install) || { echo "$out"; fail "stallion dry run succeeds"; }
+[[ ! -e $t/ssh.calls && ! -e $t/extract.calls && ! -e $t/stallion.calls ]] || fail "stallion dry run never contacts the phone or extracts files"
+[[ -z $(ls -A "$t/work") && -z $(ls -A "$t/stallion-phone") ]] || fail "stallion dry run leaves no staged data or phone writes"
+for line in "tools/extract-vendor-firmware -d stallion" "--sensor s5kgn8 --no-phy" "--sensor imx712 --no-phy" "--sensor none --phy-output" \
+  "systemctl restart omamobile-stallion-aoc" "the modem stays a by-hand start"; do
+  grep -qF -- "$line" <<<"$out" || { echo "$out"; fail "stallion dry run: $line"; }
+done
+pass "stallion dry run: all three cameras planned, no extraction or phone writes"
+
+# Invalid first-install inputs must stop before extraction or any push.
+for how in no-nv bad-nv bad-board skip-extract; do
+  extra=()
+  case $how in
+    no-nv) extra=(--nv-backup "") ;;
+    bad-nv) extra=(--nv-backup "$t/nv-none") ;;
+    bad-board) printf 'androidboot.cdt_hwid = "not-hex"\n' > "$t/bootconfig" ;;
+    skip-extract) extra=(--skip-extract) ;;
+  esac
+  if out=$(stallion "${extra[@]}"); then echo "$out"; fail "stallion refuses $how"; fi
+  [[ ! -e $t/extract.calls && -z $(ls -A "$t/stallion-phone") ]] || fail "stallion $how refuses before extraction or writes"
+  printf 'androidboot.cdt_hwid = "%s"\n' "$hwid" > "$t/bootconfig"
+done
+pass "stallion: missing NV backup, missing SHA256SUMS, malformed board id and --skip-extract refused"
+
+out=$(stallion --first-install) || { echo "$out"; fail "stallion first install succeeds"; }
+P=$t/stallion-phone
+[[ $(cat "$P/usr/lib/firmware/updates/aoc-stallion.bin") == "fake AoC" &&
+   $(cat "$P/usr/lib/firmware/updates/brcm/brcmfmac4383-pcie.google,zumapro-stallion.bin") == "fake Wi-Fi" &&
+   $(cat "$P/usr/share/omamobile/sensors/registry/reg.json") == "fake registry" ]] || fail "stallion pushes firmware and sensor registry at their original paths"
+for p in modem modem-svc gnss-slsi; do
+  [[ $(cat "$P/usr/lib/omamobile-vendor/$p/MANIFEST") == "$p" &&
+     -f $P/usr/lib/omamobile-vendor/$p/root/vendor-file &&
+     -f $P/usr/lib/omamobile-vendor/$p/STUBS ]] || fail "stallion installs the complete $p chroot"
+done
+for f in s5kgn8-main imx712-uw zumapro-dcphy; do
+  [[ -s $P/usr/lib/firmware/omamobile/camera/$f.bin &&
+     $(stat -c %a "$P/usr/lib/firmware/omamobile/camera/$f.bin") == 644 ]] || fail "stallion installs $f.bin mode 644"
+done
+cmp -s "$P/etc/omamobile/modem-nv.sha256" "$t/nv-six" || fail "stallion pushes exactly its six NV checksums"
+[[ $(stat -c %a "$P/etc/omamobile/modem-nv.sha256") == 644 ]] || fail "stallion NV checksums are mode 644"
+props=$P/var/lib/omamobile-vendor/modem/props.conf
+expected_props=$(printf 'ro.hardware=stallion\nro.boot.hardware.platform=zumapro\nro.boot.cdt_hwid=%s\npersist.vendor.modem.cdt_hwid=%s' "$hwid" "$hwid")
+[[ $(cat "$props") == "$expected_props" && $(stat -c %a "$props") == 600 ]] || fail "stallion writes board properties mode 600"
+if grep -qF "${hwid#0x}" <<<"$out" || grep -qF "${hwid#0x}" "$t/stallion.calls"; then fail "stallion never prints or sends the board id"; fi
+no_nv_sums "stallion doesn't print NV checksums"
+if grep -qE 'systemctl|modprobe|reboot' "$t/stallion.calls"; then fail "stallion never starts/enables services, loads modules or reboots"; fi
+pass "stallion first install: firmware, registry, modem/modem-svc/gnss-slsi, three mode-644 cameras, NV sums and private board properties; no services started"
+
+# No --first-install flag is needed. A repeat keeps unrelated board tweaks,
+# overrides the package's cheetah/gs201 names, and leaves cameras untouched
+# if the venv lacks unicorn.
+printf 'per.phone.tweak=kept\nro.hardware=cheetah\nro.boot.hardware.platform=gs201\n' > "$props"
+: > "$t/extract.calls"
+out=$(NO_UNICORN=1 stallion) || { echo "$out"; fail "stallion implicit first install without unicorn succeeds"; }
+grep -qF "no camera data (no phone-config.tar to fall back on)" <<<"$out" || fail "stallion explains why cameras were skipped"
+if grep -q '^camera ' "$t/extract.calls"; then fail "stallion does not extract cameras without unicorn"; fi
+[[ $(cat "$props") == $'per.phone.tweak=kept\n'"$expected_props" ]] || fail "stallion repeat preserves tweaks and replaces stale board properties"
+for f in s5kgn8-main imx712-uw zumapro-dcphy; do
+  [[ -s $P/usr/lib/firmware/omamobile/camera/$f.bin ]] || fail "stallion keeps existing cameras when unicorn is absent"
+done
+pass "stallion implicit first install: skips cameras clearly without unicorn, preserves existing camera files and unrelated board properties"
 
 # --- a real run against a container standing in for the phone -----------------
 if ! command -v docker >/dev/null || ! docker image inspect archlinux:latest >/dev/null 2>&1; then
