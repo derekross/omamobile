@@ -1202,6 +1202,59 @@ Item {
       return false
     }
 
+    // Optional 1:1 live app-window morphing via Hyprland's Lua plugin hook
+    // (`hl.plugin.hyprmorph`). Pure no-op when the plugin is not loaded.
+    function morphDispatch(body) {
+      Hyprland.dispatch("function() if hl.plugin and hl.plugin.hyprmorph then " + body + " end end")
+    }
+
+    function morphCardArgs() {
+      var scr = (Quickshell.screens && Quickshell.screens.length > 0) ? Quickshell.screens[0] : null
+      var sw = (scr && scr.width > 0) ? scr.width : 480
+      var sh = (scr && scr.height > 0) ? scr.height : 1072
+      var ch = Math.round(sh * 0.68)
+      var titleH = Math.round(Style.font.body * 1.4 + Style.space(8))
+      var cw = sw > sh
+        ? Math.round(Math.min(sw * 0.72, (ch - titleH) * (sw / sh)))
+        : Math.round(sw * 0.72)
+      var cx = Math.round((sw - cw) / 2)
+      var cy = Math.round((sh - ch) / 2 - Style.space(24)) + titleH
+      return cx + "," + cy + "," + cw + "," + Math.max(120, ch - titleH)
+    }
+
+    function morphBegin() {
+      if (swipe.morphActive) return
+      swipe.morphActive = true
+      swipe.lastMorphT = 0
+      morphDispatch("hl.plugin.hyprmorph.begin()")
+    }
+
+    function morphUpdate(dx, dy, now) {
+      if (!swipe.morphActive) return
+      if (swipe.lastMorphT > 0 && (now - swipe.lastMorphT) < 8) return
+      swipe.lastMorphT = now
+      var p = Math.max(0, Math.min(1.4, -dy / 300))
+      morphDispatch("hl.plugin.hyprmorph.update(" + p.toFixed(3) + "," + Math.round(dx) + "," + Math.round(-dy) + ")")
+    }
+
+    function morphFinishCardOnly() {
+      if (!swipe.morphActive) return
+      swipe.morphActive = false
+      morphDispatch('hl.plugin.hyprmorph.finish("card-only",' + morphCardArgs() + ')')
+    }
+
+    function morphFinishHome() {
+      swipe.morphActive = false
+      Hyprland.dispatch('function() if hl.plugin and hl.plugin.hyprmorph then hl.plugin.hyprmorph.finish("home") else hl.dsp.focus({ workspace = "empty" }) end end')
+      Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.home", "goHome", ""])
+    }
+
+    function morphCancel() {
+      if (!swipe.morphActive) return
+      swipe.morphActive = false
+      morphDispatch('hl.plugin.hyprmorph.finish("cancel")')
+    }
+
     // A TapHandler with the default DragThreshold policy grabs only
     // passively: once the touch moves past the drag threshold the
     // DragHandler takes it over and the tap is cancelled, so a swipe is
@@ -1236,34 +1289,50 @@ Item {
       xAxis.enabled: false
       property real swipeY: 0
       property bool recents: false
+      property bool morphActive: false
+      property double lastMorphT: 0
       onActiveTranslationChanged: {
         swipeY = activeTranslation.y
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
+        if (root.appOnScreen && swipeY < -6) {
+          swipeArea.morphBegin()
+          swipeArea.morphUpdate(activeTranslation.x, swipeY, Date.now())
+        } else if (morphActive && swipeY >= -2) {
+          swipeArea.morphUpdate(activeTranslation.x, 0, Date.now())
+        }
         if (swipeY < -120) {
           recents = true
           hold.stop()
+          swipeArea.morphFinishCardOnly()
           root.showRecents()
         } else if (swipeY < -24) {
           hold.restart()
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; return }
+        if (active) { swipeY = 0; recents = false; morphActive = false; lastMorphT = 0; return }
         hold.stop()
         console.log("omamobile-home-indicator: swipe", Math.round(swipeY), recents ? "recents" : "", "(" + swipeArea.strip + ")")
         if (!recents && swipeY < -24 && root.opened) {
           // Over the drawer (searching): the keyboard goes and the drawer
           // closes, back to the home screen.
+          swipeArea.morphCancel()
           root.keyboardCall("hideKeyboard")
           root.dismiss(0)
         } else if (!recents && swipeY < -24 && !root.appOnScreen) {
           // On the home screen (the keyboard's strip, no app): the drawer
           // opens, as the dock's swipe does, and the keyboard goes.
+          swipeArea.morphCancel()
           root.keyboardCall("hideKeyboard")
           root.expand()
-        } else if (!recents && swipeY < -24) root.goHome()
+        } else if (!recents && swipeY < -24) {
+          if (morphActive) swipeArea.morphFinishHome()
+          else root.goHome()
+        } else {
+          swipeArea.morphCancel()
+        }
       }
     }
 
@@ -1273,6 +1342,7 @@ Item {
       onTriggered: {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true
+        swipeArea.morphFinishCardOnly()
         root.showRecents()
       }
     }

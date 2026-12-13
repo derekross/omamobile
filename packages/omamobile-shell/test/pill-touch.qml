@@ -5,6 +5,7 @@
 import QtQuick
 import QtTest
 import Quickshell
+import Quickshell.Hyprland
 import qs.Commons
 import "launcher"
 
@@ -34,10 +35,16 @@ Item {
       // towards the next one's.
       wait(600)
       Quickshell.executed = []
+      Hyprland.dispatched = []
+    }
+
+    function dispatches(fragment) {
+      return Hyprland.dispatched.filter(function(cmd) { return cmd.indexOf(fragment) >= 0 }).length
     }
 
     function calls(fragment) {
-      return Quickshell.executed.filter(function(argv) { return argv.join(" ").indexOf(fragment) >= 0 }).length
+      var execs = Quickshell.executed.filter(function(argv) { return argv.join(" ").indexOf(fragment) >= 0 }).length
+      return execs + dispatches(fragment)
     }
 
     function keyboardCalls(method) {
@@ -327,7 +334,53 @@ Item {
     function test_swipe_in_the_keyboard_strip_goes_home() {
       var strip = find(harness, "keyboardStrip")
       swipeUp(strip, 60, strip.height / 2)
-      compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed))
+      compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed) + " / " + JSON.stringify(Hyprland.dispatched))
+    }
+
+    function test_home_swipe_dispatches_optional_hyprmorph_to_home() {
+      zones({ app: true })
+      var strip = find(harness, "pillStrip")
+      swipeUp(strip, strip.width / 2, strip.height / 2)
+      compare(dispatches("hl.plugin.hyprmorph.begin()"), 1, JSON.stringify(Hyprland.dispatched))
+      verify(dispatches("hl.plugin.hyprmorph.update(") >= 1, JSON.stringify(Hyprland.dispatched))
+      compare(dispatches('hl.plugin.hyprmorph.finish("home")'), 1, JSON.stringify(Hyprland.dispatched))
+      compare(dispatches('hl.dsp.focus({ workspace = "empty" })'), 1, "fallback when plugin is absent")
+    }
+
+    function test_home_swipe_dispatches_optional_hyprmorph_card_only_on_recents() {
+      zones({ app: true })
+      var strip = find(harness, "pillStrip")
+      var x = strip.width / 2, y = strip.height / 2
+      var t = touchEvent(strip)
+      t.press(0, strip, x, y).commit()
+      for (var dy = 10; dy <= 140; dy += 10) {
+        t.move(0, strip, x, y - dy).commit()
+        wait(10)
+      }
+      t.release(0, strip, x, y - 140).commit()
+      wait(30)
+      compare(dispatches("hl.plugin.hyprmorph.begin()"), 1, JSON.stringify(Hyprland.dispatched))
+      compare(dispatches('hl.plugin.hyprmorph.finish("card-only",'), 1, JSON.stringify(Hyprland.dispatched))
+      compare(calls("omamobile.switcher"), 1, JSON.stringify(Quickshell.executed))
+    }
+
+    function test_home_swipe_cancels_optional_hyprmorph_on_short_drag() {
+      zones({ app: true })
+      var strip = find(harness, "pillStrip")
+      var x = strip.width / 2, y = strip.height / 2
+      var t = touchEvent(strip)
+      t.press(0, strip, x, y).commit()
+      for (var dy = 6; dy <= 24; dy += 6) {
+        t.move(0, strip, x, y - dy).commit()
+        wait(10)
+      }
+      t.move(0, strip, x, y - 2).commit()
+      wait(20)
+      t.release(0, strip, x, y - 2).commit()
+      wait(30)
+      compare(dispatches("hl.plugin.hyprmorph.begin()"), 1, JSON.stringify(Hyprland.dispatched))
+      compare(dispatches('hl.plugin.hyprmorph.finish("cancel")'), 1, JSON.stringify(Hyprland.dispatched))
+      compare(calls("hl.dsp.focus"), 0, "cancelled drag stays in app")
     }
   }
 }
