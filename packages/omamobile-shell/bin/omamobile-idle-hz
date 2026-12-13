@@ -1,0 +1,580 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Adaptive idle refresh rate for multi-rate panels.
+
+Queries the built-in monitor's current mode and availableModes through
+`hyprctl -j monitors` and picks the highest refresh rate as active_hz and the
+lowest supported rate >= 30 Hz as idle_hz (for example 120 Hz -> 60 Hz).
+Single-rate panels exit 0 immediately with no background process left running.
+
+While active, watches direct touchscreen input via evdev (using EVIOCSMASK to
+filter to EV_KEY and EV_ABS) and counts down OMAMOBILE_IDLE_HZ_SECONDS
+(default 5.0 s) without touch input. When the countdown expires and the
+display is lit, unlocked, and not held by Stay awake, switches the built-in
+monitor to idle_hz while preserving resolution, position, scale, and transform.
+While parked at idle_hz, blocks in poll() with no timeout (zero periodic
+wakeups) until the first touch restores active_hz or SIGTERM/SIGINT exits and
+restores active_hz.
+
+Opt-in via /etc/omamobile/idle-hz-enable (omamobile-idle-hz.service); optional
+overrides live in /etc/omamobile/idle-hz.conf or ~/.config/environment.d:
+  OMAMOBILE_IDLE_HZ_SECONDS  idle timeout in seconds (default 5.0)
+  OMAMOBILE_IDLE_HZ_MIN      minimum idle rate floor in Hz (default 30.0)
+  OMAMOBILE_IDLE_HZ_OUTPUT   monitor name override (default: built-in DSI/eDP)
+"""
+
+from dataclasses import dataclass
+import argparse
+import ctypes
+import fcntl
+import glob
+import json
+import os
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+DEFAULT_IDLE_SECONDS = 5.0
+MIN_IDLE_SECONDS = 0.05
+DEFAULT_MIN_HZ = 30.0
+MIN_RATE_SPREAD_HZ = 1.0
+WAIT_FOR_TOUCH = 5.0
+
+EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
+BTN_TOUCH = 0x14A
+ABS_MT_POSITION_X = 0x35
+INPUT_PROP_DIRECT = 0x01
+EVENT = struct.Struct("llHHi")   # struct input_event: timeval, type, code, value
+LONG_BITS = struct.calcsize("l") * 8
+# _IOW('E', 0x93, struct input_mask) where input_mask is { __u32, __u32, __u64 }
+EVIOCSMASK = (1 << 30) | (struct.calcsize("IIQ") << 16) | (ord("E") << 8) | 0x93
+NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
+
+
+@dataclass(frozen=True)
+class MonitorMode:
+    name: str
+    width: int
+    height: int
+    x: int
+    y: int
+    scale: float
+    transform: int
+    dpms: bool
+    disabled: bool
+    current_hz: float
+    active_hz: float
+    idle_hz: float
+
+    @property
+    def is_multi_rate(self):
+        return self.active_hz - self.idle_hz >= MIN_RATE_SPREAD_HZ
+
+
+@dataclass(frozen=True)
+class Config:
+    idle_seconds: float
+    min_hz: float
+    output: str
+    touch_dev: str
+    sysfs: str
+    stay_awake_path: str
+
+
+def log(msg):
+    print("omamobile-idle-hz: " + msg, flush=True)
+
+
+def parse_float_env(name, default, minimum):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
+    return val if val >= minimum else minimum
+
+
+def default_stay_awake_path():
+    override = os.environ.get("OMAMOBILE_IDLE_HZ_STAY_AWAKE", "").strip()
+    if override:
+        return override
+    state = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(state, "omarchy", "indicators", "stay-awake")
+
+
+def load_config(output_override=""):
+    return Config(
+        idle_seconds=parse_float_env("OMAMOBILE_IDLE_HZ_SECONDS", DEFAULT_IDLE_SECONDS, MIN_IDLE_SECONDS),
+        min_hz=parse_float_env("OMAMOBILE_IDLE_HZ_MIN", DEFAULT_MIN_HZ, 1.0),
+        output=(output_override or os.environ.get("OMAMOBILE_IDLE_HZ_OUTPUT", "")).strip(),
+        touch_dev=os.environ.get("OMAMOBILE_IDLE_HZ_TOUCH_DEV", "").strip(),
+        sysfs=os.environ.get("OMAMOBILE_IDLE_HZ_SYSFS", "/sys").strip() or "/sys",
+        stay_awake_path=default_stay_awake_path(),
+    )
+
+
+def bitmask(text):
+    """A sysfs capability bitmask (hex words, most significant first)."""
+    value = 0
+    for word in text.split():
+        value = (value << LONG_BITS) | int(word, 16)
+    return value
+
+
+def has_bit(mask, bit):
+    return bool((mask >> bit) & 1)
+
+
+def find_touchscreen(sysfs="/sys"):
+    """The /dev/input node of the first direct multi-touch device, or None."""
+    def number(path):
+        try:
+            return int(path.rsplit("event", 1)[1])
+        except ValueError:
+            return 1 << 30
+
+    for event in sorted(glob.glob(os.path.join(sysfs, "class/input/event*")), key=number):
+        caps = os.path.join(event, "device")
+        try:
+            props = bitmask(open(os.path.join(caps, "properties")).read())
+            keys = bitmask(open(os.path.join(caps, "capabilities/key")).read())
+            abs_ = bitmask(open(os.path.join(caps, "capabilities/abs")).read())
+        except (OSError, ValueError):
+            continue
+        if has_bit(props, INPUT_PROP_DIRECT) and has_bit(keys, BTN_TOUCH) and has_bit(abs_, ABS_MT_POSITION_X):
+            return "/dev/input/" + os.path.basename(event)
+    return None
+
+
+def mask_bytes(bits):
+    """Encode an integer bitmask as native unsigned long words for EVIOCSMASK."""
+    word_bytes = struct.calcsize("L")
+    word_bits = word_bytes * 8
+    word_mask = (1 << word_bits) - 1
+    words = []
+    v = int(bits)
+    while v or not words:
+        words.append(v & word_mask)
+        v >>= word_bits
+    return struct.pack(f"{len(words)}L", *words)
+
+
+def set_evdev_mask(fd, event_type, bits):
+    """Apply EVIOCSMASK on an evdev fd (best-effort; non-evdev fds are left as-is)."""
+    raw = mask_bytes(bits)
+    buf = ctypes.create_string_buffer(raw, len(raw))
+    req = struct.pack("IIQ", event_type, len(raw), ctypes.addressof(buf))
+    try:
+        fcntl.ioctl(fd, EVIOCSMASK, req)
+        return True
+    except OSError:
+        return False
+
+
+def hyprctl(*args, timeout=2.0):
+    try:
+        return subprocess.run(
+            ["hyprctl", *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return subprocess.CompletedProcess(["hyprctl", *args], 1, "", str(exc))
+
+
+def select_monitor(monitors, target=""):
+    """Pick the built-in monitor (DSI-*/eDP-*), else sole, else focused."""
+    if not isinstance(monitors, list):
+        return None
+    valid = [m for m in monitors if isinstance(m, dict)]
+    if target:
+        for m in valid:
+            if m.get("name") == target:
+                return m
+        return None
+    builtin_active = [
+        m for m in valid
+        if not m.get("disabled") and re.match(r"(DSI|eDP)-", str(m.get("name", "")))
+    ]
+    if builtin_active:
+        return builtin_active[0]
+    builtin = [m for m in valid if re.match(r"(DSI|eDP)-", str(m.get("name", "")))]
+    if builtin:
+        return builtin[0]
+    if len(valid) == 1:
+        return valid[0]
+    focused = [m for m in valid if m.get("focused")]
+    return focused[0] if focused else None
+
+
+def parse_mode_rates(mon_dict, min_hz=DEFAULT_MIN_HZ):
+    """Return sorted refresh rates (>= min_hz) matching the monitor's width x height."""
+    w, h = int(mon_dict["width"]), int(mon_dict["height"])
+    want = f"{w}x{h}"
+    rates = []
+    for mode in mon_dict.get("availableModes") or ():
+        if not isinstance(mode, str):
+            continue
+        size, sep, tail = mode.partition("@")
+        if not sep or size != want:
+            continue
+        hz_text = tail.strip()
+        if hz_text.lower().endswith("hz"):
+            hz_text = hz_text[:-2].strip()
+        try:
+            hz = float(hz_text)
+        except ValueError:
+            continue
+        if hz >= min_hz:
+            rates.append(hz)
+    if not rates:
+        try:
+            cur = float(mon_dict.get("refreshRate", 0.0))
+        except (TypeError, ValueError):
+            cur = 0.0
+        if cur >= min_hz:
+            rates.append(cur)
+    return sorted(rates)
+
+
+def parse_monitor(mon_dict, min_hz=DEFAULT_MIN_HZ):
+    """Validate and extract MonitorMode from a single hyprctl monitor object."""
+    try:
+        name = str(mon_dict["name"])
+        width = int(mon_dict["width"])
+        height = int(mon_dict["height"])
+        x = int(mon_dict.get("x", 0))
+        y = int(mon_dict.get("y", 0))
+        scale = float(mon_dict.get("scale", 1.0))
+        transform = int(mon_dict.get("transform", 0))
+        current_hz = float(mon_dict.get("refreshRate", 0.0))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not NAME_RE.fullmatch(name) or width <= 0 or height <= 0 or scale <= 0 or not 0 <= transform <= 7:
+        return None
+    dpms = bool(mon_dict.get("dpmsStatus", True))
+    disabled = bool(mon_dict.get("disabled", False))
+    rates = parse_mode_rates(mon_dict, min_hz=min_hz)
+    if rates:
+        active_hz = rates[-1]
+        idle_hz = rates[0]
+    else:
+        active_hz = idle_hz = current_hz
+    return MonitorMode(
+        name=name,
+        width=width,
+        height=height,
+        x=x,
+        y=y,
+        scale=scale,
+        transform=transform,
+        dpms=dpms,
+        disabled=disabled,
+        current_hz=current_hz,
+        active_hz=active_hz,
+        idle_hz=idle_hz,
+    )
+
+
+def query_monitor(target="", min_hz=DEFAULT_MIN_HZ):
+    """Query `hyprctl -j monitors` and return the selected MonitorMode or None."""
+    r = hyprctl("-j", "monitors")
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    try:
+        monitors = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return None
+    picked = select_monitor(monitors, target=target)
+    if picked is None:
+        return None
+    return parse_monitor(picked, min_hz=min_hz)
+
+
+def format_hz(hz):
+    if abs(hz - round(hz)) < 0.01:
+        return str(int(round(hz)))
+    return f"{hz:.2f}".rstrip("0").rstrip(".")
+
+
+def monitor_lua(mon, hz):
+    hz_str = format_hz(hz)
+    return (
+        f'hl.monitor({{ output = "{mon.name}", '
+        f'mode = "{mon.width}x{mon.height}@{hz_str}", '
+        f'position = "{mon.x}x{mon.y}", '
+        f'scale = {mon.scale:g}, '
+        f'transform = {mon.transform} }})'
+    )
+
+
+def monitor_keyword(mon, hz):
+    hz_str = format_hz(hz)
+    return (
+        f"{mon.name},{mon.width}x{mon.height}@{hz_str},"
+        f"{mon.x}x{mon.y},{mon.scale:g},transform,{mon.transform}"
+    )
+
+
+def apply_refresh_rate(mon, hz):
+    """Apply `hz` on `mon`, preferring Hyprland Lua eval with keyword fallback."""
+    r = hyprctl("eval", monitor_lua(mon, hz))
+    if r.returncode != 0 or "error" in (r.stdout + r.stderr).lower():
+        r = hyprctl("keyword", "monitor", monitor_keyword(mon, hz))
+    return r.returncode == 0 and "error" not in (r.stdout + r.stderr).lower()
+
+
+def dsi_dpms_paths(sysfs="/sys"):
+    return glob.glob(os.path.join(sysfs, "class/drm/*-DSI-*/dpms"))
+
+
+def sysfs_screen_dark(dpms_paths):
+    """True only when a DSI connector positively reports DPMS != On."""
+    if not dpms_paths:
+        return False
+    for path in dpms_paths:
+        try:
+            with open(path) as fh:
+                if fh.read().strip() != "On":
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def shell_locked():
+    """True while the Omarchy lock screen is active."""
+    try:
+        r = subprocess.run(
+            ["omarchy-shell", "lock", "isLocked"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.stdout.strip() == "true"
+
+
+def drain_touch_events(fd, partial):
+    """Non-blocking read of evdev events. Returns (touched, new_partial, eof)."""
+    chunks = []
+    eof = False
+    while True:
+        try:
+            data = os.read(fd, EVENT.size * 64)
+        except BlockingIOError:
+            break
+        if not data:
+            eof = True
+            break
+        chunks.append(data)
+        if len(data) < EVENT.size * 64:
+            break
+    if not chunks:
+        return False, partial, eof
+    buf = partial + b"".join(chunks)
+    full_len = (len(buf) // EVENT.size) * EVENT.size
+    touched = False
+    for offset in range(0, full_len, EVENT.size):
+        _, _, type_, _, _ = EVENT.unpack_from(buf, offset)
+        if type_ in (EV_KEY, EV_ABS):
+            touched = True
+    return touched, buf[full_len:], eof
+
+
+def wait_interruptible(sig_r, seconds, stop_flag):
+    """Sleep up to `seconds`, returning early if a termination signal arrives."""
+    if stop_flag[0]:
+        return
+    poller = select.poll()
+    poller.register(sig_r, select.POLLIN)
+    if poller.poll(max(1, int(seconds * 1000))):
+        try:
+            os.read(sig_r, 64)
+        except BlockingIOError:
+            pass
+
+
+def watch(touch_fd, initial_mon, config, sig_r, stop_flag):
+    """Run the adaptive refresh-rate state machine on `touch_fd`."""
+    set_evdev_mask(touch_fd, EV_SYN, (1 << EV_SYN) | (1 << EV_KEY) | (1 << EV_ABS))
+    poller = select.poll()
+    poller.register(touch_fd, select.POLLIN)
+    poller.register(sig_r, select.POLLIN)
+
+    mon = initial_mon
+    dpms_paths = dsi_dpms_paths(config.sysfs)
+    in_idle = abs(mon.current_hz - mon.idle_hz) < 0.5
+    last_touch = time.monotonic()
+    partial = b""
+
+    try:
+        while not stop_flag[0]:
+            if in_idle:
+                # Parked at idle_hz: block indefinitely with zero timer wakeups.
+                timeout_ms = None
+            else:
+                remaining = (last_touch + config.idle_seconds) - time.monotonic()
+                if remaining <= 0.0:
+                    if os.path.exists(config.stay_awake_path) or sysfs_screen_dark(dpms_paths):
+                        last_touch = time.monotonic()
+                        continue
+                    live = query_monitor(target=config.output or mon.name, min_hz=config.min_hz)
+                    if live is None:
+                        last_touch = time.monotonic()
+                        continue
+                    mon = live
+                    if not mon.is_multi_rate:
+                        log(f"{mon.name} is now single-rate; exiting")
+                        return "single-rate"
+                    if mon.disabled or not mon.dpms or shell_locked():
+                        last_touch = time.monotonic()
+                        continue
+                    if apply_refresh_rate(mon, mon.idle_hz):
+                        in_idle = True
+                        log(f"{mon.name} -> {format_hz(mon.idle_hz)} Hz (idle)")
+                    else:
+                        last_touch = time.monotonic()
+                    continue
+                timeout_ms = max(1, int(remaining * 1000.0 + 0.5))
+
+            try:
+                ready = poller.poll(timeout_ms)
+            except InterruptedError:
+                continue
+
+            if stop_flag[0]:
+                break
+
+            woke_by_signal = False
+            disconnected = False
+            touched = False
+            for fd, mask in ready:
+                if fd == sig_r:
+                    try:
+                        os.read(sig_r, 64)
+                    except BlockingIOError:
+                        pass
+                    woke_by_signal = True
+                elif fd == touch_fd:
+                    if mask & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+                        disconnected = True
+                    elif mask & select.POLLIN:
+                        try:
+                            got_touch, partial, eof = drain_touch_events(touch_fd, partial)
+                        except OSError:
+                            disconnected = True
+                            continue
+                        if got_touch:
+                            touched = True
+                        if eof:
+                            disconnected = True
+
+            if woke_by_signal or stop_flag[0]:
+                break
+
+            if touched:
+                last_touch = time.monotonic()
+                if in_idle:
+                    live = query_monitor(target=config.output or mon.name, min_hz=config.min_hz)
+                    if live is not None:
+                        mon = live
+                    if apply_refresh_rate(mon, mon.active_hz):
+                        log(f"{mon.name} -> {format_hz(mon.active_hz)} Hz (touch)")
+                    in_idle = False
+
+            if disconnected:
+                return "disconnected"
+    finally:
+        if in_idle:
+            live = query_monitor(target=config.output or mon.name, min_hz=config.min_hz)
+            restore_mon = live if live is not None else mon
+            if apply_refresh_rate(restore_mon, restore_mon.active_hz):
+                log(f"{restore_mon.name} -> {format_hz(restore_mon.active_hz)} Hz (exit)")
+    return "stopped"
+
+
+def run(config):
+    mon = query_monitor(target=config.output, min_hz=config.min_hz)
+    if mon is None:
+        log("no monitor found")
+        return 1
+    if not mon.is_multi_rate:
+        log(f"{mon.name} has a single refresh rate ({format_hz(mon.active_hz)} Hz); exiting")
+        return 0
+
+    log(
+        f"{mon.name} {mon.width}x{mon.height}: "
+        f"active={format_hz(mon.active_hz)} Hz idle={format_hz(mon.idle_hz)} Hz "
+        f"after {config.idle_seconds:g} s"
+    )
+
+    sig_r, sig_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    stop_flag = [False]
+
+    def on_signal(_signum, _frame):
+        stop_flag[0] = True
+
+    old_term = signal.signal(signal.SIGTERM, on_signal)
+    old_int = signal.signal(signal.SIGINT, on_signal)
+    old_wakeup = signal.set_wakeup_fd(sig_w, warn_on_full_buffer=False)
+
+    said = ""
+
+    def say(text):
+        nonlocal said
+        if text != said:
+            log(text)
+            said = text
+
+    try:
+        while not stop_flag[0]:
+            path = config.touch_dev or find_touchscreen(config.sysfs)
+            if not path:
+                say("no touchscreen yet")
+                wait_interruptible(sig_r, WAIT_FOR_TOUCH, stop_flag)
+                continue
+            try:
+                touch_fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError as exc:
+                say(f"{path}: {exc}")
+                wait_interruptible(sig_r, WAIT_FOR_TOUCH, stop_flag)
+                continue
+            say("watching " + path)
+            try:
+                status = watch(touch_fd, mon, config, sig_r, stop_flag)
+            finally:
+                os.close(touch_fd)
+            if status in ("stopped", "single-rate") or stop_flag[0]:
+                return 0
+            if config.touch_dev:
+                return 0
+            wait_interruptible(sig_r, WAIT_FOR_TOUCH, stop_flag)
+        return 0
+    finally:
+        signal.set_wakeup_fd(old_wakeup)
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+        os.close(sig_r)
+        os.close(sig_w)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Adaptive idle refresh rate for multi-rate panels.")
+    ap.add_argument("--monitor", default="", help="override built-in monitor name")
+    args = ap.parse_args(argv)
+    return run(load_config(output_override=args.monitor))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

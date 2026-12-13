@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Adaptive idle refresh rate (bin/omamobile-idle-hz): lowers a multi-rate
+# panel's refresh rate after a period without touch input and restores the
+# active rate on the first touch. Opt-in via /etc/omamobile/idle-hz-enable
+# so devices are not switched until panel modeset is verified; single-rate
+# panels exit 0 immediately.
+[Unit]
+Description=Omamobile adaptive idle refresh rate
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionPathExists=/etc/omamobile/idle-hz-enable
+
+[Service]
+ExecStart=/usr/bin/omamobile-idle-hz
+EnvironmentFile=-/etc/omamobile/idle-hz.conf
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

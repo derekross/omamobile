@@ -1375,6 +1375,9 @@ bash test/sleepd.sh || fail "omamobile-sleepd"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-doubletap || fail "omamobile-doubletap parses"
 python3 -B test/doubletap.py >/dev/null || { python3 -B test/doubletap.py | grep -v '^ok'; fail "omamobile-doubletap"; }
 pass "omamobile-doubletap: double taps and the touchscreen by its capabilities"
+python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-idle-hz || fail "omamobile-idle-hz parses"
+python3 -B test/idle-hz.py >/dev/null || { python3 -B test/idle-hz.py | grep -v '^ok'; fail "omamobile-idle-hz"; }
+pass "omamobile-idle-hz: adaptive refresh rate, touch wake, inhibitors and idle wakeups"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-weather || fail "omamobile-weather parses"
 python3 -B test/weather.py 2>/dev/null || fail "omamobile-weather"
 tmp=$(mktemp -d); trap 'rm -rf -- "$tmp" "$fixture"' EXIT
@@ -1440,6 +1443,14 @@ grep -cx 'ExecStart=/usr/bin/omamobile-sleepd' systemd/user/omamobile-sleepd.ser
    $(readlink "$u/graphical-session.target.wants/omamobile-doubletap.service") == ../omamobile-doubletap.service ]] \
   || fail "the double-tap watcher is staged and runs for every user's session"
 grep -cx 'ExecStart=/usr/bin/omamobile-doubletap' systemd/user/omamobile-doubletap.service >/dev/null || fail "the unit runs the double-tap watcher"
+# Adaptive idle refresh rate: staged for every graphical session behind the
+# /etc/omamobile/idle-hz-enable opt-in gate; single-rate panels exit 0.
+[[ -x $tmp/root/usr/bin/omamobile-idle-hz && -f $u/omamobile-idle-hz.service &&
+   $(readlink "$u/graphical-session.target.wants/omamobile-idle-hz.service") == ../omamobile-idle-hz.service ]] \
+  || fail "the adaptive idle refresh-rate daemon is staged for every user's session"
+grep -cx 'ExecStart=/usr/bin/omamobile-idle-hz' systemd/user/omamobile-idle-hz.service >/dev/null \
+  && grep -cx 'ConditionPathExists=/etc/omamobile/idle-hz-enable' systemd/user/omamobile-idle-hz.service >/dev/null \
+  || fail "the idle refresh-rate unit runs the daemon behind the opt-in gate"
 # The lock screen's weather: a timer for every session, a one-shot service.
 [[ -x $tmp/root/usr/bin/omamobile-weather && -f $u/omamobile-weather.service && -f $u/omamobile-weather.timer &&
    $(readlink "$u/graphical-session.target.wants/omamobile-weather.timer") == ../omamobile-weather.timer ]] \
