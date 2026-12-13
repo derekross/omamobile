@@ -1,0 +1,62 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Persist and restore the Wi-Fi regulatory domain across boots.
+#
+# A phone boots into world regulatory domain 00 until an AP beacon or modem
+# hint updates it, which hides 5 GHz / 6 GHz channels and restricts TX power
+# until the first association. On interface up, NetworkManager's dispatcher
+# calls `wifi-country save` to record any valid 2-letter ISO-3166 alpha-2
+# country code reported by `iw reg get` atomically to
+# /var/lib/omamobile/wifi-country. On the next boot,
+# omamobile-wifi-country.service calls `wifi-country apply` before
+# NetworkManager starts.
+#
+#   wifi-country save|apply
+# Environment (for tests):
+#   OMAMOBILE_WIFI_COUNTRY_FILE  state file (/var/lib/omamobile/wifi-country)
+set -euo pipefail
+
+state=${OMAMOBILE_WIFI_COUNTRY_FILE:-/var/lib/omamobile/wifi-country}
+
+valid_country() {
+  local code=$1
+  LC_ALL=C grep -qxE '[A-Z]{2}' <<<"$code"
+}
+
+save_country() {
+  command -v iw >/dev/null 2>&1 || exit 0
+  local out country current dir tmp
+  out=$(iw reg get 2>/dev/null) || exit 0
+  # Match the first real 2-letter uppercase country code (skips 00/98/99).
+  country=$(LC_ALL=C awk '/^country [A-Z][A-Z]:/ { print substr($2, 1, 2); exit }' <<<"$out")
+  [[ -n $country ]] && valid_country "$country" || exit 0
+
+  if [[ -f $state && ! -L $state ]]; then
+    IFS= read -r current < "$state" || true
+    [[ $current == "$country" ]] && exit 0
+  fi
+
+  dir=$(dirname -- "$state")
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/.wifi-country.XXXXXX")
+  trap 'rm -f -- "${tmp:-}"' EXIT
+  printf '%s\n' "$country" > "$tmp"
+  chmod 0644 "$tmp"
+  mv -f -- "$tmp" "$state"
+  trap - EXIT
+}
+
+apply_country() {
+  [[ -f $state && ! -L $state ]] || exit 0
+  command -v iw >/dev/null 2>&1 || exit 0
+  local country=""
+  IFS= read -r country < "$state" || true
+  [[ -n $country ]] && valid_country "$country" || exit 0
+  iw reg set "$country"
+}
+
+case ${1:-} in
+  save) save_country ;;
+  apply) apply_country ;;
+  *) echo "Usage: wifi-country save|apply" >&2; exit 2 ;;
+esac

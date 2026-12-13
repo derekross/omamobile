@@ -1,0 +1,28 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Mark zram0 pages idle after ten minutes and ask the kernel to recompress
+# them with its secondary algorithm (zstd over lz4, configured in
+# zram/91-omamobile.conf). Idempotent and safe on kernels without zram idle
+# tracking or CONFIG_ZRAM_MULTI_COMP: exits 0 cleanly when unsupported.
+#
+# Environment (for tests):
+#   OMAMOBILE_ZRAM_SYSFS     sysfs directory (/sys/block/zram0)
+#   OMAMOBILE_ZRAM_IDLE_AGE  idle threshold in seconds (600)
+set -euo pipefail
+
+sysfs=${OMAMOBILE_ZRAM_SYSFS:-/sys/block/zram0}
+idle_age=${OMAMOBILE_ZRAM_IDLE_AGE:-600}
+[[ $idle_age =~ ^[0-9]+$ ]] || {
+  echo "zram-recompress: OMAMOBILE_ZRAM_IDLE_AGE must be a non-negative integer" >&2
+  exit 2
+}
+
+[[ -d $sysfs && ! -L $sysfs ]] || exit 0
+[[ -e $sysfs/idle && -e $sysfs/recompress ]] || exit 0
+[[ ! -L $sysfs/idle && ! -L $sysfs/recompress ]] || exit 0
+
+# Numeric idle age requires CONFIG_ZRAM_TRACK_ENTRY_ACTIME, and recompress
+# requires CONFIG_ZRAM_MULTI_COMP with a configured secondary algorithm.
+# Either write returns EINVAL/ENOTSUP when the kernel lacks support; exit 0.
+{ printf '%s\n' "$idle_age" > "$sysfs/idle"; } 2>/dev/null || exit 0
+{ printf 'type=idle\n' > "$sysfs/recompress"; } 2>/dev/null || exit 0

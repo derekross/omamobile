@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: MIT
+# Shell launch: memory and tmpfs log hygiene for Quickshell on phones.
+# Pass --no-detailed-logs so Quickshell stops writing verbose runtime logs
+# into $XDG_RUNTIME_DIR/quickshell/by-id (which otherwise grow tmpfs by
+# roughly 8 MB/hr while the journal already captures omarchy-shell output),
+# prune orphaned by-id/* directories not referenced by any live by-pid/*
+# symlink before each launch, and default MALLOC_CONF to a low-fragmentation
+# single-arena configuration while letting shell-env.d/*.conf override it.
+#
+# Against Omarchy 4.5.0 (4.5.0-3), after 0034.
+diff --git i/bin/omarchy-launch-shell w/bin/omarchy-launch-shell
+--- i/bin/omarchy-launch-shell
++++ w/bin/omarchy-launch-shell
+@@ -17,11 +17,14 @@
+ run_shell() {
+   local startup_background
+   local -a device_env=()
++  prune_quickshell_runtime
+   startup_background=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
+   mapfile -d '' -t device_env < <(shell_env)
+-  env "${device_env[@]}" \
++  env \
++    MALLOC_CONF="${MALLOC_CONF:-narenas:1,tcache:false,dirty_decay_ms:0,muzzy_decay_ms:0}" \
++    "${device_env[@]}" \
+     OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 \
+-    systemd-cat -t omarchy-shell -- quickshell -n -p "$OMARCHY_PATH/shell" &
++    systemd-cat -t omarchy-shell -- quickshell --no-detailed-logs -n -p "$OMARCHY_PATH/shell" &
+   shell_pid=$!
+ 
+   local status
+@@ -55,6 +58,45 @@
+   done
+   return 0
+ }
++
++# Drop orphaned $XDG_RUNTIME_DIR/quickshell/by-id/* directories left behind by
++# dead Quickshell instances so tmpfs does not grow across shell restarts.
++prune_quickshell_runtime() {
++  local runtime=${XDG_RUNTIME_DIR:-}
++  [[ -n $runtime ]] || return 0
++  local by_id="$runtime/quickshell/by-id"
++  local by_pid="$runtime/quickshell/by-pid"
++  [[ -d $by_id && ! -L $by_id ]] || return 0
++
++  local by_id_real
++  by_id_real=$(readlink -f -- "$by_id" 2>/dev/null) || return 0
++
++  local -A live=()
++  local link pid target id entry
++  if [[ -d $by_pid && ! -L $by_pid ]]; then
++    for link in "$by_pid"/*; do
++      [[ -L $link ]] || continue
++      pid=${link##*/}
++      if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
++        target=$(readlink -f -- "$link" 2>/dev/null) || continue
++        if [[ $target == "$by_id_real/"* ]]; then
++          id=${target#"$by_id_real/"}
++          [[ $id != */* ]] && live["$id"]=1
++        fi
++      elif [[ $pid =~ ^[0-9]+$ ]]; then
++        rm -f -- "$link" 2>/dev/null || true
++      fi
++    done
++  fi
++
++  for entry in "$by_id"/*; do
++    [[ -d $entry && ! -L $entry ]] || continue
++    id=${entry##*/}
++    [[ -n ${live[$id]:-} ]] && continue
++    rm -rf -- "$entry" 2>/dev/null || true
++  done
++  return 0
++}
+ 
+ # A compositor busy reconfiguring outputs can miss a query without being gone,
+ # and that is when the shell dies.

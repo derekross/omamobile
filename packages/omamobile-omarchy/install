@@ -19,6 +19,10 @@ done
 install -Dm755 lib/lock-pam "$d/usr/lib/omamobile-omarchy/lock-pam"
 install -Dm755 lib/modules-cleanup "$d/usr/lib/omamobile-omarchy/modules-cleanup"
 install -Dm755 lib/power-profile "$d/usr/lib/omamobile-omarchy/power-profile"
+install -Dm755 lib/wifi-country "$d/usr/lib/omamobile-omarchy/wifi-country"
+install -Dm755 lib/zram-recompress "$d/usr/lib/omamobile-omarchy/zram-recompress"
+install -Dm755 networkmanager/90-omamobile-wifi-country \
+  "$d/usr/lib/NetworkManager/dispatcher.d/90-omamobile-wifi-country"
 u=$d/usr/lib/systemd/system
 install -Dm644 systemd/omamobile-modules-cleanup.service "$u/omamobile-modules-cleanup.service"
 install -Dm644 systemd/omamobile-modules-cleanup.timer "$u/omamobile-modules-cleanup.timer"
@@ -31,10 +35,21 @@ install -d "$u/power-profiles-daemon.service.wants"
 ln -sfn ../omamobile-power-profile.service "$u/power-profiles-daemon.service.wants/omamobile-power-profile.service"
 install -Dm644 systemd/power-profiles-daemon.service.d/10-omamobile.conf \
   "$u/power-profiles-daemon.service.d/10-omamobile.conf"
+install -Dm644 systemd/omamobile-zram-recompress.service "$u/omamobile-zram-recompress.service"
+install -Dm644 systemd/omamobile-zram-recompress.timer "$u/omamobile-zram-recompress.timer"
+install -Dm644 systemd/systemd-zram-setup@zram0.service.d/10-omamobile-recompress.conf \
+  "$u/systemd-zram-setup@zram0.service.d/10-omamobile-recompress.conf"
+install -Dm644 systemd/-.slice.d/10-omamobile-oomd.conf "$u/-.slice.d/10-omamobile-oomd.conf"
+install -Dm644 systemd/user@.service.d/10-omamobile-oomd.conf "$u/user@.service.d/10-omamobile-oomd.conf"
+install -Dm644 systemd/session-.scope.d/10-omamobile-oomd.conf "$u/session-.scope.d/10-omamobile-oomd.conf"
+install -Dm644 systemd/omamobile-wifi-country.service "$u/omamobile-wifi-country.service"
+install -d "$u/multi-user.target.wants"
+ln -sfn ../omamobile-wifi-country.service "$u/multi-user.target.wants/omamobile-wifi-country.service"
 for f in patches/*.patch; do
   install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/patches/${f##*/}"
 done
 install -Dm644 zram/91-omamobile.conf "$d/usr/lib/systemd/zram-generator.conf.d/91-omamobile.conf"
+install -Dm644 tmpfiles/omamobile-memory.conf "$d/usr/lib/tmpfiles.d/omamobile-memory.conf"
 install -Dm644 tmpfiles/omamobile-run.conf "$d/usr/lib/tmpfiles.d/omamobile-run.conf"
 install -Dm644 libalpm/95-omamobile-omarchy-patches.hook "$d/usr/share/libalpm/hooks/95-omamobile-omarchy-patches.hook"
 install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-omarchy/LICENSE"

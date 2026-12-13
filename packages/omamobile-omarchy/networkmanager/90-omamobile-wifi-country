@@ -1,0 +1,12 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# NetworkManager dispatcher hook: persist the active Wi-Fi regulatory domain
+# when an interface comes up so the next boot starts with the right channels.
+set -euo pipefail
+
+case ${2:-} in
+  up) ;;
+  *) exit 0 ;;
+esac
+
+exec "${OMAMOBILE_WIFI_COUNTRY_BIN:-/usr/lib/omamobile-omarchy/wifi-country}" save

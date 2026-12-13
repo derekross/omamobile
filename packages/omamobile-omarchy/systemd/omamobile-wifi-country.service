@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Restore saved Wi-Fi regulatory domain
+Documentation=file:///usr/lib/omamobile-omarchy/wifi-country
+Before=NetworkManager.service
+ConditionPathExists=/var/lib/omamobile/wifi-country
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-omarchy/wifi-country apply
+TimeoutStartSec=15s
+
+[Install]
+WantedBy=multi-user.target

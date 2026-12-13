@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Recompress idle zram0 swap pages
+Documentation=file:///usr/lib/omamobile-omarchy/zram-recompress
+ConditionPathExists=/sys/block/zram0/recompress
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-omarchy/zram-recompress
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+TimeoutStartSec=5min
