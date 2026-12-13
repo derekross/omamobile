@@ -22,6 +22,7 @@ const ENTRIES = [
   { id: "Google Maps", name: "Google Maps", startupClass: "", execString: "omarchy-launch-webapp https://maps.google.com" },
   { id: "WhatsApp", name: "WhatsApp", startupClass: "", execString: "chromium --app=\"https://web.whatsapp.com/\"" },
   { id: "foot", name: "Foot", startupClass: "foot", execString: "foot" },
+  { id: "org.omarchy.terminal", name: "Terminal", startupClass: "org.omarchy.terminal", execString: "xdg-terminal-exec" },
   { id: "com.mitchellh.ghostty", name: "Ghostty", startupClass: "", execString: "ghostty" },
   null
 ]
@@ -53,6 +54,7 @@ test("an Omarchy web app by its URL", () => {
 
 test("by StartupWMClass, ignoring case and .desktop", () => {
   assert.strictEqual(M.appName("Foot", "~", ENTRIES), "Foot")
+  assert.strictEqual(M.appName("org.omarchy.terminal", "Omarchy", ENTRIES), "Terminal")
   assert.strictEqual(M.appName("com.mitchellh.ghostty", "~", [{ id: "com.mitchellh.ghostty.desktop", name: "Ghostty" }]), "Ghostty")
 })
 

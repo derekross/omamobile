@@ -1268,11 +1268,18 @@ else
 fi
 
 # The session environment: no empty values (environment.d skips such a line
-# silently), and GTK's file choosers go through the portal (TOUCH-PLAN 3.2).
+# silently), GTK's file choosers go through the portal (TOUCH-PLAN 3.2), and
+# touch/memory/shader-cache defaults stay set for the session.
 env_d=environment.d/20-omamobile-osk.conf
 if grep -nE '^[A-Za-z_][A-Za-z0-9_]*=$' "$env_d"; then fail "$env_d sets no empty values"; fi
 grep -cx 'GTK_USE_PORTAL=1' "$env_d" >/dev/null || fail "GTK 3 file choosers use the portal"
 grep -cx 'GDK_DEBUG=portals' "$env_d" >/dev/null || fail "GTK 4 file choosers use the portal"
+touch_d=environment.d/25-omamobile-touch.conf
+if grep -nE '^[A-Za-z_][A-Za-z0-9_]*=$' "$touch_d"; then fail "$touch_d sets no empty values"; fi
+grep -cx 'QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL=-1' "$touch_d" >/dev/null || fail "Qt Quick skips synthetic frame-synchronous hover on touch"
+grep -cx 'MALLOC_ARENA_MAX=2' "$touch_d" >/dev/null || fail "glibc malloc arenas are capped for multi-core ARM phones"
+grep -cx 'MALLOC_TRIM_THRESHOLD_=65536' "$touch_d" >/dev/null || fail "glibc malloc trim threshold is set"
+grep -cx 'MESA_DISK_CACHE_SINGLE_FILE=1' "$touch_d" >/dev/null || fail "Mesa shader disk cache uses a single file"
 pass "session environment"
 
 # Screenshots: the toast's tap ("Tap to view") opens the screenshot in Loupe
@@ -1393,6 +1400,19 @@ u=$tmp/root/usr/share/applications/omamobile-update.desktop
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$u" || fail "Updates desktop entry validates"
 fi
+# Hidden desktop entry so org.omarchy.terminal resolves a name and icon in
+# the switcher without adding a duplicate app drawer icon.
+term=$tmp/root/usr/share/applications/org.omarchy.terminal.desktop
+[[ -f $term ]] && grep -cx 'Name=Terminal' "$term" >/dev/null &&
+  grep -cx 'Icon=foot' "$term" >/dev/null &&
+  grep -cx 'Exec=xdg-terminal-exec' "$term" >/dev/null &&
+  grep -cx 'NoDisplay=true' "$term" >/dev/null &&
+  grep -cx 'StartupWMClass=org.omarchy.terminal' "$term" >/dev/null ||
+  fail "install stages the hidden org.omarchy.terminal desktop entry"
+if command -v desktop-file-validate >/dev/null; then
+  desktop-file-validate "$term" || fail "org.omarchy.terminal desktop entry validates"
+fi
+[[ -f $tmp/root/usr/lib/environment.d/25-omamobile-touch.conf ]] || fail "install stages 25-omamobile-touch.conf"
 [[ -x $tmp/root/usr/bin/omamobile-launch ]] || fail "install stages omamobile-launch"
 [[ -x $tmp/root/usr/bin/omamobile-screenshot-open && -x $tmp/root/usr/bin/omamobile-screenshot-edit && -f $tmp/root/usr/lib/environment.d/30-omamobile-screenshot.conf ]] \
   || fail "install stages the screenshot editor and its session variable"

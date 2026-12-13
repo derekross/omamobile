@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Icon=foot
+Exec=xdg-terminal-exec
+NoDisplay=true
+StartupWMClass=org.omarchy.terminal
