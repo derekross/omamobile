@@ -263,6 +263,9 @@ s_keyring() {
     pacman-key --init
   fi
   pacman-key --populate
+  # pacman-key leaves root's gpg-agent running in the pacman keyring homedir;
+  # stop it so an idle daemon does not sit in memory until reboot.
+  gpgconf --homedir "$ROOT/etc/pacman.d/gnupg" --kill gpg-agent 2>/dev/null || true
 }
 
 s_identity() {

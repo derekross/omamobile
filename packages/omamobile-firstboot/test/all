@@ -156,7 +156,7 @@ esac'
 mkdir -p "$R/usr/share/pacman/keyrings"
 touch -d @2000000000 "$R/usr/share/pacman/keyrings/archlinuxarm.gpg"
 touch -d @2000000060 "$R/usr/share/pacman/keyrings/omamobile.gpg"
-for cmd in pacman-key systemctl ufw chown hostname nmcli usermod omamobile-setup-system; do
+for cmd in pacman-key gpgconf systemctl ufw chown hostname nmcli usermod omamobile-setup-system; do
   fake "$cmd" 'echo "$(basename "$0") $*" >> "$CALLS"'
 done
 fake useradd 'echo "useradd $*" >> "$CALLS"; u=${@: -1}; echo "$u:x:1000:1000::/home/$u:/bin/bash" >> "$R/etc/passwd"; mkdir -p "$R/home/$u"'
@@ -194,6 +194,12 @@ run || { cat "$t/run.out"; fail "a run with a good conf succeeds"; }
 grep -qx 'clock-set 2000000060' "$CALLS" || fail "clock advances to the newest installed keyring"
 [[ $(head -1 "$CALLS") == 'clock-set 2000000060' ]] || fail "clock is seeded before pacman-key"
 pass "an offline clock is seeded before creating and importing keys"
+grep -qx "gpgconf --homedir $R/etc/pacman.d/gnupg --kill gpg-agent" "$CALLS" ||
+  fail "stops root's idle gpg-agent after keyring init"
+awk -v pop='pacman-key --populate' -v kill="gpgconf --homedir $R/etc/pacman.d/gnupg --kill gpg-agent" \
+  '$0 == pop {p = NR} $0 == kill {k = NR} END {exit !(p > 0 && k > p)}' "$CALLS" ||
+  fail "gpg-agent is stopped after pacman-key --populate"
+pass "idle root gpg-agent is stopped after keyring setup"
 [[ ! -e $R/etc/omamobile/firstboot.conf ]] || fail "the conf is deleted after a run"
 [[ -f $R/var/lib/omamobile/firstboot/done ]] || fail "the run is recorded"
 grep -q '^useradd -m -G wheel,audio,video,input -s /bin/bash -c Alice Example alice$' "$CALLS" || fail "the user gets the groups and name"
@@ -256,11 +262,15 @@ pass "the installer's name and email reach git; without them git is left alone"
 : > "$CALLS"
 rm "$R/usr/share/pacman/keyrings/"*.gpg
 export TEST_NOW=1
+fake gpgconf 'echo "gpgconf $*" >> "$CALLS"; exit 1'
 good > "$R/etc/omamobile/firstboot.conf"
 run || { cat "$t/run.out"; fail "a root without keyrings still runs"; }
 grep -q '^clock-set' "$CALLS" && fail "no keyrings means no clock adjustment"
 grep -q '^pacman-key --populate' "$CALLS" || fail "key setup still runs without a floor"
-pass "missing keyrings leave the clock alone"
+grep -qx "gpgconf --homedir $R/etc/pacman.d/gnupg --kill gpg-agent" "$CALLS" || fail "gpgconf still runs without a floor"
+grep -c 'with warnings' "$t/run.out" >/dev/null && { cat "$t/run.out"; fail "a failing gpgconf does not warn or fail keyring setup"; }
+fake gpgconf 'echo "gpgconf $*" >> "$CALLS"'
+pass "missing keyrings leave the clock alone and failing gpgconf is harmless"
 
 # An essential step failing keeps the conf (minus the Wi-Fi secret) for the next boot
 rm -f "$R/var/lib/omamobile/firstboot/user"
