@@ -75,8 +75,8 @@ Item {
   // the clock or the battery would. bar.cutoutLeft and bar.cutoutRight keep
   // that many logical px clear at each end of the strip; a device package
   // sets its phone's in /usr/share/omamobile/shell/bar-cutout.json
-  // ({"left": n, "right": n}) and shell.json wins over it. Never less than
-  // the stock inset.
+  // ({"left": n, "right": n, "depth": n, "cornerRadius": n}) and shell.json
+  // wins over it. Never less than the stock inset or the rounded-corner inset.
   property var deviceCutout: ({})
   FileView {
     path: (Quickshell.env("OMAMOBILE_SHELL_SHARE") || "/usr/share/omamobile/shell") + "/bar-cutout.json"
@@ -87,8 +87,23 @@ Item {
     var value = Number(setting(name, deviceCutout[side]))
     return Math.max(Style.spacing.huge, isFinite(value) ? value : 0)
   }
-  readonly property real insetLeft: cutout("cutoutLeft", "left")
-  readonly property real insetRight: cutout("cutoutRight", "right")
+  readonly property real cutoutDepth: {
+    var value = Number(setting("cutoutDepth", deviceCutout.depth))
+    return isFinite(value) && value > 0 ? value : 0
+  }
+  readonly property real cornerRadius: {
+    var value = Number(setting("cornerRadius", deviceCutout.cornerRadius))
+    return isFinite(value) && value > 0 ? value : 0
+  }
+  readonly property real cornerInset: StatusModel.cornerHorizontalInset(cornerRadius, barSize)
+  readonly property real insetLeft: Math.max(cutout("cutoutLeft", "left"), cornerInset)
+  readonly property real insetRight: Math.max(cutout("cutoutRight", "right"), cornerInset)
+  readonly property var effectiveCutout: ({
+    left: deviceCutout.left,
+    right: deviceCutout.right,
+    depth: cutoutDepth,
+    cornerRadius: cornerRadius
+  })
 
   // A full bar may read the notification service's do-not-disturb state
   // through the host's narrow proxy.
@@ -257,8 +272,30 @@ Item {
 
   readonly property var battery: UPower.displayDevice
   readonly property bool hasBattery: !!battery && battery.isPresent === true
-  readonly property int batteryPercent: hasBattery ? Math.round(battery.percentage * 100) : -1
+  readonly property int rawBatteryPercent: hasBattery ? Math.round(battery.percentage * 100) : -1
   readonly property bool charging: hasBattery && battery.state === UPowerDeviceState.Charging
+  property var batteryState: StatusModel.createBatteryState()
+  readonly property int batteryPercent: hasBattery
+    ? (batteryState.shown >= 0 ? batteryState.shown : rawBatteryPercent) : -1
+
+  function syncBattery() {
+    if (!hasBattery) {
+      batteryState = StatusModel.createBatteryState()
+      return
+    }
+    batteryState = StatusModel.updateBatteryState(batteryState, rawBatteryPercent, charging, Date.now())
+  }
+  onHasBatteryChanged: syncBattery()
+  onRawBatteryPercentChanged: syncBattery()
+  onChargingChanged: syncBattery()
+  Timer {
+    id: batterySmoothTimer
+    interval: 12000
+    repeat: true
+    running: root.hasBattery && root.batteryState.shown !== root.rawBatteryPercent
+    onTriggered: root.syncBattery()
+    Component.onCompleted: root.syncBattery()
+  }
 
   // ------------------------------------------------- Omarchy's power panel
   // A tap on the battery opens Omarchy's own power panel (plugins/panels/power,
@@ -355,10 +392,41 @@ Item {
       // own taps; nothing else in here handles touches, so the rest still
       // reaches the pull-down.
       Item {
+        id: barContent
         z: 1
         anchors.fill: parent
         anchors.leftMargin: root.insetLeft
         anchors.rightMargin: root.insetRight
+
+        readonly property real leftUsed: {
+          var rightEdge = clockText.x + clockText.width
+          if (callChipPill.visible) rightEdge = Math.max(rightEdge, callChipPill.x + callChipPill.width)
+          if (unreadPill.visible) rightEdge = Math.max(rightEdge, unreadPill.x + unreadPill.width)
+          return rightEdge
+        }
+        readonly property real statusAvailableWidth: width > 0
+          ? Math.max(0, width - leftUsed - Style.spacing.xl)
+          : Infinity
+        readonly property var statusVisible: StatusModel.visibleStatusIcons(
+          statusAvailableWidth,
+          {
+            dnd: dndGlyph.implicitWidth,
+            bluetooth: bluetoothGlyph.implicitWidth,
+            cellular: cellRow.implicitWidth,
+            wifi: networkGlyph.implicitWidth,
+            battery: batteryItem.baseWidth,
+            batteryPercent: batteryItem.percentExtraWidth,
+            spacing: status.spacing
+          },
+          {
+            dnd: root.showDnd && root.doNotDisturb,
+            bluetooth: root.showBluetooth && !!root.btAdapter && root.btAdapter.enabled,
+            cellular: root.showCell && root.cellGlyph !== "",
+            wifi: root.showWifi && root.networkIcon !== "",
+            battery: root.hasBattery,
+            batteryPercent: root.hasBattery && root.batteryStyle === "icon-percent"
+          }
+        )
 
         Text {
           id: clockText
@@ -441,6 +509,7 @@ Item {
         // its first item ended under the camera cutout. The strip's tap
         // opens the shade.
         Rectangle {
+          id: unreadPill
           objectName: "unreadNotifications"
           visible: root.showUnread && root.unread > 0
           anchors.left: callChipPill.visible ? callChipPill.right : clockText.right
@@ -470,12 +539,13 @@ Item {
           spacing: Style.spacing.xl
 
           StatusGlyph {
-            visible: root.showDnd && root.doNotDisturb
+            id: dndGlyph
+            visible: root.showDnd && root.doNotDisturb && barContent.statusVisible.dnd
             text: "󰂛"
           }
 
           Item {
-            visible: root.showBluetooth && !!root.btAdapter && root.btAdapter.enabled
+            visible: root.showBluetooth && !!root.btAdapter && root.btAdapter.enabled && barContent.statusVisible.bluetooth
             anchors.verticalCenter: parent.verticalCenter
             implicitWidth: bluetoothGlyph.implicitWidth
             implicitHeight: barWindow.height
@@ -514,7 +584,7 @@ Item {
           }
 
           Item {
-            visible: root.showCell && root.cellGlyph !== ""
+            visible: root.showCell && root.cellGlyph !== "" && barContent.statusVisible.cellular
             anchors.verticalCenter: parent.verticalCenter
             implicitWidth: cellRow.implicitWidth
             implicitHeight: barWindow.height
@@ -566,7 +636,7 @@ Item {
           }
 
           Item {
-            visible: root.showWifi && root.networkIcon !== ""
+            visible: root.showWifi && root.networkIcon !== "" && barContent.statusVisible.wifi
             anchors.verticalCenter: parent.verticalCenter
             implicitWidth: networkGlyph.implicitWidth
             implicitHeight: barWindow.height
@@ -617,6 +687,7 @@ Item {
               objectName: "battery"
               anchors.verticalCenter: parent.verticalCenter
               style: root.batteryStyle
+              hidePercentText: !barContent.statusVisible.batteryPercent
               percent: root.batteryPercent
               charging: root.charging
               full: root.hasBattery && root.battery.state === UPowerDeviceState.FullyCharged
@@ -679,6 +750,17 @@ Item {
         // take their own taps); without it the whole strip toggles quick settings.
         onClicked: if (!pulled && !root.cardsOnTap) root.toggleQuickSettings()
       }
+    }
+  }
+
+  Variants {
+    model: Quickshell.screens
+
+    CutoutSafeArea {
+      required property var modelData
+      targetScreen: modelData
+      cutout: root.effectiveCutout
+      barHeight: root.barSize
     }
   }
 

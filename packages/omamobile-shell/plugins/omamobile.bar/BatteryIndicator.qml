@@ -28,18 +28,35 @@ Row {
   property int textPx: 14
   // Height of the strip the indicator sits in (the bar's 44 px).
   property int barSize: 44
+  // Shed the external percentage text in tight cutout layouts while keeping
+  // the battery glyph itself.
+  property bool hidePercentText: false
 
   readonly property bool low: StatusModel.batteryLow(percent, charging)
   readonly property color tint: low ? urgent : foreground
   readonly property bool horizontal: style === "horizontal" || style === "horizontal-percent"
   readonly property bool withGlyph: style === "icon" || style === "icon-percent"
-  readonly property bool withText: style === "percent" || style === "icon-percent"
+  readonly property bool withText: style === "percent" || (style === "icon-percent" && !hidePercentText)
   readonly property bool boltBeside: charging && !withGlyph
   readonly property real level: Math.max(0, Math.min(1, percent / 100))
+
+  // Stable width metrics independent of hidePercentText so the bar can compute
+  // status icon shedding without a visibility binding loop.
+  readonly property real baseWidth: {
+    var w = 0
+    if (boltBeside) w += batteryBoltText.implicitWidth + spacing
+    if (withGlyph) w += batteryGlyphText.implicitWidth
+    else if (horizontal) w += body.width
+    else if (style === "percent") w += batteryPercentText.implicitWidth
+    return w
+  }
+  readonly property real percentExtraWidth: style === "icon-percent"
+    ? batteryPercentText.implicitWidth + spacing : 0
 
   spacing: Math.max(2, Math.round(textPx * 0.25))
 
   Text {
+    id: batteryBoltText
     objectName: "batteryBolt"
     visible: root.boltBeside
     anchors.verticalCenter: parent.verticalCenter
@@ -51,6 +68,7 @@ Row {
   }
 
   Text {
+    id: batteryGlyphText
     objectName: "batteryGlyph"
     visible: root.withGlyph
     anchors.verticalCenter: parent.verticalCenter
@@ -153,6 +171,7 @@ Row {
   }
 
   Text {
+    id: batteryPercentText
     objectName: "batteryPercent"
     visible: root.withText
     anchors.verticalCenter: parent.verticalCenter
