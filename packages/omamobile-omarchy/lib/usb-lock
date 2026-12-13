@@ -1,0 +1,75 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Block or allow newly attached USB host devices via each root hub's
+# authorized_default sysfs attribute. Setting 0 on lock rejects only newly
+# enumerated host peripherals without disturbing already-authorized devices or
+# USB gadget mode. Peripheral-only boots with no usb* host controllers exit 0.
+#   usb-lock lock    set authorized_default=0 on every USB host controller
+#   usb-lock unlock  set authorized_default=1 on every USB host controller
+#   usb-lock status  print locked, unlocked, mixed, or none
+set -euo pipefail
+shopt -s nullglob
+
+usb_devices=${OMAMOBILE_USB_DEVICES:-/sys/bus/usb/devices}
+
+collect_controllers() {
+  controllers=()
+  local f
+  for f in "$usb_devices"/usb*/authorized_default; do
+    [[ -f $f ]] || continue
+    controllers+=("$f")
+  done
+}
+
+set_all() {
+  local target=$1 f cur rc=0
+  collect_controllers
+  (( ${#controllers[@]} > 0 )) || return 0
+  for f in "${controllers[@]}"; do
+    if [[ -r $f ]]; then
+      IFS= read -r cur < "$f" || cur=""
+      cur=${cur//[[:space:]]/}
+      [[ $cur == "$target" ]] && continue
+    fi
+    if ! printf '%s\n' "$target" > "$f" 2>/dev/null; then
+      echo "usb-lock: ${f#"$usb_devices"/}: could not set $target" >&2
+      rc=1
+    fi
+  done
+  return "$rc"
+}
+
+show_status() {
+  local f raw val locked=0 unlocked=0 total=0
+  collect_controllers
+  for f in "${controllers[@]}"; do
+    [[ -r $f ]] || continue
+    IFS= read -r raw < "$f" || continue
+    val=${raw//[[:space:]]/}
+    total=$((total + 1))
+    if [[ $val == 0 ]]; then
+      locked=$((locked + 1))
+    elif [[ $val == 1 ]]; then
+      unlocked=$((unlocked + 1))
+    fi
+  done
+  if (( total == 0 )); then
+    echo "none"
+  elif (( locked == total )); then
+    echo "locked"
+  elif (( unlocked == total )); then
+    echo "unlocked"
+  else
+    echo "mixed"
+  fi
+}
+
+case ${1:-} in
+  lock)   set_all 0 ;;
+  unlock) set_all 1 ;;
+  status) show_status ;;
+  *)
+    echo "Usage: usb-lock lock|unlock|status" >&2
+    exit 2
+    ;;
+esac

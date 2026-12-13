@@ -19,6 +19,8 @@ done
 install -Dm755 lib/lock-pam "$d/usr/lib/omamobile-omarchy/lock-pam"
 install -Dm755 lib/modules-cleanup "$d/usr/lib/omamobile-omarchy/modules-cleanup"
 install -Dm755 lib/power-profile "$d/usr/lib/omamobile-omarchy/power-profile"
+install -Dm755 lib/big-cores-workqueue "$d/usr/lib/omamobile-omarchy/big-cores-workqueue"
+install -Dm755 lib/usb-lock "$d/usr/lib/omamobile-omarchy/usb-lock"
 u=$d/usr/lib/systemd/system
 install -Dm644 systemd/omamobile-modules-cleanup.service "$u/omamobile-modules-cleanup.service"
 install -Dm644 systemd/omamobile-modules-cleanup.timer "$u/omamobile-modules-cleanup.timer"
@@ -31,11 +33,17 @@ install -d "$u/power-profiles-daemon.service.wants"
 ln -sfn ../omamobile-power-profile.service "$u/power-profiles-daemon.service.wants/omamobile-power-profile.service"
 install -Dm644 systemd/power-profiles-daemon.service.d/10-omamobile.conf \
   "$u/power-profiles-daemon.service.d/10-omamobile.conf"
+install -Dm644 systemd/omamobile-big-cores.service "$u/omamobile-big-cores.service"
+install -d "$u/multi-user.target.wants"
+ln -sfn ../omamobile-big-cores.service "$u/multi-user.target.wants/omamobile-big-cores.service"
+install -Dm755 systemd/system-generators/omamobile-low-ram \
+  "$d/usr/lib/systemd/system-generators/omamobile-low-ram"
 for f in patches/*.patch; do
   install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/patches/${f##*/}"
 done
 install -Dm644 zram/91-omamobile.conf "$d/usr/lib/systemd/zram-generator.conf.d/91-omamobile.conf"
 install -Dm644 tmpfiles/omamobile-run.conf "$d/usr/lib/tmpfiles.d/omamobile-run.conf"
+install -Dm644 tmpfiles/omamobile-mglru.conf "$d/usr/lib/tmpfiles.d/omamobile-mglru.conf"
 install -Dm644 libalpm/95-omamobile-omarchy-patches.hook "$d/usr/share/libalpm/hooks/95-omamobile-omarchy-patches.hook"
 install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-omarchy/LICENSE"
 install -Dm644 LICENSE.omarchy "$d/usr/share/licenses/omamobile-omarchy/omarchy-MIT"

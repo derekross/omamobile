@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Pin unbound kernel workqueues to the highest-capacity CPU cores
+Documentation=file:///usr/lib/omamobile-omarchy/big-cores-workqueue
+ConditionPathExists=/sys/devices/virtual/workqueue/cpumask
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-omarchy/big-cores-workqueue
+RemainAfterExit=yes
+TimeoutStartSec=30s
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

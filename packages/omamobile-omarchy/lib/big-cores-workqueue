@@ -1,0 +1,65 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Pin Linux unbound kernel workqueues to the highest-capacity CPU cores on
+# asymmetric (heterogeneous) SoCs so background kernel work does not sit on
+# low-capacity efficiency cores. Homogeneous CPUs (all equal capacity, or no
+# cpu_capacity sysfs attribute) and systems without a writable workqueue
+# cpumask are left untouched and exit 0.
+set -euo pipefail
+shopt -s nullglob
+
+sys_cpu=${OMAMOBILE_SYS_CPU:-/sys/devices/system/cpu}
+wq_cpumask=${OMAMOBILE_WQ_CPUMASK:-/sys/devices/virtual/workqueue/cpumask}
+
+[[ -e $wq_cpumask && -w $wq_cpumask ]] || exit 0
+
+declare -a caps=()
+min_cap=""
+max_cap=""
+count=0
+
+for f in "$sys_cpu"/cpu[0-9]*/cpu_capacity; do
+  [[ -r $f ]] || continue
+  dir=${f%/cpu_capacity}
+  base=${dir##*/}
+  [[ $base =~ ^cpu([0-9]+)$ ]] || continue
+  id=$((10#${BASH_REMATCH[1]}))
+  IFS= read -r raw < "$f" || continue
+  cap=${raw//[[:space:]]/}
+  [[ $cap =~ ^[0-9]+$ ]] || continue
+  cap=$((10#$cap))
+  (( cap > 0 )) || continue
+
+  caps[id]=$cap
+  if (( count == 0 )); then
+    min_cap=$cap
+    max_cap=$cap
+  else
+    if (( cap < min_cap )); then min_cap=$cap; fi
+    if (( cap > max_cap )); then max_cap=$cap; fi
+  fi
+  count=$((count + 1))
+done
+
+# Skip when capacity data is missing or every core has the same capacity.
+(( count > 0 && min_cap < max_cap )) || exit 0
+
+declare -a words=()
+max_word=0
+for id in "${!caps[@]}"; do
+  (( caps[id] == max_cap )) || continue
+  word=$(( id / 32 ))
+  bit=$(( id % 32 ))
+  words[word]=$(( ${words[word]:-0} | (1 << bit) ))
+  if (( word > max_word )); then max_word=$word; fi
+done
+
+# Format as Linux's 32-bit comma-grouped hex cpumask (most-significant word
+# first, zero-padded to 8 hex digits for every lower word).
+printf -v mask '%x' "${words[max_word]}"
+for (( i = max_word - 1; i >= 0; i-- )); do
+  printf -v part '%08x' "${words[i]:-0}"
+  mask+=",$part"
+done
+
+printf '%s\n' "$mask" > "$wq_cpumask" 2>/dev/null || exit 0
