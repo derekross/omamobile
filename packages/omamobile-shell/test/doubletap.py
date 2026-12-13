@@ -4,11 +4,16 @@
 synthetic event streams, and the touchscreen found by its capabilities in a
 fake /sys (a direct multi-touch device, whatever its name)."""
 
+import array
+import ctypes
+import errno
 import importlib.machinery
 import importlib.util
 import os
+import select
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "bin", "omamobile-doubletap")
@@ -161,5 +166,257 @@ check("poll_timeout: dark with proximity claim uses fast poll",
       dt.poll_timeout(True, True) == dt.DARK_POLL)
 check("poll_timeout: lit screen uses fast poll",
       dt.poll_timeout(False, False) == dt.DARK_POLL and dt.poll_timeout(False, True) == dt.DARK_POLL)
+
+# DoubleTap.reset() clears any half-completed tap across screen transitions.
+d = dt.DoubleTap(150)
+for e in tap(10.0, 500, 1000):
+    d.feed(*e)
+d.reset()
+check("DoubleTap.reset clears prior tap", not any(d.feed(*e) for e in tap(10.2, 500, 1000)))
+
+# set_event_mask() packs EVIOCSMASK for EV_SYN (0 when lit, EV_KEY|EV_ABS when dark)
+# and ignores OSError (e.g. ENOTTY on pipes / older kernels).
+mask_calls = []
+orig_ioctl = dt.fcntl.ioctl
+try:
+    def fake_ioctl(fd, req, arg):
+        ev_type, codes_size, codes_ptr = dt.INPUT_MASK.unpack(arg)
+        word = ctypes.c_ulong.from_address(codes_ptr).value
+        mask_calls.append((fd, req, ev_type, codes_size, word))
+        return 0
+    dt.fcntl.ioctl = fake_ioctl
+    ok_off = dt.set_event_mask(99, False)
+    ok_on = dt.set_event_mask(99, True)
+    expected_size = array.array("L").itemsize
+    expected_on = (1 << dt.EV_KEY) | (1 << dt.EV_ABS)
+    check("set_event_mask(False) masks all event types via EVIOCSMASK",
+          ok_off is True and mask_calls[0] == (99, dt.EVIOCSMASK, dt.EV_SYN, expected_size, 0),
+          mask_calls)
+    check("set_event_mask(True) enables EV_KEY and EV_ABS via EVIOCSMASK",
+          ok_on is True and mask_calls[1] == (99, dt.EVIOCSMASK, dt.EV_SYN, expected_size, expected_on),
+          mask_calls)
+
+    def fail_ioctl(fd, req, arg):
+        raise OSError(errno.ENOTTY, "not a typewriter")
+    dt.fcntl.ioctl = fail_ioctl
+    check("set_event_mask ignores OSError on non-evdev fds", dt.set_event_mask(99, False) is False)
+finally:
+    dt.fcntl.ioctl = orig_ioctl
+
+
+def pack_events(events):
+    return b"".join(
+        dt.EVENT.pack(int(t), int(round((t - int(t)) * 1e6)), typ, code, val)
+        for t, typ, code, val in events
+    )
+
+
+# drain_events() discards queued events without blocking and reports EOF.
+rfd, wfd = os.pipe()
+try:
+    os.write(wfd, pack_events(tap(1.0, 100, 200)))
+    drained = dt.drain_events(rfd)
+    empty = not select.select([rfd], [], [], 0)[0]
+    check("drain_events discards buffered events without blocking", drained is True and empty)
+    os.close(wfd)
+    wfd = -1
+    check("drain_events returns False on EOF", dt.drain_events(rfd) is False)
+finally:
+    os.close(rfd)
+    if wfd >= 0:
+        os.close(wfd)
+
+
+def run_watch_scenario(initial_dpms, use_dsi=True):
+    """Run watch() in a background thread against a pipe and temp DPMS file."""
+    tmp = tempfile.TemporaryDirectory()
+    dpms_file = os.path.join(tmp.name, "dpms")
+    if use_dsi:
+        with open(dpms_file, "w") as fh:
+            fh.write(initial_dpms + "\n")
+    dpms_paths = [dpms_file] if use_dsi else []
+    rfd, wfd = os.pipe()
+    prox = FakeProximity(has=True, near=False)
+
+    state = {
+        "select_calls": [],
+        "reads": 0,
+        "wakes": 0,
+        "locks": 0,
+        "masks": [],
+        "select_ev": threading.Event(),
+        "lit_select_ev": threading.Event(),
+        "dark_select_ev": threading.Event(),
+        "wake_ev": threading.Event(),
+        "lock_ev": threading.Event(),
+        "read_ev": threading.Event(),
+    }
+    lock = threading.Lock()
+    orig = (dt.DARK_POLL, dt.DARK_IDLE_POLL, dt.RELEASE_AFTER,
+            dt.select.select, dt.os.read, dt.wake, dt.lock_dark_unlocked, dt.set_event_mask)
+    real_select = select.select
+    real_read = os.read
+
+    def spy_select(rlist, wlist, xlist, timeout=None):
+        with lock:
+            state["select_calls"].append(list(rlist))
+            state["select_ev"].set()
+            if not rlist:
+                state["lit_select_ev"].set()
+            else:
+                state["dark_select_ev"].set()
+        return real_select(rlist, wlist, xlist, timeout)
+
+    def spy_read(fd, n):
+        data = real_read(fd, n)
+        if fd == rfd and data:
+            with lock:
+                state["reads"] += 1
+                state["read_ev"].set()
+        return data
+
+    def spy_wake():
+        with lock:
+            state["wakes"] += 1
+            state["wake_ev"].set()
+
+    def spy_lock():
+        with lock:
+            state["locks"] += 1
+            state["lock_ev"].set()
+
+    def spy_mask(fd, enabled):
+        with lock:
+            state["masks"].append(enabled)
+        return True
+
+    dt.DARK_POLL = 0.01
+    dt.DARK_IDLE_POLL = 0.05
+    dt.RELEASE_AFTER = 0.05
+    dt.select.select = spy_select
+    dt.os.read = spy_read
+    dt.wake = spy_wake
+    dt.lock_dark_unlocked = spy_lock
+    dt.set_event_mask = spy_mask
+
+    def set_dpms(val):
+        with open(dpms_file, "w") as fh:
+            fh.write(val + "\n")
+
+    def cleanup(thread):
+        if use_dsi:
+            set_dpms("Off")
+        try:
+            os.close(wfd)
+        except OSError:
+            pass
+        thread.join(timeout=2.0)
+        (dt.DARK_POLL, dt.DARK_IDLE_POLL, dt.RELEASE_AFTER,
+         dt.select.select, dt.os.read, dt.wake, dt.lock_dark_unlocked, dt.set_event_mask) = orig
+        tmp.cleanup()
+
+    thread = threading.Thread(target=dt.watch, args=(rfd, prox, dpms_paths), daemon=True)
+    thread.start()
+    return thread, wfd, prox, state, lock, set_dpms, cleanup
+
+
+# Scenario 1: lit screen causes zero evdev reads/wakeups; going dark drains
+# stale events, locks, re-arms for the first dark double-tap, honours proximity
+# pocket guard, and disarms again when lit.
+thread, wfd, prox, st, st_lock, set_dpms, cleanup = run_watch_scenario("On")
+try:
+    check("lit start: enters detached select() without fd", st["lit_select_ev"].wait(1.0))
+    # Flood 200 ABS touch frames + a complete double tap while screen is lit.
+    lit_burst = [(10.0 + i * 0.004, dt.EV_ABS, dt.ABS_MT_POSITION_X, 500 + (i % 10)) for i in range(200)]
+    lit_burst += tap(11.0, 500, 1000) + tap(11.2, 505, 1005)
+    os.write(wfd, pack_events(lit_burst))
+    for _ in range(4):
+        st["lit_select_ev"].clear()
+        st["lit_select_ev"].wait(1.0)
+    with st_lock:
+        lit_reads = st["reads"]
+        lit_fd_polls = [r for r in st["select_calls"] if r]
+        lit_wakes = st["wakes"]
+        lit_masks = list(st["masks"])
+    check("lit screen: zero evdev reads under 200+ touch frames", lit_reads == 0, lit_reads)
+    check("lit screen: fd never passed to select()", lit_fd_polls == [], lit_fd_polls)
+    check("lit screen: no wake or proximity claim", lit_wakes == 0 and prox.calls == [], (lit_wakes, prox.calls))
+    check("lit start: EVIOCSMASK disabled", lit_masks == [False], lit_masks)
+
+    # Screen turns off: stale lit events drained, lock called, evdev re-armed.
+    set_dpms("Off")
+    check("lit->dark: lock_dark_unlocked called", st["lock_ev"].wait(1.0) and st["locks"] == 1)
+    st["dark_select_ev"].clear()
+    check("lit->dark: re-attaches fd to select()", st["dark_select_ev"].wait(1.0))
+    with st_lock:
+        after_dark_wakes = st["wakes"]
+        after_dark_masks = list(st["masks"])
+    check("lit->dark: stale lit double-tap was drained without waking",
+          after_dark_wakes == 0 and prox.calls == [], (after_dark_wakes, prox.calls))
+    check("lit->dark: EVIOCSMASK re-enabled", after_dark_masks == [False, True], after_dark_masks)
+
+    # First real double-tap after screen-off wakes and claims proximity.
+    os.write(wfd, pack_events(tap(20.0, 500, 1000) + tap(20.2, 510, 1005)))
+    check("dark screen: first double-tap after screen-off wakes", st["wake_ev"].wait(1.0) and st["wakes"] == 1)
+    check("dark screen: proximity claimed on first tap", prox.calls == ["ClaimProximity"], prox.calls)
+
+    # Pocket guard: double-tap while proximity is near is ignored.
+    prox.is_near = True
+    st["read_ev"].clear()
+    os.write(wfd, pack_events(tap(21.0, 500, 1000) + tap(21.2, 505, 1005)))
+    st["read_ev"].wait(1.0)
+    st["dark_select_ev"].clear()
+    st["dark_select_ev"].wait(1.0)
+    check("dark screen: proximity near suppresses double-tap wake", st["wakes"] == 1, st["wakes"])
+
+    # Screen turns lit again: proximity released and fd detached again.
+    st["lit_select_ev"].clear()
+    set_dpms("On")
+    check("dark->lit: detaches fd again", st["lit_select_ev"].wait(1.0))
+    check("dark->lit: proximity claim released", prox.claimed_at is None and prox.calls[-1] == "ReleaseProximity", prox.calls)
+    with st_lock:
+        reads_before = st["reads"]
+    os.write(wfd, pack_events(tap(30.0, 500, 1000) + tap(30.2, 500, 1000)))
+    for _ in range(3):
+        st["lit_select_ev"].clear()
+        st["lit_select_ev"].wait(1.0)
+    with st_lock:
+        reads_after = st["reads"]
+    check("dark->lit: zero evdev reads after re-entering lit state", reads_after == reads_before, (reads_before, reads_after))
+finally:
+    cleanup(thread)
+check("scenario 1: watch exits cleanly on EOF", not thread.is_alive())
+
+# Scenario 2: power-key wake while watch() is blocked in dark select([fd]).
+thread, wfd, prox, st, st_lock, set_dpms, cleanup = run_watch_scenario("Off")
+try:
+    check("dark start: attaches fd to select()", st["dark_select_ev"].wait(1.0))
+    # Display wakes externally (power key), then user immediately double-taps lit screen.
+    st["lit_select_ev"].clear()
+    set_dpms("On")
+    os.write(wfd, pack_events(tap(40.0, 500, 1000) + tap(40.2, 500, 1000)))
+    check("power-key wake: touch on newly lit screen disarms watch()", st["lit_select_ev"].wait(1.0))
+    with st_lock:
+        wakes = st["wakes"]
+        reads_before = st["reads"]
+    check("power-key wake: lit touch causes no wake or proximity claim", wakes == 0 and prox.calls == [], (wakes, prox.calls))
+    os.write(wfd, pack_events(tap(41.0, 500, 1000) + tap(41.2, 500, 1000)))
+    for _ in range(3):
+        st["lit_select_ev"].clear()
+        st["lit_select_ev"].wait(1.0)
+    check("power-key wake: zero subsequent evdev reads while lit", st["reads"] == reads_before)
+finally:
+    cleanup(thread)
+check("scenario 2: watch exits cleanly on EOF", not thread.is_alive())
+
+# Scenario 3: no DSI connector (dpms_paths=[]) keeps watching fd continuously.
+thread, wfd, prox, st, st_lock, set_dpms, cleanup = run_watch_scenario("On", use_dsi=False)
+try:
+    check("no DSI: attaches fd to select()", st["dark_select_ev"].wait(1.0))
+    os.write(wfd, pack_events(tap(50.0, 500, 1000) + tap(50.2, 500, 1000)))
+    check("no DSI: double-tap wakes without locking", st["wake_ev"].wait(1.0) and st["wakes"] == 1 and st["locks"] == 0)
+finally:
+    cleanup(thread)
+check("scenario 3: watch exits cleanly on EOF", not thread.is_alive())
 
 sys.exit(1 if failures else 0)

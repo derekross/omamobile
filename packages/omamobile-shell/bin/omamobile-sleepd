@@ -50,8 +50,14 @@ idle_poll=5
 # (the lock's state from the shell, the inhibitors, SSH): 8 % of a core.
 recheck=$(int "${OMAMOBILE_SLEEP_RECHECK:-30}" 30)
 # A request that didn't lead to a sleep (logind refused, or the suspend failed)
-# is repeated no sooner than this.
+# is repeated no sooner than this. Three consecutive kernel-aborted suspends
+# without an intervening display wake or successful suspend back off for
+# OMAMOBILE_SLEEPD_ABORT_BACKOFF seconds (10 minutes) instead of retrying
+# every 30 s.
 retry=30
+abort_limit=$(int "${OMAMOBILE_SLEEPD_ABORT_LIMIT:-3}" 3)
+((abort_limit >= 1)) || abort_limit=1
+abort_backoff=$(int "${OMAMOBILE_SLEEPD_ABORT_BACKOFF:-600}" 600)
 # Test hooks: a fake /sys and /proc, a clock file, and when to stop watching.
 sys=${OMAMOBILE_SLEEP_SYSFS:-/sys}
 proc=${OMAMOBILE_SLEEP_PROCFS:-/proc}
@@ -243,6 +249,7 @@ want_now=0
 evt=0
 watch() {
   local t ok fail woke last_ok last_fail off_since= deadline=0 requested=-1 cause= said= reason now_at= refused_at=
+  local consec_aborts=0 backoff_until=0
   local last_pmic_keys pmic_keys pmic_key_woke
   last_ok=$(count success)
   last_fail=$(count fail)
@@ -256,20 +263,35 @@ watch() {
   while :; do
     now
     [[ -n ${OMAMOBILE_SLEEPD_STOP_AT:-} ]] && ((t >= OMAMOBILE_SLEEPD_STOP_AT)) && return 0
-    # Sleep refused not long ago, the screen still dark, no power key and no
-    # resume since: nothing to check yet. The resume is looked for twice: by
-    # logind's signal (evt) and in suspend_stats, since a raw freeze sends no
-    # signal and a power-key wake after one must light the PIN pad now, not
-    # at the next full check.
-    if [[ -n $refused_at ]] && ((!evt && t < refused_at + recheck)) && dark && no_resume; then
+    # Sleep refused not long ago or backed off after consecutive aborts, the
+    # screen still dark, no power key and no resume since: nothing to check
+    # yet. The resume is looked for twice: by logind's signal (evt) and in
+    # suspend_stats, since a raw freeze sends no signal and a power-key wake
+    # after one must light the PIN pad now, not at the next full check.
+    if ((!evt)) && dark && no_resume &&
+       { { [[ -n $refused_at ]] && ((t < refused_at + recheck)); } || ((t < backoff_until)); }; then
       pause "$poll"
       continue
     fi
     evt=0 refused_at=
     read_count success ok
     read_count fail fail
+    if [[ $fail != "$last_fail" ]]; then
+      if [[ $fail =~ ^[0-9]+$ && $last_fail =~ ^[0-9]+$ ]] && ((fail > last_fail)); then
+        ((consec_aborts += fail - last_fail))
+      else
+        ((consec_aborts++))
+      fi
+      last_fail=$fail
+      log "the suspend failed (last failed device: $(cat "$sys/power/suspend_stats/last_failed_dev" 2>/dev/null || echo unknown))"
+      if ((consec_aborts >= abort_limit)); then
+        backoff_until=$((t + abort_backoff))
+        log "suspend aborted ${consec_aborts} times in a row: backing off for ${abort_backoff} s"
+      fi
+    fi
     if [[ $ok != "$last_ok" ]]; then
       last_ok=$ok
+      consec_aborts=0 backoff_until=0
       woke=$(wake_reason)
       log "resumed, woken by $woke"
       # The press that woke the phone never reaches Hyprland's binds: the
@@ -299,16 +321,12 @@ watch() {
       # resets everything below.
       off_since=$t deadline=$((t + grace)) cause="dark resume, ${grace} s grace" requested=-1 said=
     fi
-    if [[ $fail != "$last_fail" ]]; then
-      last_fail=$fail
-      log "the suspend failed (last failed device: $(cat "$sys/power/suspend_stats/last_failed_dev" 2>/dev/null || echo unknown))"
-    fi
     # A power-key request stays good for a few seconds: the panel may still
     # be powering off when it comes.
     if ((want_now)); then want_now=0 now_at=$t; fi
     [[ -n $now_at ]] && ((t - now_at > 5)) && now_at=
     if ! enabled || ! screen_off || ! secure; then
-      off_since= said= requested=-1
+      off_since= said= requested=-1 consec_aborts=0 backoff_until=0
       if [[ -n $last_pmic_keys ]] && no_resume; then read_pmic_keys; last_pmic_keys=${pmic_keys:-$last_pmic_keys}; fi
       if [[ -n $now_at ]]; then pause "$poll"; else pause "$idle_poll"; fi
       continue
@@ -317,10 +335,15 @@ watch() {
       off_since=$t deadline=$((t + after_off)) cause="screen off and locked for ${after_off} s"
     fi
     if [[ -n $now_at ]]; then
-      if ((now_at + now_delay < deadline)); then deadline=$((now_at + now_delay)) cause="power key"; fi
+      if ((backoff_until > 0)); then
+        backoff_until=0 requested=-1
+        deadline=$((now_at + now_delay)) cause="power key"
+      elif ((now_at + now_delay < deadline)); then
+        deadline=$((now_at + now_delay)) cause="power key"
+      fi
       now_at=
     fi
-    if ((t >= deadline)); then
+    if ((t >= deadline && t >= backoff_until)); then
       if reason=$(refusal); then
         [[ $reason == "$said" ]] || log "not sleeping: $reason"
         said=$reason refused_at=$t

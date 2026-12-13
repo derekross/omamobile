@@ -295,3 +295,66 @@ out=$(sleepd check) || fail "check: DPMS-off monitor with full JSON allows sleep
 rm -f "$F/jq"
 fake hyprctl '[[ $1 == monitors ]] && printf "[{\"dpmsStatus\": %s}]\n" "$(cat "$T/dpms")"'
 echo "ok - sleepd: check names what stops sleep and skips jq on a lit monitor"
+
+# Consecutive kernel suspend aborts (suspend_stats/fail): 3 in a row back off
+# for OMAMOBILE_SLEEPD_ABORT_BACKOFF seconds instead of retrying every 30 s,
+# and reset on display wake, explicit USR1 (now), or any successful suspend.
+fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
+if [[ $1 == suspend ]]; then
+  echo $(( $(cat "$T/sys/power/suspend_stats/fail") + 1 )) >"$T/sys/power/suspend_stats/fail"
+  echo 0000:01:00.0 >"$T/sys/power/suspend_stats/last_failed_dev"
+fi
+exit 0'
+reset
+watch 260 OMAMOBILE_SLEEPD_ABORT_BACKOFF=120
+grep -c 'suspend aborted 3 times in a row: backing off for 120 s' "$t/out" >/dev/null \
+  || fail "3 consecutive aborts log the backoff"
+mapfile -t ats < <(sed -n 's/^systemctl suspend at //p' "$t/log")
+[[ ${#ats[@]} == 4 ]] || fail "3 aborts then 120 s backoff should yield 4 attempts in 260 s (got ${#ats[@]}: ${ats[*]})"
+((ats[1] - ats[0] >= 30 && ats[2] - ats[1] >= 30)) || fail "first 2 aborts retry after 30 s (${ats[*]})"
+((ats[3] - ats[2] >= 120)) || fail "3rd abort backs off for at least 120 s (${ats[*]})"
+
+# Display wake during backoff resets the consecutive abort counter and backoff.
+reset
+echo 1110 >"$t/lit_at"
+echo 1116 >"$t/off_at"
+watch 200 OMAMOBILE_SLEEPD_ABORT_BACKOFF=600
+mapfile -t ats < <(sed -n 's/^systemctl suspend at //p' "$t/log")
+((${#ats[@]} >= 4 && ats[3] >= 1146 && ats[3] <= 1154)) \
+  || fail "display wake during 600 s backoff resets backoff and sleeps again after off_at + 30 s (${ats[*]})"
+
+# Explicit power-key USR1 (omamobile-sleepd now) during backoff clears backoff
+# so an explicit suspend still runs; if it still aborts, backoff resumes.
+reset
+echo 1120 >"$t/now_at"
+watch 200 OMAMOBILE_SLEEPD_ABORT_BACKOFF=600
+mapfile -t ats < <(sed -n 's/^systemctl suspend at //p' "$t/log")
+((${#ats[@]} == 4 && ats[3] >= 1122 && ats[3] <= 1126)) \
+  || fail "USR1 during 600 s backoff clears backoff once and re-backs off on abort (${ats[*]})"
+grep -c 'sleeping (power key)' "$t/out" >/dev/null \
+  || fail "USR1 during backoff logs power key cause"
+
+# A successful suspend after 2 consecutive aborts resets the counter so a
+# subsequent single abort retries after 30 s rather than backing off for 600 s.
+fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
+if [[ $1 == suspend ]]; then
+  n=$(cat "$T/attempt")
+  n=$((n + 1))
+  echo "$n" >"$T/attempt"
+  if ((n == 3)); then
+    echo $(( $(cat "$T/sys/power/suspend_stats/success") + 1 )) >"$T/sys/power/suspend_stats/success"
+    echo 145 >"$T/sys/power/pm_wakeup_irq"
+    echo $(( $(cat "$T/clock") + 600 )) >"$T/clock"
+  else
+    echo $(( $(cat "$T/sys/power/suspend_stats/fail") + 1 )) >"$T/sys/power/suspend_stats/fail"
+    echo usb0 >"$T/sys/power/suspend_stats/last_failed_dev"
+  fi
+fi
+exit 0'
+reset
+echo 0 >"$t/attempt"
+watch 800 OMAMOBILE_SLEEPD_ABORT_BACKOFF=600
+mapfile -t ats < <(sed -n 's/^systemctl suspend at //p' "$t/log")
+((${#ats[@]} >= 5 && ats[4] - ats[3] >= 30 && ats[4] - ats[3] < 60)) \
+  || fail "successful suspend after 2 aborts resets consecutive abort counter (${ats[*]})"
+echo "ok - sleepd: 3 consecutive aborts back off for OMAMOBILE_SLEEPD_ABORT_BACKOFF and reset on display wake, USR1, or successful suspend"

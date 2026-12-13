@@ -22,6 +22,7 @@ until RELEASE_AFTER of no touches. Without the service or the sensor
 nothing changes.
 """
 
+import array
 import fcntl
 import glob
 import os
@@ -44,11 +45,13 @@ FRESH = 0.3        # s after the claim before ProximityNear counts (the sensor r
 RELEASE_AFTER = 2  # s of no touches before the proximity claim ends
 DBUS_TIMEOUT = 200 # ms for each call to the sensor proxy
 
-EV_KEY, EV_ABS = 0x01, 0x03
+EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
 BTN_TOUCH = 0x14a
 ABS_MT_POSITION_X, ABS_MT_POSITION_Y = 0x35, 0x36
 INPUT_PROP_DIRECT = 0x01
 EVENT = struct.Struct("llHHi")   # struct input_event: timeval, type, code, value
+INPUT_MASK = struct.Struct("IIQ")   # struct input_mask: type, codes_size, codes_ptr
+EVIOCSMASK = (1 << 30) | (INPUT_MASK.size << 16) | (ord("E") << 8) | 0x93
 LONG_BITS = struct.calcsize("l") * 8
 
 
@@ -93,6 +96,32 @@ def x_range(fd):
         return 1080
 
 
+def set_event_mask(fd, enabled):
+    """Best-effort kernel EVIOCSMASK on EV_SYN (event-type mask): drop all
+    events in the kernel while the screen is lit so the evdev ring buffer
+    stays empty, and allow EV_KEY and EV_ABS while dark. Non-evdev fds and
+    kernels without EVIOCSMASK ignore it."""
+    bits = ((1 << EV_KEY) | (1 << EV_ABS)) if enabled else 0
+    buf = array.array("L", [bits])
+    ptr, length = buf.buffer_info()
+    req = INPUT_MASK.pack(EV_SYN, length * buf.itemsize, ptr)
+    try:
+        fcntl.ioctl(fd, EVIOCSMASK, req)
+        return True
+    except OSError:
+        return False
+
+
+def drain_events(fd):
+    """Discard any events already queued on fd without blocking.
+    Returns False on EOF."""
+    while select.select([fd], [], [], 0)[0]:
+        data = os.read(fd, EVENT.size * 64)
+        if not data:
+            return False
+    return True
+
+
 class DoubleTap:
     """Fed input events; feed() answers True on the second tap of a double
     tap. Coordinates are the slot's last reported ones (pointer emulation
@@ -104,6 +133,10 @@ class DoubleTap:
         self.down_at = None
         self.down_xy = (0, 0)
         self.last_tap = None    # (lifted at, where)
+
+    def reset(self):
+        self.down_at = None
+        self.last_tap = None
 
     def feed(self, t, type_, code, value):
         if type_ == EV_ABS and code == ABS_MT_POSITION_X:
@@ -233,24 +266,47 @@ def poll_timeout(was_dark, claimed):
     return DARK_IDLE_POLL if (was_dark and not claimed) else DARK_POLL
 
 
-def watch(fd, prox):
+def watch(fd, prox, dpms_paths=None):
     try:
         taps = DoubleTap(DIST_MAX * x_range(fd))
         last_touch = 0.0
-        dpms_paths = dsi_dpms_paths()
+        if dpms_paths is None:
+            dpms_paths = dsi_dpms_paths()
         can_tell = bool(dpms_paths)
         was_dark = screen_dark(paths=dpms_paths) if can_tell else False
+        # While a DSI panel is known to be lit, leave fd out of select() and
+        # mask events in the kernel so active touch frames (120-240 Hz) never
+        # wake this process. Without a DSI connector we cannot tell and keep
+        # watching fd continuously.
+        watching = (not can_tell) or was_dark
+        set_event_mask(fd, watching)
         while True:
             # The screen went dark: lock it if unlocked, before a touch on it
             # can reach the app underneath.
             if can_tell:
                 dark = screen_dark(paths=dpms_paths)
                 if dark and not was_dark:
+                    # Discard any events queued while lit and re-arm evdev
+                    # before locking so the first tap after screen-off is
+                    # never missed while the lock command runs.
+                    if not drain_events(fd):
+                        return
+                    taps.reset()
+                    set_event_mask(fd, True)
+                    watching = True
                     lock_dark_unlocked()
+                elif not dark and was_dark:
+                    set_event_mask(fd, False)
+                    taps.reset()
+                    prox.release()
+                    watching = False
                 was_dark = dark
             # Nothing to read for a moment: the proximity claim ends after
             # RELEASE_AFTER of no touches, and the screen is looked at again.
             poll = poll_timeout(was_dark, prox.claimed_at is not None)
+            if not watching:
+                select.select([], [], [], poll)
+                continue
             if not select.select([fd], [], [], poll)[0]:
                 if prox.claimed_at is not None and time.monotonic() - last_touch >= RELEASE_AFTER:
                     prox.release()
@@ -258,6 +314,15 @@ def watch(fd, prox):
             data = os.read(fd, EVENT.size * 64)
             if not data:
                 return
+            if can_tell and not screen_dark(paths=dpms_paths):
+                # The screen lit up (e.g. power key) while waiting in select():
+                # disarm right away without processing lit-screen touches.
+                set_event_mask(fd, False)
+                taps.reset()
+                prox.release()
+                watching = False
+                was_dark = False
+                continue
             for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
                 sec, usec, type_, code, value = EVENT.unpack_from(data, i)
                 if type_ == EV_KEY and code == BTN_TOUCH and value == 1:
