@@ -1,0 +1,30 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage omamobile-powerd into DESTDIR. Installs opt-in -c binaries and
+# example systemd user drop-ins with zero file conflicts against omamobile-shell.
+#   ./install DESTDIR
+set -euo pipefail
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+dest=${1:?Usage: ./install DESTDIR}
+[[ $dest == /* && $(realpath -m -- "$dest") != "/" ]] || {
+  echo "Use an absolute staging directory (not /)" >&2
+  exit 1
+}
+
+build_dir=${OMAMOBILE_POWERD_BUILD_DIR:-"$source_dir/build"}
+if [[ ! -x $build_dir/omamobile-doubletap-c || ! -x $build_dir/omamobile-sleepd-c || ! -x $build_dir/omamobile-bt-agent-c ]]; then
+  make -C "$source_dir" BUILDDIR="$build_dir" all
+fi
+
+install -Dm755 "$build_dir/omamobile-doubletap-c" "$dest/usr/bin/omamobile-doubletap-c"
+install -Dm755 "$build_dir/omamobile-sleepd-c" "$dest/usr/bin/omamobile-sleepd-c"
+install -Dm755 "$build_dir/omamobile-bt-agent-c" "$dest/usr/bin/omamobile-bt-agent-c"
+
+install -Dm644 "$source_dir/systemd/user/omamobile-doubletap.service.d/powerd-c.conf" \
+  "$dest/usr/share/omamobile/powerd/systemd/user/omamobile-doubletap.service.d/powerd-c.conf"
+install -Dm644 "$source_dir/systemd/user/omamobile-sleepd.service.d/powerd-c.conf" \
+  "$dest/usr/share/omamobile/powerd/systemd/user/omamobile-sleepd.service.d/powerd-c.conf"
+
+install -Dm644 "$source_dir/README.md" "$dest/usr/share/doc/omamobile-powerd/README.md"
+install -Dm644 "$source_dir/LICENSE" "$dest/usr/share/licenses/omamobile-powerd/LICENSE"
+install -Dm644 "$source_dir/version" "$dest/usr/share/omamobile/powerd/version"

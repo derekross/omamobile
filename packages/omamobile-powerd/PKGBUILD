@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MIT
+# Maintainer: Omamobile contributors
+pkgname=omamobile-powerd
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Optional native C11 power, double-tap wake, and Bluetooth pairing daemons for Omamobile"
+arch=(aarch64)
+url="https://github.com/derekross/omamobile"
+license=(MIT)
+depends=(glibc systemd-libs)
+makedepends=(gcc pkgconf make systemd-libs)
+checkdepends=(dbus python)
+optdepends=(
+  'omamobile-shell: graphical session units and Bluetooth panel that these daemons accelerate'
+  'pipewire: pw-dump incremental audio playback monitoring for omamobile-sleepd-c'
+  'bluez: Bluetooth daemon for omamobile-bt-agent-c'
+)
+
+build() {
+  make -C "$startdir" BUILDDIR="$srcdir/build" all
+}
+
+check() {
+  OMAMOBILE_POWERD_BUILD_DIR="$srcdir/build" "$startdir/test/all"
+}
+
+package() {
+  OMAMOBILE_POWERD_BUILD_DIR="$srcdir/build" "$startdir/install" "$pkgdir"
+}

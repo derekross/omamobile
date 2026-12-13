@@ -1,0 +1,6 @@
+!src/
+!src/*.c
+/build/
+/src/build/
+/*.pkg.tar.*
+/pkg/
