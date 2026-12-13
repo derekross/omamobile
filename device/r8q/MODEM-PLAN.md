@@ -2659,7 +2659,7 @@ Notes: <free text>
 - **Kernel:** same daily `7.3.0-rc6-omamobile-push1-g5e73b5c96309` (`5e73b5c96`).
 - **Test:** restart the modem stack (via full reboot), reconnect LTE, and watch ER4 `rp` and TX counters.
 - **Result:**
-  - Modem came back after reboot, SIM was locked (PIN 7438 provided by human), unlocked successfully.
+  - Modem came back after reboot, SIM was locked (SIM PIN provided by human), unlocked successfully.
   - LTE connected: `Bearer/1`, address `100.65.146.180`, `connected: yes`.
   - **ER4 `rp` still pinned at base** (`0x1ffe8000`), `wp` ahead at `0x1ffebff0`.
   - **TX counters still zero:** `tx_packets=0`, `tx_bytes=0`, `rx_packets=0`, `rx_bytes=0`.
@@ -2679,3 +2679,23 @@ Notes: <free text>
 | **ER4/ER5 state** | `rp` pinned at base (`0x1ffe8000`, `0x1ffd0000`), `wp` ahead. Modem not consuming from hardware data rings. |
 | **Hypothesis** | The qrtr service announcement failure might be preventing the data path from coming up. The modem might be trying to register the IP_HW0 data path service, and the announcement is failing. |
 | **Next step** | Investigate why `service_announce_new()` fails. Compare with 11-25 working run to see if the service announcement was successful then. |
+
+### Resolution (`2026-12-13`, root causes proven & fixed in `omamobile-device-r8q 0.1.43-1`)
+
+- **Kernel:** `7.3.0-rc6-omamobile-push1-g5e73b5c96309` (`5e73b5c96`, unchanged — no kernel or MHI regression).
+- **Root-cause breakdown (four independent issues stacked together):**
+  1. **`qrtr` boot messages are harmless (`net/qrtr/af_qrtr.c` + `ns.c`).** Commit `aa58cbf88` drops non-HELLO replies with `-EAGAIN` until our own `QRTR_TYPE_HELLO` has been sent, then replays the remote's `HELLO` via `node->hello_rcvd`. When Node 2 (`apps.mbn`) sends `HELLO` first from `2:-2`, `announce_servers()` -> `service_announce_new()` logs `failed to announce new service` / `failed while handling packet from 2:-2` once before `qrtr_hello_work()` replays it cleanly. `qrtr-lookup` confirms all Node 1/2/3 services are registered.
+  2. **`sbl_quirks` / `async_recovery` (`6d11128f6`) are NOT the regression.** The MHI host/channel/event-ring path is completely healthy on `5e73b5c96`.
+  3. **Why ER4/ER5 stayed idle (`rp == base`, `IRQ 247/248 = 0`) and `start-network` timed out:**
+     - **Under `ModemManager 1.24.2` default (`multiplex=none`):** ModemManager calls `WDS Start Network` directly without `QMI_WDS_BIND_MUX_DATA_PORT(ep-type=pcie, ep-iface-number=4)`, so the SDX55M starts a WDS call unbound to `IP_HW0` (channels 100/101, ER4/ER5). Every TX fills the 128-entry ring (`-EAGAIN`) and ER4/ER5 stay at 0 interrupts.
+     - **Under `ModemManager 1.24.2` with `multiplex=requested` (`rmnet` QMAPv5):** ModemManager *does* send `WDS Bind Mux Data Port(mux-id=1, ep-type=pcie, ep-iface-number=4)` and creates `qmapmux1.0@mhi_hwip0`, **but omits `Endpoint Info` (`TLV 0x17`) in `WDA Set Data Format`**, applying `qmapv5` only to the default endpoint while leaving `pcie/4` in `disabled` (unaggregated `raw-ip`). `qmapmux1.0` then transmits QMAPv5-framed packets to a raw-ip endpoint.
+     - **Under manual `qmicli -p` (`--client-no-release-cid` across processes):** `qmi-proxy` releases a Unix-socket client's allocated WDS CID as soon as the first `qmicli` process exits (`Release CID` returns `InvalidClientId`), so the subsequent `--client-cid=1 --wds-start-network` times out because the modem ignores unallocated CIDs. (Additionally, `MUX=1` only works when `pcie/4` has QMAP enabled via WDA; unaggregated raw-ip requires `mux-id=0`.)
+  4. **Carrier policy note (Lidl Connect / Vodafone DE prepaid SIM):** Once `IP_HW0` is bound, both unaggregated `mhi_hwip0` (`mux-id=0`) and multiplexed `qmapmux1.0@mhi_hwip0` (`mux-id=1` + `qmapv5`) pass live bidirectional IPv4 UDP/TCP and IPv6 UDP traffic through ER4/ER5 (`QMI_WDS_GET_PACKET_STATISTICS` `tx_ok`/`rx_ok` matching host counters). On this prepaid SIM without an active data option, Vodafone DE's PGW permits UDP/TCP port 53 (`1.1.1.1:53`, `8.8.8.8:53`, `2606:4700:4700::1111:53`, `139.7.30.125:53`) while dropping ICMP and TCP 80/443 — proving the MHI/modem/Linux data plane is 100% functional (same destination IP `1.1.1.1` connects cleanly on TCP port 53 while port 80/443/ICMP are filtered upstream by the carrier).
+- **Fix shipped in `packages/omamobile-device-r8q` `0.1.43-1`:**
+  - `/usr/lib/omamobile/r8q/r8q-modem-wda` + `omamobile-r8q-modem-wda.service` (triggered by udev rule `77-mm-r8q-ignore.rules` on `wwan*qmi*` under PCI `17cb:0306` / `mhi-pci-generic`): idempotently configures `WDA Set Data Format` on `ep-type=pcie,ep-iface-number=4` to `raw-ip` + `qmapv5` (`dl-max-datagrams=32`, `dl-datagram-max-size=16384`, matching `mhi_net`'s `MHI_NET_DEFAULT_MTU=0x4000`). Verified persistent across QMI port close / DTR clear for the Mission Mode boot.
+  - `/usr/lib/systemd/system/ModemManager.service.d/10-r8q.conf`: runs `ExecStartPre=-/usr/lib/omamobile/r8q/r8q-modem-wda` and starts `ModemManager --test-multiplex-requested`, so `NetworkManager` (`Mobile Data` with `gsm.apn=web.vodafone.de`) and `omamobile-mobile-network` automatically create dual-stack `qmapmux1.0@mhi_hwip0` bound to `pcie/4`.
+- **Live verification (`2026-12-13`, `7.3.0-rc6-omamobile-push1-g5e73b5c96309`, `omamobile-device-r8q 0.1.43-1`):**
+  - Cold-boot simulation: reset `pcie/4` to `disabled`, fired `udevadm trigger --action=change /sys/class/wwan/wwan0qmi0` -> `omamobile-r8q-modem-wda.service` automatically configured `pcie/4` to `qmapv5` (`dl_max=16384`, 80 ms CPU).
+  - Started `ModemManager` -> `nmcli con up "Mobile Data"` activated dual-stack `qmapmux1.0@mhi_hwip0` (IPv4 + IPv6) cleanly across repeated disconnect/reconnect cycles with zero crashes.
+  - Live bidirectional LTE packet tests over `qmapmux1.0`: IPv4 UDP `1.1.1.1:53` (`34.7 ms`, 61 B), IPv4 TCP `1.1.1.1:53` (`76.8 ms`, 63 B), IPv6 UDP `2606:4700:4700::1111:53` (`40.0 ms`, 85 B); `qmapmux1.0` 0 errors / 0 dropped; `IRQ 247` (ER4) = `841`, `IRQ 248` (ER5) = `58`; `omamobile-mobile-network status` reports `carrier: Vodafone.de`, `registration: home`, `tech: LTE`, `data: {enabled: true, up: true, available: true}`, `apn: web.vodafone.de`.
+  - NV backup check (`tools/nv-backup -d r8q --check ~/omamobile-kernel/reference-r8q/nv-backup-20261117-full`): 14/14 `SAME` (`param` expected-diff), all 77 UFS partitions read-only (`r8q-preflight` guard `ok: true`).
