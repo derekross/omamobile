@@ -55,6 +55,16 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     toast = read(root, notifications + 'Toast.qml')
     ok('card.replyOpen' in toast and 'PointerDevice.TouchScreen' in toast,
        'real4.5: scene toast touch/reply controls present')
+    ok('PointHandler {' in toast and 'readonly property bool fingerHeld: touchHold.active' in toast
+       and '!hovered && !fingerHeld && !dragging && !replyOpen' in toast
+       and 'property real swipeOffsetY: 0' in toast and 'property string swipeAxis: ""' in toast,
+       'real4.5: toast touch hold pauses expiry and swipe-up is axis-locked (0040)')
+    style = read(root, 'usr/share/omarchy/shell/Commons/Style.qml')
+    ok('readonly property bool softwareRenderer:' in style
+       and 'Quickshell.env("QT_QUICK_BACKEND")' in style
+       and 'hyprAnimationsDisabled || softwareRenderer' in style
+       and 'reduceMotionOverride' in style,
+       'real4.5: software renderer defaults reduceMotion on unless overridden (0040)')
     ok(os.path.isfile(os.path.join(root, notifications + 'components/NotificationCard.qml'))
        and os.path.isfile(os.path.join(root, notifications + 'NotificationLogic.js')),
        'real4.5: lock-glance presentation imports remain compatible')
@@ -113,6 +123,21 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     ok('layout_room()' in about and 'about_fastfetch "${logo_args[@]}"' in about
        and 'about_fastfetch "${measure_args[@]}" --pipe false' in about,
        'real4.5: About picks its layout by terminal size, and the sheen measures what was drawn (0030)')
+    toast_test = subprocess.run(
+        ['bash', os.path.join(package, 'test', 'toast-touch-motion'),
+         os.path.join(root, 'usr/share/omarchy/shell')],
+        capture_output=True, text=True,
+    )
+    if toast_test.returncode == 77:
+        print('ok - real4.5: toast touch hold, swipe-up and software reduceMotion under qmltestrunner # SKIP no qmltestrunner')
+    else:
+        combined = toast_test.stdout + toast_test.stderr
+        totals = [l for l in combined.splitlines() if l.startswith('Totals:')]
+        ok(toast_test.returncode == 0,
+           'real4.5: toast touch hold, swipe-up and software reduceMotion under qmltestrunner (0040: %s)'
+           % (totals[-1] if totals else 'no result'))
+        if toast_test.returncode != 0:
+            print('\n'.join(l for l in combined.splitlines() if l.startswith(('FAIL', '   ', 'QWARN')))[:4000])
     # Refuse externally changed package files instead of overwriting them.
     lock_service = Path(root) / (lock + 'Service.qml')
     patched = lock_service.read_text()

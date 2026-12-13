@@ -1,0 +1,24 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Behavioral QML tests for patch 0040 (toast touch hold-to-read, axis-locked
+# swipe-up dismiss, and auto-reduceMotion on software-rendered devices) under
+# qmltestrunner, offscreen against the patched Omarchy shell directory.
+# Exits 77 without qmltestrunner.
+#   test/toast-touch-motion SHELL_DIR
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+shell=${1:?usage: toast-touch-motion SHELL_DIR}
+runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner || command -v /usr/lib64/qt6/bin/qmltestrunner || command -v qmltestrunner || true)
+[[ -n $runner ]] || { echo "toast-touch-motion: no qmltestrunner" >&2; exit 77; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/qs" "$work/plugins"
+cp -r "$shell/Commons" "$shell/Ui" "$work/qs/"
+cp -r "$shell/plugins/notifications" "$work/plugins/"
+cp "$here/toast-touch-motion.qml" "$work/tst_toast_touch_motion.qml"
+
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+export QML_XHR_ALLOW_FILE_READ=1
+export LC_ALL=C.UTF-8 LANG=C.UTF-8
+exec "$runner" -import "$here/qml-stubs" -import "$work" -input "$work/tst_toast_touch_motion.qml"

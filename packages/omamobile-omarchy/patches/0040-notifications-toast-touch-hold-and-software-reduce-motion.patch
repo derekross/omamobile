@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: MIT
+# Notifications and shell motion on touch and software-rendered devices.
+#
+# On a touch screen there is no hover, so a notification toast kept counting
+# down while a finger rested on it to read. A touch-only PointHandler now
+# exposes fingerHeld and pauses the toast's expiry timer alongside hovered,
+# dragging and inline reply. The toast's touch DragHandler also supports
+# axis-locked swipe-up dismissal in addition to sideways swipe dismissal from
+# 0017, while leaving downward drags untouched so top-edge pull-down gestures
+# for QuickSettings stay clean. Horizontal and vertical axes lock on initial
+# drag direction so diagonal movement never jitters both axes, and opening
+# inline reply disables and cancels any active swipe.
+#
+# In Commons/Style.qml, reduceMotion now defaults to true whenever Qt runs on
+# the software renderer (QT_QUICK_BACKEND=software), avoiding unnecessary CPU
+# animation frames on unaccelerated devices without changing GPU devices.
+# Hyprland's animations:enabled query no longer clears the software default,
+# while an explicit shell.toml setting ([motion] reduce-motion = false/true,
+# or [style]/[controls]) overrides either default.
+#
+# Against Omarchy 4.5.0 (4.5.0-3), after 0015 and 0017.
+
+diff --git i/shell/plugins/notifications/Toast.qml w/shell/plugins/notifications/Toast.qml
+--- i/shell/plugins/notifications/Toast.qml
++++ w/shell/plugins/notifications/Toast.qml
+@@ -29,18 +29,72 @@
+   property string replyPlaceholder: ""
+   property bool replyOpen: false
+   property real swipeOffset: 0
+-  transform: Translate { x: card.swipeOffset }
++  property real swipeOffsetY: 0
++  property string swipeAxis: ""
++  readonly property bool fingerHeld: touchHold.active
++  readonly property bool dragging: swipeHandler.active
++  function updateSwipe(dx, dy) {
++    if (swipeAxis === "") {
++      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
++      if (Math.abs(dx) >= Math.abs(dy)) swipeAxis = "x"
++      else if (dy < 0) swipeAxis = "y"
++      else swipeAxis = "down"
++    }
++    if (swipeAxis === "x") {
++      swipeOffset = dx
++      swipeOffsetY = 0
++    } else if (swipeAxis === "y") {
++      swipeOffset = 0
++      swipeOffsetY = Math.min(0, dy)
++    } else {
++      swipeOffset = 0
++      swipeOffsetY = 0
++    }
++  }
++  function resetSwipe() {
++    swipeOffset = 0
++    swipeOffsetY = 0
++    swipeAxis = ""
++  }
++  onReplyOpenChanged: if (replyOpen) resetSwipe()
++  transform: Translate { x: card.swipeOffset; y: card.swipeOffsetY }
++  Item {
++    anchors.fill: parent
++    z: 100
++    PointHandler {
++      id: touchHold
++      target: null
++      enabled: !card.place.hidden && !card.place.leaving
++      acceptedDevices: PointerDevice.TouchScreen
++    }
++  }
+   DragHandler {
++    id: swipeHandler
+     target: null
++    dragThreshold: Style.space(12)
+     enabled: !card.replyOpen && !card.place.hidden && !card.place.leaving
+     acceptedDevices: PointerDevice.TouchScreen
+     xAxis.enabled: true
+-    yAxis.enabled: false
+-    onActiveTranslationChanged: if (active) card.swipeOffset = activeTranslation.x
++    yAxis.enabled: true
++    function syncSwipe() {
++      card.updateSwipe(
++        centroid.scenePosition.x - centroid.scenePressPosition.x,
++        centroid.scenePosition.y - centroid.scenePressPosition.y
++      )
++    }
++    onActiveTranslationChanged: if (active) syncSwipe()
+     onActiveChanged: {
+-      if (!active) {
+-        var dismiss = Math.abs(card.swipeOffset) >= Math.min(Style.space(90), card.width * 0.25)
+-        card.swipeOffset = 0
++      if (active) {
++        syncSwipe()
++      } else {
++        var dismiss = false
++        if (enabled) {
++          if (card.swipeAxis === "x")
++            dismiss = Math.abs(card.swipeOffset) >= Math.min(Style.space(90), card.width * 0.25)
++          else if (card.swipeAxis === "y")
++            dismiss = -card.swipeOffsetY >= Math.min(Style.space(60), Math.max(Style.space(32), card.height * 0.35))
++        }
++        card.resetSwipe()
+         if (dismiss) card.dismissed()
+       }
+     }
+@@ -174,7 +228,7 @@
+   // time, and gets a fresh display period of its own duration. Its picture
+   // may be new at the same path, so the image is read again too.
+   property real remaining: Number(row.duration || 0)
+-  readonly property bool ticking: Number(row.duration || 0) > 0 && !paused && !replyOpen
++  readonly property bool ticking: Number(row.duration || 0) > 0 && !paused && !hovered && !fingerHeld && !dragging && !replyOpen
+   readonly property string arrival: String(row.ts) + ":" + String(row.duration)
+   property bool reloading: false
+   onArrivalChanged: {
+diff --git i/shell/Commons/Style.qml w/shell/Commons/Style.qml
+--- i/shell/Commons/Style.qml
++++ w/shell/Commons/Style.qml
+@@ -358,9 +358,16 @@
+   }
+ 
+   // Off with Hyprland's own animations, as `omarchy toggle animations` turns
+-  // them off for machines that render on the CPU. Every shell animation runs
+-  // for Style.duration(ms), which is then 0, so nothing is drawn in between.
+-  property bool reduceMotion: false
++  // them off for machines that render on the CPU, and on by default whenever
++  // Qt renders on the software backend (`QT_QUICK_BACKEND=software`). User
++  // config (`[motion] reduce-motion` in shell.toml) overrides either default.
++  readonly property bool softwareRenderer:
++    String(Quickshell.env("QT_QUICK_BACKEND") || "").replace(/^\s+|\s+$/g, "").toLowerCase() === "software"
++  property bool hyprAnimationsDisabled: false
++  property var reduceMotionOverride: null
++  property bool reduceMotion: reduceMotionOverride !== null
++    ? reduceMotionOverride
++    : (hyprAnimationsDisabled || softwareRenderer)
+ 
+   function duration(ms) {
+     return reduceMotion ? 0 : ms
+@@ -414,6 +421,7 @@
+     var nextSpacingScale = 1.0
+     var nextSpacingScaleWithFont = true
+     var nextBarScaleWithFont = true
++    var nextReduceMotionOverride = null
+     var v = values || {}
+     for (var fullKey in v) {
+       var dot = fullKey.indexOf(".")
+@@ -444,10 +452,14 @@
+           if (key === "scale") nextSpacingScale = fval
+           else spacingOut[key] = fval
+         }
++      } else if (section === "motion") {
++        if (key === "reduce-motion") nextReduceMotionOverride = boolToken(raw, nextReduceMotionOverride)
+       } else if (section === "controls" || section === "style") {
+         // Strings are passed through; styleRawNum/styleString coerce on read.
+         // [style] is the legacy name for [controls].
+         styleOut[key] = raw
++        if (key === "reduce-motion" && nextReduceMotionOverride === null)
++          nextReduceMotionOverride = boolToken(raw, null)
+       }
+     }
+     // Keep only a 1px sanity floor. Per-token overrides aren't clamped
+@@ -463,6 +475,7 @@
+     barScaleWithFont = nextBarScaleWithFont
+     spacingOverrides = spacingOut
+     styleOverrides = styleOut
++    reduceMotionOverride = nextReduceMotionOverride
+   }
+ 
+   property Process hyprctlProc: Process {
+@@ -481,7 +494,7 @@
+       waitForEnd: true
+       onStreamFinished: {
+         try {
+-          root.reduceMotion = JSON.parse(text || "{}").bool === false
++          root.hyprAnimationsDisabled = JSON.parse(text || "{}").bool === false
+         } catch (e) {
+           // hyprctl missing / Hyprland not running — leave the previous value.
+         }
