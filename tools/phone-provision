@@ -61,7 +61,7 @@
 # A first install (--first-install; nothing here makes a phone-config.tar,
 # only the backup taken before the rename has one, so a later reinstall is
 # one too) has no backup to restore from, so --nv-backup DIR is required, as
-# on raven:
+# on raven and stallion:
 # the owner's read-only backup of the modem's partitions, taken and stored
 # off the repository by the owner with tools/nv-backup (docs/INSTALL.md
 # step 6; device/cheetah/REINSTALL-RUNBOOK.md section 4a). Its SHA256SUMS
@@ -78,6 +78,11 @@
 # --fingerprint and --force restore from a phone-config.tar and are refused
 # there, --first-install and --restore together are refused, and so is
 # --nv-backup with --restore.
+# Stallion (Pixel 10a) uses the same bootconfig and props.conf path. Its
+# props.conf also overrides ro.hardware=stallion and
+# ro.boot.hardware.platform=zumapro (device/stallion/MODEM-PLAN.md, U),
+# rather than the modem package's cheetah/gs201 defaults. No board id is
+# taken from a getprop capture on stallion.
 # Options:
 #   --user NAME    the phone's user
 #   --work DIR     local staging (default ~/.cache/omamobile-provision; it holds
@@ -86,7 +91,7 @@
 #                  (with --restore-td, also a TD already on the phone)
 #   --dry-run      stage locally and print every extraction and push; touch
 #                  nothing on the phone
-#   -d DEV         cheetah (default) or raven. Raven (device/raven): the
+#   -d DEV         cheetah (default), raven or stallion. Raven (device/raven): the
 #                  firmware (Wi-Fi, Bluetooth, the AoC, the speaker amplifiers),
 #                  the AoC sensor registry and the gnss and modem chroots from
 #                  the factory image; the modem's per-phone files, its board id
@@ -95,10 +100,20 @@
 #                  enables, but speaker protection. No fingerprint or camera
 #                  yet. Its run is always a first install's: --first-install
 #                  is accepted and --restore refused
+#                  Stallion (Pixel 10a): firmware and sensor registry, the
+#                  modem, modem-svc and gnss-slsi chroots, and camera data
+#                  (s5kgn8-main.bin, imx712-uw.bin, zumapro-dcphy.bin).
+#                  Without unicorn/pyelftools, cameras are skipped. Always
+#                  a first install, as on raven; --nv-backup DIR is required.
+#                  No services are enabled or started: the modem stays a
+#                  by-hand start, speaker protection/tuning stays opt-in.
+#                  Reboot afterwards for Wi-Fi and the AoC, or restart
+#                  omamobile-stallion-aoc for the AoC alone.
 #   --getprop FILE raven: stock Android's getprop capture (default
 #                  ~/android/reference/raven-stock/getprop.txt)
 #   --nv-backup DIR  the read-only NV backup with SHA256SUMS. Cheetah: with
-#                  --first-install only (no default). Raven: default the
+#                  --first-install only (no default). Stallion: required,
+#                  with no default. Raven: default the
 #                  newest ~/android/reference/raven-backup-*
 # Test seams: PHONE_SSH, the command that runs a shell command on the phone
 # (default tools/phone-ssh), and PHONE_BOOTCONFIG, the file on the phone
@@ -150,11 +165,11 @@ done
 [[ -z $factory || -f $factory ]] || die "no $factory"
 ((restore_td == 0 || fingerprint)) || die "--restore-td goes with --fingerprint"
 [[ -n $factory ]] && factory=$(readlink -f "$factory")
-[[ $device == cheetah || $device == raven ]] || die "unknown device $device (cheetah or raven)"
+[[ $device == cheetah || $device == raven || $device == stallion ]] || die "unknown device $device (cheetah, raven or stallion)"
 [[ $device == cheetah ]] || ((skip_extract == 0)) || die "-d $device needs the factory image"
-# Raven's run does none of cheetah's backup and fingerprint steps: refuse
-# their options rather than ignore them and report "Done"
-if [[ $device == raven ]]; then
+# Raven and stallion do none of cheetah's backup and fingerprint steps:
+# refuse their options rather than ignore them and report "Done".
+if [[ $device != cheetah ]]; then
   unsupported=()
   ((fingerprint)) && unsupported+=(--fingerprint)
   ((restore_td)) && unsupported+=(--restore-td)
@@ -164,7 +179,7 @@ if [[ $device == raven ]]; then
   ((waves)) && unsupported+=(--with-waves)
   ((force)) && unsupported+=(--force)
   ((backup_given)) && unsupported+=(--restore)
-  ((${#unsupported[@]} == 0)) || die "-d raven doesn't support ${unsupported[*]} (cheetah only)"
+  ((${#unsupported[@]} == 0)) || die "-d $device doesn't support ${unsupported[*]} (cheetah only)"
 fi
 
 phone() { "$PHONE_SSH" "$@"; }
@@ -179,7 +194,9 @@ phone() { "$PHONE_SSH" "$@"; }
 # can print or log it. Exit status 3: no androidboot.cdt_hwid, or an empty
 # one; 5: a value other than 0x and hex digits.
 board_id() {
-  phone "BOOTCONFIG='$bootconfig' ACTION=$1 sh -s" <<'SH'
+  local board_device=""
+  [[ $device != stallion ]] || board_device=" DEVICE=stallion"
+  phone "BOOTCONFIG='$bootconfig' ACTION=$1$board_device sh -s" <<'SH'
 set -eu
 v=$(sed -n 's/^androidboot\.cdt_hwid[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p' "$BOOTCONFIG" 2>/dev/null | sed -n 1p) || v=
 [ -n "$v" ] || exit 3
@@ -191,7 +208,15 @@ mkdir -p "$d"
 t=$(mktemp "$d/.props.conf.XXXXXX")
 trap 'rm -f "$t"' EXIT
 if [ -e "$d/props.conf" ]; then
-  grep -v -e '^ro\.boot\.cdt_hwid=' -e '^persist\.vendor\.modem\.cdt_hwid=' "$d/props.conf" > "$t" || [ $? = 1 ]
+  if [ "${DEVICE:-}" = stallion ]; then
+    grep -v -e '^ro\.boot\.cdt_hwid=' -e '^persist\.vendor\.modem\.cdt_hwid=' \
+      -e '^ro\.hardware=' -e '^ro\.boot\.hardware\.platform=' "$d/props.conf" > "$t" || [ $? = 1 ]
+  else
+    grep -v -e '^ro\.boot\.cdt_hwid=' -e '^persist\.vendor\.modem\.cdt_hwid=' "$d/props.conf" > "$t" || [ $? = 1 ]
+  fi
+fi
+if [ "${DEVICE:-}" = stallion ]; then
+  printf 'ro.hardware=stallion\nro.boot.hardware.platform=zumapro\n' >> "$t"
 fi
 printf 'ro.boot.cdt_hwid=%s\npersist.vendor.modem.cdt_hwid=%s\n' "$v" "$v" >> "$t"
 chown 0:0 "$t"
@@ -255,7 +280,7 @@ if [[ $device == cheetah ]]; then
   ((first_given || backup_given)) ||
     die "say which run this is. A first install (docs/INSTALL.md; also a reinstall with no phone-config.tar): --first-install --nv-backup DIR, where DIR is the read-only backup of the modem's partitions from tools/nv-backup DIR. A reinstall that puts an earlier system's data back: --restore DIR, where DIR holds its phone-config.tar (device/cheetah/REINSTALL-RUNBOOK.md). Nothing was staged and the phone wasn't contacted"
 fi
-if [[ $device == cheetah ]] && ((first_given)); then
+if [[ $device == stallion ]] || { [[ $device == cheetah ]] && ((first_given)); }; then
   [[ -n $nv_backup ]] ||
     die "--first-install needs --nv-backup DIR: take the read-only backup of the modem's partitions with tools/nv-backup DIR (docs/INSTALL.md step 6) and give it with --nv-backup DIR"
   first_install=1
@@ -443,6 +468,11 @@ camera_done=0
 if ((skip_extract == 0)); then
   say "Extracting from $(basename "$factory") (on this laptop)"
   profiles=(gnss modem)
+  device_args=()
+  if [[ $device == stallion ]]; then
+    profiles=(modem modem-svc gnss-slsi)
+    device_args=(-d stallion)
+  fi
   ((waves)) && profiles+=(waves)
   py=python3
   [[ -x $HOME/.cache/omamobile-venv/bin/python ]] && py=$HOME/.cache/omamobile-venv/bin/python
@@ -453,10 +483,17 @@ if ((skip_extract == 0)); then
     note "$*"
     "$@" > "$W/extract.log" 2>&1 || { tail -20 "$W/extract.log"; die "extraction failed: $*"; }
   }
-  extract tools/extract-vendor-firmware -o "$W/fw" -c "$W/camera.apex" -w "$W" "$factory"
-  for p in "${profiles[@]}"; do extract tools/extract-vendor-chroot -p "$p" -o "$W/chroot-$p" -w "$W" "$factory"; done
-  extract tools/extract-fingerprint-vendor -o "$W/fp-vendor" -w "$W" "$factory"
-  ((have_unicorn)) && extract "$py" tools/extract-camera-data --apex "$W/camera.apex" -d "$W/camera"
+  extract tools/extract-vendor-firmware "${device_args[@]}" -o "$W/fw" -c "$W/camera.apex" -w "$W" "$factory"
+  for p in "${profiles[@]}"; do extract tools/extract-vendor-chroot "${device_args[@]}" -p "$p" -o "$W/chroot-$p" -w "$W" "$factory"; done
+  if [[ $device == cheetah ]]; then
+    extract tools/extract-fingerprint-vendor -o "$W/fp-vendor" -w "$W" "$factory"
+    ((have_unicorn)) && extract "$py" tools/extract-camera-data --apex "$W/camera.apex" -d "$W/camera"
+  elif ((have_unicorn)); then
+    ((dry)) || mkdir -p "$W/camera"
+    extract "$py" tools/extract-camera-data --apex "$W/camera.apex" --sensor s5kgn8 --no-phy -o "$W/camera/s5kgn8-main.bin"
+    extract "$py" tools/extract-camera-data --apex "$W/camera.apex" --sensor imx712 --no-phy -o "$W/camera/imx712-uw.bin"
+    extract "$py" tools/extract-camera-data --apex "$W/camera.apex" --sensor none --phy-output "$W/camera/zumapro-dcphy.bin"
+  fi
   ((have_unicorn || first_install)) || note "no unicorn/pyelftools for $py: camera data comes from the backup instead"
   if ((first_install)); then
     ((have_unicorn)) && note "camera data: from the factory image only (no phone-config.tar to fall back on)"
@@ -468,15 +505,20 @@ if ((skip_extract == 0)); then
     note "would push the firmware tree to /usr/lib/firmware/updates"
     note "would replace the AoC sensor registry in /usr/share/omamobile/sensors/registry"
     for p in "${profiles[@]}"; do note "would replace /usr/lib/omamobile-vendor/$p/{root,MANIFEST,SOURCE,...}"; done
-    note "would replace /usr/lib/omamobile-fp/{root,MANIFEST,SOURCE}"
+    [[ $device != cheetah ]] || note "would replace /usr/lib/omamobile-fp/{root,MANIFEST,SOURCE}"
     ((have_unicorn)) && note "would push the camera data to /usr/lib/firmware/omamobile/camera" && camera_done=1
   else
     push_tree "$W/fw/usr/lib/firmware/updates" /usr/lib/firmware/updates merge
     push_tree "$W/fw/usr/share/omamobile/sensors/registry" /usr/share/omamobile/sensors/registry replace
     for p in "${profiles[@]}"; do push_tree "$W/chroot-$p" "/usr/lib/omamobile-vendor/$p" replace; done
-    push_tree "$W/fp-vendor" /usr/lib/omamobile-fp replace
+    if [[ $device == cheetah ]]; then
+      push_tree "$W/fp-vendor" /usr/lib/omamobile-fp replace
+    else
+      # Location checks that its chroot exists as the session's user.
+      phone "chmod -R go+rX,go-w /usr/lib/omamobile-vendor/gnss-slsi"
+    fi
     if ((have_unicorn)); then
-      mkdir -p "$W/camera-stage" && cp "$W"/camera/*.bin "$W/camera-stage/"
+      mkdir -p "$W/camera-stage" && install -m 644 "$W"/camera/*.bin "$W/camera-stage/"
       push_tree "$W/camera-stage" /usr/lib/firmware/omamobile/camera merge
       camera_done=1
     fi
@@ -492,6 +534,7 @@ if ((first_install)); then
   note "/etc/omamobile/modem-nv.sha256: the six NV lines of $nv_sums"
   push_tree "$W/modem-stage" / merge
   props_file=/var/lib/omamobile-vendor/modem/props.conf
+  [[ $device != stallion ]] || note "modem: props.conf also sets ro.hardware=stallion and ro.boot.hardware.platform=zumapro"
   if ((dry)); then
     note "would write $props_file (root's, mode 600) on the phone, from androidboot.cdt_hwid in its $bootconfig"
     DID+=("would write $props_file")
@@ -630,5 +673,9 @@ say "Done"
 for d in "${DID[@]}"; do note "$d"; done
 ((dry)) && note "dry run: nothing was changed on the phone" ||
   note "reboot the phone for the firmware to load (Wi-Fi, Bluetooth, haptics, speakers, camera)"
+if [[ $device == stallion ]]; then
+  note "a reboot picks up Wi-Fi and AoC firmware; for the AoC alone: systemctl restart omamobile-stallion-aoc"
+  note "no services enabled or started; the modem stays a by-hand start, speaker protection/tuning stays opt-in"
+fi
 ((keep)) && note "staging kept in $W (Google's files and per-phone data: delete it when done)"
 true
