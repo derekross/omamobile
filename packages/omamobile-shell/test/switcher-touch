@@ -24,5 +24,7 @@ grep -c 'Window { width: 412' "$work/switcher/Switcher.qml" >/dev/null || { echo
 # OMAMOBILE_SWITCHER_SHOTS: a directory to save the landscape picture in.
 sed -e "s|property string shotDir: \"\"|property string shotDir: \"${OMAMOBILE_SWITCHER_SHOTS:-}\"|" "$here/switcher-touch.qml" > "$work/tst_switcher_touch.qml"
 
-export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+# A pixel ratio of 2, as on a phone, so a still grabbed at the screen's
+# pixel size can't pass for one at the card's logical size.
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 QT_SCALE_FACTOR=2
 exec "$runner" -import "$here/qml-stubs" -input "$work/tst_switcher_touch.qml"
