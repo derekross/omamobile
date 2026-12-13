@@ -22,6 +22,7 @@ QtObject {
     var out = typeof Quickshell.responder === "function" ? Quickshell.responder(argv) : null
     if (out === null || out === undefined) return
     Qt.callLater(function() {
+      if (!proc) return
       if (proc.stdout) {
         proc.stdout.text = String(out)
         proc.stdout.streamFinished()

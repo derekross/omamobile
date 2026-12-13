@@ -105,6 +105,33 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
        and 'blankSerial: root.blankSerial' in lock_wiring
        and 'displayDark: root.displayDark' in lock_wiring,
        'real4.5: the lock passes its wake, blank and dark state to the lock view (0023)')
+    ok('function pauseWatchFiles()' in lock_wiring
+       and 'function resumeWatchFiles()' in lock_wiring
+       and 'function scheduleSessionLockRetry()' in lock_wiring
+       and 'QS_DISABLE_FILE_WATCHER' in lock_wiring
+       and 'Quickshell.watchFiles = false' in lock_wiring
+       and 'Quickshell.reload(false)' in lock_wiring
+       and 'id: sessionLockRetryTimer' in lock_wiring,
+       'real4.5: the lock defers file-watch reloads while locked and retries refused sessionLock (0040)')
+    # Exercise the real find|awk file-change command from watchFilesCheckProc
+    # against actual files on disk (unchanged, modified QML, unrelated file).
+    watch_dir = Path(t) / 'watch-check'
+    watch_dir.mkdir()
+    qml_file = watch_dir / 'Service.qml'
+    txt_file = watch_dir / 'notes.txt'
+    qml_file.write_text('import QtQuick\nItem {}\n')
+    txt_file.write_text('ignored\n')
+    os.utime(qml_file, (1700000000, 1700000000))
+    os.utime(txt_file, (1700000010, 1700000010))
+    watch_block = lock_wiring.split('id: watchFilesCheckProc', 1)[1].split('stdout:', 1)[0]
+    watch_lines = [l.strip() for l in watch_block.splitlines() if l.strip().startswith('"') and ('dir=$1' in l or 'find -L' in l or 'awk -v' in l)]
+    watch_cmd = ''.join(json.loads(l.rstrip(' +,')) for l in watch_lines)
+    clean = subprocess.run(['bash', '-c', watch_cmd, '_', str(watch_dir), '1700000005.000'], capture_output=True, text=True)
+    os.utime(qml_file, (1700000006, 1700000006))
+    dirty = subprocess.run(['bash', '-c', watch_cmd, '_', str(watch_dir), '1700000005.000'], capture_output=True, text=True)
+    ok(clean.returncode == 0 and clean.stdout.strip() == ''
+       and dirty.returncode == 0 and dirty.stdout.strip() == 'changed',
+       'real4.5: watchFilesCheckProc detects only QML/JS changes newer than lock time (0040)')
     glance = read(root, lock + 'LockGlance.qml')
     ok('objectName: "lockGlanceClock"' in glance
        and 'enabled: !glance.lock || !glance.lock.displayDark' in glance,

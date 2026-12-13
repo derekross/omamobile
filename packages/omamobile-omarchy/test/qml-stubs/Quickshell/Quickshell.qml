@@ -12,6 +12,8 @@ QtObject {
   property var files: ({})
   property var screens: []
   property string shellDir: "/stub/shell"
+  property bool watchFiles: true
+  property int reloads: 0
   property var executed: []
   property var started: []
   // function(argv) -> stdout text, or null to leave the process running
@@ -22,4 +24,5 @@ QtObject {
   function env(name) { return vars[name] !== undefined ? String(vars[name]) : "" }
   function execDetached(argv) { executed = executed.concat([argv]) }
   function iconPath(name, check) { return "" }
+  function reload(hard) { reloads += 1 }
 }

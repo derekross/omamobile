@@ -1,0 +1,291 @@
+# SPDX-License-Identifier: MIT
+# Lock: defer Quickshell file-watch reloads while locked, and retry a
+# transiently refused ext-session-lock request.
+#
+# Two lock-screen reliability failure modes affect touch and mobile sessions:
+#  1. When Quickshell's file watcher is active (outside QS_DISABLE_FILE_WATCHER=1,
+#     for instance during development or custom launches), modifying QML/JS files
+#     on disk while locked (such as an SSH package upgrade) triggers a mid-lock
+#     hot reload. Destroying WlSessionLock while the compositor still holds
+#     ext-session-lock strands the display with no lock surface. Pause
+#     Quickshell.watchFiles for the duration of the lock (recording when it was
+#     paused, without enabling it if file watching was already disabled or
+#     suppressed by QS_DISABLE_FILE_WATCHER), restore it after unlock, and if
+#     shell files changed on disk during the lock perform a clean deferred
+#     Quickshell.reload(false) once unlocked.
+#  2. In requestSessionLock(), pendingSessionLockTimer was stopped before
+#     setting sessionLock.locked = true. If the compositor transiently refuses
+#     ext-session-lock during a modeset or display turn without emitting
+#     lockStateChanged, sessionLock.locked remains false while lockRequested
+#     stays true and nothing retries. Read back sessionLock.locked immediately
+#     after requesting it and schedule a bounded backoff retry (50 ms, 150 ms,
+#     then 400 ms up to 10 attempts), stopping immediately on lock confirmation,
+#     unlock, or cancel.
+#
+# Against Omarchy 4.5.0 (4.5.0-3).
+diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
+--- i/shell/plugins/lock/Service.qml
++++ w/shell/plugins/lock/Service.qml
+@@ -65,6 +65,16 @@
+   readonly property bool videoBackground: Util.isVideoPath(backgroundPath)
+   property bool strandedLock: false
+   property bool strandedLockResolved: false
++  // Pause Quickshell's file watcher while locked so an upgrade or edit on
++  // disk cannot hot-reload the shell mid-lock and orphan ext-session-lock.
++  property bool watchFilesPaused: false
++  property double watchFilesPausedAtMs: 0
++  property double watchFilesPendingSinceMs: 0
++  property bool deferredReloadPending: false
++  // Bounded backoff when the compositor transiently refuses ext-session-lock
++  // during a modeset or display turn without emitting lockStateChanged.
++  readonly property var sessionLockRetryDelaysMs: [50, 150, 400, 400, 400, 400, 400, 400, 400, 400]
++  property int sessionLockRetryAttempts: 0
+ 
+   readonly property bool locked: lockRequested || sessionLock.locked || sessionLock.secure
+ 
+@@ -94,7 +104,86 @@
+     return realScreenCount() > 0
+   }
+ 
++  function fileWatcherDisabledByEnv() {
++    var value = String(Quickshell.env("QS_DISABLE_FILE_WATCHER") || "").trim().toLowerCase()
++    return value !== "" && value !== "0" && value !== "false"
++  }
++
++  function pauseWatchFiles() {
++    if (fileWatcherDisabledByEnv()) return
++    if (watchFilesPaused) {
++      if (Quickshell.watchFiles === true) Quickshell.watchFiles = false
++      return
++    }
++    if (Quickshell.watchFiles !== true) return
++    watchFilesPaused = true
++    watchFilesPausedAtMs = Date.now()
++    Quickshell.watchFiles = false
++    logEvent("watch-files-paused")
++  }
++
++  function performDeferredReload() {
++    if (currentlyLocked()) {
++      deferredReloadPending = true
++      return
++    }
++    deferredReloadPending = false
++    watchFilesPendingSinceMs = 0
++    logEvent("watch-files-deferred-reload")
++    if (typeof Quickshell.reload === "function") Quickshell.reload(false)
++  }
++
++  function resumeWatchFiles() {
++    if (currentlyLocked()) return
++    if (!watchFilesPaused) {
++      if (deferredReloadPending) performDeferredReload()
++      return
++    }
++    var since = watchFilesPausedAtMs
++    watchFilesPaused = false
++    watchFilesPausedAtMs = 0
++    if (!fileWatcherDisabledByEnv()) Quickshell.watchFiles = true
++    logEvent("watch-files-resumed")
++    if (deferredReloadPending) {
++      performDeferredReload()
++      return
++    }
++    if (since > 0 && watchFilesCheckProc.watchDir.length > 0) {
++      if (watchFilesCheckProc.running) {
++        watchFilesPendingSinceMs = watchFilesPendingSinceMs > 0 ? Math.min(watchFilesPendingSinceMs, since) : since
++      } else {
++        watchFilesCheckProc.sinceMs = since
++        watchFilesCheckProc.running = true
++      }
++    }
++  }
++
++  function stopSessionLockRetry() {
++    sessionLockRetryTimer.stop()
++    sessionLockRetryAttempts = 0
++  }
++
++  function scheduleSessionLockRetry() {
++    if (!lockRequested || sessionLock.locked || sessionLock.secure) {
++      stopSessionLockRetry()
++      return
++    }
++    if (sessionLockRetryAttempts >= sessionLockRetryDelaysMs.length) {
++      pendingSessionLock = false
++      sessionLockRetryTimer.stop()
++      logEvent("lock-retry-exhausted: attempts=" + sessionLockRetryAttempts)
++      return
++    }
++    var delay = sessionLockRetryDelaysMs[sessionLockRetryAttempts]
++    sessionLockRetryAttempts += 1
++    pendingSessionLock = true
++    logEvent("lock-retry: attempt=" + sessionLockRetryAttempts + " delay=" + delay)
++    sessionLockRetryTimer.interval = delay
++    sessionLockRetryTimer.restart()
++  }
++
+   function queueSessionLock() {
++    stopSessionLockRetry()
+     pendingSessionLock = true
+     if (!sessionLockStabilizeTimer.running) logEvent("lock-pending: screen-stabilizing")
+     sessionLockStabilizeTimer.restart()
+@@ -102,10 +191,14 @@
+   }
+ 
+   function requestSessionLock() {
+-    if (!lockRequested || sessionLock.locked || sessionLock.secure) return
++    if (!lockRequested || sessionLock.locked || sessionLock.secure) {
++      stopSessionLockRetry()
++      return
++    }
+     if (sessionLockStabilizeTimer.running) return
+ 
+     if (!hasRealScreen()) {
++      sessionLockRetryTimer.stop()
+       if (!pendingSessionLock || lastEvent !== "lock-pending: no-real-screen") logEvent("lock-pending: no-real-screen")
+       pendingSessionLock = true
+       if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
+@@ -114,7 +207,15 @@
+ 
+     pendingSessionLock = false
+     pendingSessionLockTimer.stop()
++    sessionLockRetryTimer.stop()
+     sessionLock.locked = true
++
++    if (sessionLock.locked || sessionLock.secure) {
++      stopSessionLockRetry()
++      return
++    }
++
++    scheduleSessionLockRetry()
+   }
+ 
+   // ext-session-lock outlives its client, and a restart carries no lock over, so
+@@ -227,6 +328,7 @@
+ 
+     resetAuthenticationState()
+     lockRequested = true
++    pauseWatchFiles()
+     armBlankTimer()
+     logEvent("lock-requested")
+     queueSessionLock()
+@@ -246,11 +348,13 @@
+     pendingSessionLock = false
+     sessionLockStabilizeTimer.stop()
+     pendingSessionLockTimer.stop()
++    stopSessionLockRetry()
+     resetAuthenticationState()
+     idleBlankTimer.stop()
+     sessionLock.locked = false
+     logEvent("unlocked")
+     runWake()
++    resumeWatchFiles()
+   }
+ 
+   function armBlankTimer(delayMs) {
+@@ -487,7 +591,11 @@
+         root.pendingSessionLock = false
+         sessionLockStabilizeTimer.stop()
+         pendingSessionLockTimer.stop()
++        root.stopSessionLockRetry()
++        root.pauseWatchFiles()
+         root.startFingerprint()
++      } else {
++        root.resumeWatchFiles()
+       }
+     }
+ 
+@@ -498,6 +606,8 @@
+         root.pendingSessionLock = false
+         sessionLockStabilizeTimer.stop()
+         pendingSessionLockTimer.stop()
++        root.stopSessionLockRetry()
++        root.pauseWatchFiles()
+       }
+ 
+       if (!locked && root.lockRequested) {
+@@ -505,9 +615,12 @@
+         root.pendingSessionLock = false
+         sessionLockStabilizeTimer.stop()
+         pendingSessionLockTimer.stop()
++        root.stopSessionLockRetry()
+         root.resetAuthenticationState()
+         root.runWake()
+       }
++
++      if (!locked) root.resumeWatchFiles()
+     }
+ 
+     WlSessionLockSurface {
+@@ -823,6 +936,46 @@
+   }
+ 
+   Timer {
++    id: sessionLockRetryTimer
++    interval: 50
++    repeat: false
++    onTriggered: root.requestSessionLock()
++  }
++
++  Process {
++    id: watchFilesCheckProc
++    property double sinceMs: 0
++    readonly property string watchDir: String(Quickshell.shellDir || (root.omarchyPath ? root.omarchyPath + "/shell" : ""))
++    command: [
++      "bash", "-c",
++      "dir=$1; since=$2; [[ -d $dir ]] || exit 0; " +
++      "if LC_ALL=C find -L \"$dir\" -maxdepth 8 -type f \\( -name '*.qml' -o -name '*.js' -o -name '*.mjs' -o -name 'qmldir' \\) -printf '%T@\\n' 2>/dev/null " +
++      "| LC_ALL=C awk -v s=\"$since\" '($1 + 0) > (s + 0) { found = 1; exit } END { exit !found }'; then echo changed; fi",
++      "_", watchDir, (sinceMs / 1000).toFixed(3)
++    ]
++    stdout: StdioCollector { id: watchFilesCheckStdout; waitForEnd: true }
++    onExited: function(exitCode) {
++      if (exitCode === 0 && String(watchFilesCheckStdout.text || "").trim() === "changed") {
++        if (root.currentlyLocked()) {
++          root.deferredReloadPending = true
++          return
++        }
++        root.performDeferredReload()
++        return
++      }
++      if (root.watchFilesPendingSinceMs > 0 && !root.currentlyLocked()) {
++        Qt.callLater(function() {
++          if (root.watchFilesPendingSinceMs <= 0 || root.currentlyLocked() || watchFilesCheckProc.running) return
++          var nextSince = root.watchFilesPendingSinceMs
++          root.watchFilesPendingSinceMs = 0
++          watchFilesCheckProc.sinceMs = nextSince
++          watchFilesCheckProc.running = true
++        })
++      }
++    }
++  }
++
++  Timer {
+     id: strandedLockRetryTimer
+     interval: 500
+     repeat: true
+@@ -847,7 +1000,10 @@
+       var screens = root.realScreenCount()
+       if (screens > root.knownScreenCount) {
+         root.resumeFingerprint()
+-        if (root.lockRequested) root.armBlankTimer()
++        if (root.lockRequested) {
++          root.armBlankTimer()
++          if (!sessionLock.locked && !sessionLock.secure) root.sessionLockRetryAttempts = 0
++        }
+       }
+       root.knownScreenCount = screens
+       root.requestSessionLock()
+@@ -856,6 +1012,11 @@
+       strandedLockRetryTimer.rearm()
+       root.checkStrandedLock()
+     }
++    function onWatchFilesChanged() {
++      if (root.currentlyLocked() && Quickshell.watchFiles === true && !root.fileWatcherDisabledByEnv()) {
++        root.pauseWatchFiles()
++      }
++    }
+   }
+ 
+   onAuthenticatingPasswordChanged: {

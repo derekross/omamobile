@@ -345,8 +345,9 @@ def real_package(t):
         ok(rc == 0, "real4.5: the series applies to a second root (%s)" % out.strip().splitlines()[-1])
         show_logo(t, root45, centred=True)
         about_layout(t, root45, tools=os.path.join(root45, "usr/bin"))
-        # The glance under qmltestrunner, on the family phones run
+        # The glance and lock service under qmltestrunner, on the family phones run
         lock_glance_run(root45, ex, "real4.5")
+        lock_service_run(root45, "real4.5")
         return
 
     root, _ = make_root("real", os.path.join(ex, ".MTREE"))
@@ -566,6 +567,21 @@ def lock_glance_run(root, ex, label):
     out = p.stdout + p.stderr
     totals = [l for l in out.splitlines() if l.startswith("Totals:")]
     ok(p.returncode == 0, "%s: the glance under qmltestrunner (0023: %s)" % (label, totals[-1] if totals else "no result"))
+    if p.returncode != 0:
+        print("\n".join(l for l in out.splitlines() if l.startswith(("FAIL", "   ", "QWARN")))[:4000])
+
+
+def lock_service_run(root, label):
+    """test/lock-service (qmltestrunner, offscreen) against a patched 4.5 root
+    (patch 0040: deferred file-watch reloads and session-lock retry)."""
+    p = subprocess.run(["bash", os.path.join(HERE, "lock-service"), os.path.join(root, "usr/share/omarchy/shell")],
+                       capture_output=True, text=True)
+    if p.returncode == 77:
+        print("ok - %s: the lock service under qmltestrunner # SKIP no qmltestrunner" % label)
+        return
+    out = p.stdout + p.stderr
+    totals = [l for l in out.splitlines() if l.startswith("Totals:")]
+    ok(p.returncode == 0, "%s: the lock service under qmltestrunner (0040: %s)" % (label, totals[-1] if totals else "no result"))
     if p.returncode != 0:
         print("\n".join(l for l in out.splitlines() if l.startswith(("FAIL", "   ", "QWARN")))[:4000])
 
