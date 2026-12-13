@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Stream backlight brightness updates without spawning a process per drag tick.
+
+Reads target brightness percentages (floats 0..100, one per line) from stdin
+and writes raw steps directly to /sys/class/backlight/<dev>/brightness (or
+${OMAMOBILE_BACKLIGHT_DIR}). Falls back to systemd-logind's SetBrightness over
+the system bus if sysfs is not directly writable, and to brightnessctl if no
+sysfs backlight is available (for example, a virtual or hosted display).
+"""
+
+import argparse
+import math
+import os
+import signal
+import subprocess
+import sys
+
+TYPE_PRIORITY = {
+    "firmware": 0,
+    "platform": 1,
+    "raw": 2,
+}
+
+
+def find_backlight_device(base_dir=None):
+    """Return (name, dev_dir, max_brightness) for the primary backlight, or None."""
+    if base_dir is None:
+        base_dir = os.environ.get("OMAMOBILE_BACKLIGHT_DIR") or "/sys/class/backlight"
+    if not os.path.isdir(base_dir):
+        return None
+
+    candidates = []
+    try:
+        entries = os.listdir(base_dir)
+    except OSError:
+        return None
+
+    for name in entries:
+        dev_dir = os.path.join(base_dir, name)
+        if not os.path.isdir(dev_dir):
+            continue
+        brightness_path = os.path.join(dev_dir, "brightness")
+        max_path = os.path.join(dev_dir, "max_brightness")
+        if not os.path.exists(brightness_path):
+            continue
+        try:
+            with open(max_path, "r", encoding="ascii") as fh:
+                max_brightness = int(fh.read().strip())
+        except (OSError, ValueError):
+            continue
+        if max_brightness <= 0:
+            continue
+
+        kind = ""
+        try:
+            with open(os.path.join(dev_dir, "type"), "r", encoding="ascii") as fh:
+                kind = fh.read().strip().lower()
+        except OSError:
+            pass
+
+        priority = TYPE_PRIORITY.get(kind, 3)
+        candidates.append((priority, name, dev_dir, max_brightness))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    _, name, dev_dir, max_brightness = candidates[0]
+    return name, dev_dir, max_brightness
+
+
+def parse_percent(line):
+    """Parse a float percentage line (optional trailing '%'), or None if invalid."""
+    text = line.strip()
+    if not text:
+        return None
+    if text.endswith("%"):
+        text = text[:-1].strip()
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(value):
+        return None
+    return value
+
+
+def percent_to_raw(pct, max_brightness, min_raw=1):
+    """Map a float percentage in 0..100 to a clamped raw integer [min_floor, max]."""
+    if max_brightness <= 0:
+        raise ValueError("max_brightness must be positive")
+    if not math.isfinite(pct):
+        raise ValueError("percentage must be finite")
+    clamped = max(0.0, min(100.0, float(pct)))
+    floor = max(1, min(int(min_raw), max_brightness))
+    raw = int(round((clamped / 100.0) * max_brightness))
+    return max(floor, min(max_brightness, raw))
+
+
+class BacklightWriter:
+    """Apply brightness percentages via sysfs, logind SetBrightness, or brightnessctl."""
+
+    def __init__(self, base_dir=None, min_raw=1):
+        self.device = find_backlight_device(base_dir)
+        self.min_raw = max(1, int(min_raw))
+        self.sysfs_writable = self.device is not None
+        self.logind_disabled = bool(os.environ.get("OMAMOBILE_BACKLIGHT_NO_DBUS"))
+        self._logind_session = None
+        self._dbus_uint32 = None
+        self.last_raw = None
+        self.last_fallback_pct = None
+
+    def _write_sysfs(self, raw):
+        _, dev_dir, _ = self.device
+        path = os.path.join(dev_dir, "brightness")
+        try:
+            with open(path, "w", encoding="ascii") as fh:
+                fh.write(f"{raw}\n")
+            return True
+        except PermissionError:
+            self.sysfs_writable = False
+            return False
+        except OSError:
+            self.sysfs_writable = False
+            return False
+
+    def _write_logind(self, raw):
+        if self.logind_disabled or self.device is None:
+            return False
+        if self._logind_session is None:
+            try:
+                import dbus
+                bus = dbus.SystemBus()
+                proxy = bus.get_object(
+                    "org.freedesktop.login1",
+                    "/org/freedesktop/login1/session/auto",
+                    introspect=False,
+                )
+                self._logind_session = dbus.Interface(
+                    proxy, "org.freedesktop.login1.Session"
+                )
+                self._dbus_uint32 = dbus.UInt32
+            except Exception:
+                self.logind_disabled = True
+                return False
+        try:
+            self._logind_session.SetBrightness(
+                "backlight", self.device[0], self._dbus_uint32(raw)
+            )
+            return True
+        except Exception:
+            self.logind_disabled = True
+            return False
+
+    def _write_brightnessctl(self, pct):
+        clamped = max(0.0, min(100.0, float(pct)))
+        pct_int = max(1, min(100, int(round(clamped))))
+        if pct_int == self.last_fallback_pct:
+            return True
+        try:
+            res = subprocess.run(
+                ["brightnessctl", "--class=backlight", "--quiet", "set", f"{pct_int}%"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        except OSError:
+            return False
+        if res.returncode == 0:
+            self.last_fallback_pct = pct_int
+            return True
+        return False
+
+    def apply(self, pct):
+        """Apply target percentage. Returns True if a backend succeeded."""
+        if not math.isfinite(pct):
+            return False
+        if self.device is not None:
+            raw = percent_to_raw(pct, self.device[2], self.min_raw)
+            if raw == self.last_raw:
+                return True
+            if self.sysfs_writable and self._write_sysfs(raw):
+                self.last_raw = raw
+                return True
+            if self._write_logind(raw):
+                self.last_raw = raw
+                return True
+        return self._write_brightnessctl(pct)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Stream backlight brightness percentages to sysfs/logind/brightnessctl."
+    )
+    parser.add_argument(
+        "--once",
+        metavar="PERCENT",
+        help="Apply a single brightness percentage (0..100) and exit.",
+    )
+    parser.add_argument(
+        "--min-raw",
+        type=int,
+        default=1,
+        help="Minimum raw backlight value floor (default: 1).",
+    )
+    args = parser.parse_args(argv)
+
+    def _stop(_signum, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
+    writer = BacklightWriter(min_raw=args.min_raw)
+
+    if args.once is not None:
+        pct = parse_percent(args.once)
+        if pct is None:
+            sys.stderr.write(f"omamobile-brightness-stream: invalid percentage: {args.once}\n")
+            return 2
+        return 0 if writer.apply(pct) else 1
+
+    try:
+        while True:
+            line = sys.stdin.readline()
+            if not line:
+                break
+            pct = parse_percent(line)
+            if pct is None:
+                continue
+            writer.apply(pct)
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

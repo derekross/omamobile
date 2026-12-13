@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: MIT
+// Production microphone fallback and brightness streaming sections from
+// QuickSettings.qml, spliced in by test/quicksettings-brightness-mic.py
+// and run under qmltestrunner.
+import QtQuick
+import QtTest
+import StubPipewire
+
+TestCase {
+    id: test
+    name: "QuickSettingsBrightnessMic"
+    when: windowShown
+    visible: true
+    width: 100
+    height: 100
+
+    Item {
+        id: root
+        property bool opened: false
+
+        component PwObjectTracker: QtObject {
+            property var objects: []
+        }
+
+        component StdioCollector: QtObject {
+            property bool waitForEnd: false
+            property string text: ""
+            signal streamFinished()
+        }
+
+        component SplitParser: QtObject {
+            signal read(string line)
+        }
+
+        component Process: QtObject {
+            property var command: []
+            property bool running: false
+            property bool stdinEnabled: false
+            property var stdout: null
+            property var written: []
+            property int starts: 0
+            signal started()
+            signal exited(int exitCode)
+            onRunningChanged: if (running) starts++
+            function write(data) { written = written.concat([String(data)]) }
+        }
+
+        property alias micObj: mic
+        property alias micReadProc: micRead
+        property alias micToggle: micToggleProc
+        property alias micMonitorProc: micMonitor
+        property alias micRestartTimer: micMonitorRestart
+        property alias micDebounceTimer: micRefreshDebounce
+
+        property alias brightnessObj: brightness
+        property alias brightnessReadProc: brightnessRead
+        property alias brightnessStreamProc: brightnessStream
+        property alias brightnessWriteProc: brightnessWrite
+        property alias brightnessStopTimer: brightnessStreamStop
+
+        @MIC@
+
+        @BRIGHTNESS@
+    }
+
+    QtObject {
+        id: nativeAudioObj
+        property bool muted: false
+    }
+
+    QtObject {
+        id: nativeSource
+        property var audio: nativeAudioObj
+    }
+
+    QtObject {
+        id: virtualSource
+        property var audio: null
+    }
+
+    QtObject {
+        id: secondVirtualSource
+        property var audio: null
+    }
+
+    function resetAll() {
+        root.opened = false
+        Pipewire.defaultAudioSource = null
+        nativeAudioObj.muted = false
+
+        root.micObj.stopFallback()
+        root.micReadProc.running = false
+        root.micReadProc.starts = 0
+        root.micToggle.running = false
+        root.micToggle.starts = 0
+        root.micMonitorProc.running = false
+        root.micMonitorProc.starts = 0
+
+        root.brightnessObj.available = false
+        root.brightnessObj.percent = 0
+        root.brightnessObj.fraction = 0
+        root.brightnessObj.dragging = false
+        root.brightnessObj.targetPercent = -1
+        root.brightnessObj.streamReady = false
+        root.brightnessObj.streamFailed = false
+        root.brightnessObj.closingStream = false
+        root.brightnessObj.fallbackPending = false
+        root.brightnessStreamProc.running = false
+        root.brightnessStreamProc.stdinEnabled = true
+        root.brightnessStreamProc.written = []
+        root.brightnessStreamProc.starts = 0
+        root.brightnessWriteProc.running = false
+        root.brightnessWriteProc.command = []
+        root.brightnessWriteProc.starts = 0
+        root.brightnessStopTimer.stop()
+    }
+
+    function init() {
+        resetAll()
+    }
+
+    // -------------------------------------------------------- brightness tests
+
+    function test_brightness_lazy_stream_and_clean_close() {
+        root.opened = true
+        compare(root.brightnessStreamProc.starts, 0, "lazy: does not spawn on open")
+
+        // First move starts the stream and queues value until started()
+        root.brightnessObj.set(0.4225)
+        compare(root.brightnessStreamProc.running, true)
+        compare(root.brightnessStreamProc.starts, 1)
+        compare(root.brightnessStreamProc.written.length, 0)
+        compare(root.brightnessObj.percent, 42)
+
+        // Move before started() coalesces into targetPercent
+        root.brightnessObj.set(0.5025)
+        compare(root.brightnessStreamProc.starts, 1)
+        root.brightnessStreamProc.started()
+        compare(JSON.stringify(root.brightnessStreamProc.written), JSON.stringify(["50.25\n"]))
+
+        // Subsequent drag ticks write continuously with zero extra process spawns
+        root.brightnessObj.set(0.505)
+        root.brightnessObj.set(0.7575)
+        root.brightnessObj.set(0.0) // clamps to 1.00%
+        compare(root.brightnessStreamProc.starts, 1, "zero subprocess spawns per drag tick")
+        compare(JSON.stringify(root.brightnessStreamProc.written),
+                JSON.stringify(["50.25\n", "50.50\n", "75.75\n", "1.00\n"]))
+
+        // Closing the sheet closes stdin cleanly (EOF)
+        root.opened = false
+        compare(root.brightnessStreamProc.stdinEnabled, false, "stdin closed on sheet close")
+        verify(root.brightnessObj.closingStream)
+        root.brightnessStreamProc.running = false
+        root.brightnessStreamProc.exited(0)
+        verify(!root.brightnessObj.closingStream)
+        verify(!root.brightnessObj.streamFailed, "clean close does not mark streamFailed")
+        compare(root.brightnessWriteProc.starts, 0)
+    }
+
+    function test_brightness_fallback_on_stream_exit_and_recovery() {
+        root.opened = true
+        root.brightnessObj.set(0.60)
+        compare(root.brightnessStreamProc.starts, 1)
+
+        // Simulate helper missing / crashing before started
+        root.brightnessStreamProc.running = false
+        root.brightnessStreamProc.exited(127)
+        verify(root.brightnessObj.streamFailed)
+        compare(root.brightnessWriteProc.starts, 1, "falls back to brightnessctl")
+        compare(JSON.stringify(root.brightnessWriteProc.command),
+                JSON.stringify(["brightnessctl", "--class=backlight", "--quiet", "set", "60%"]))
+
+        // Finish fallback write, next move continues using fallback
+        root.brightnessWriteProc.running = false
+        root.brightnessWriteProc.exited(0)
+        root.brightnessObj.set(0.80)
+        compare(root.brightnessStreamProc.starts, 1, "does not respawn crashed stream in same open")
+        compare(root.brightnessWriteProc.starts, 2)
+        compare(JSON.stringify(root.brightnessWriteProc.command),
+                JSON.stringify(["brightnessctl", "--class=backlight", "--quiet", "set", "80%"]))
+
+        // Next sheet open resets streamFailed so streaming gets a fresh attempt
+        root.brightnessWriteProc.running = false
+        root.opened = false
+        root.opened = true
+        verify(!root.brightnessObj.streamFailed)
+    }
+
+    function test_brightness_read_respects_dragging() {
+        root.brightnessReadProc.stdout.text = "panel,backlight,2048,50%,4095\n"
+        root.brightnessReadProc.stdout.streamFinished()
+        verify(root.brightnessObj.available)
+        compare(root.brightnessObj.percent, 50)
+        verify(Math.abs(root.brightnessObj.fraction - (2048 / 4095)) < 0.0001)
+
+        // While dragging, stale read must not clobber live fraction/percent
+        root.brightnessObj.dragging = true
+        root.brightnessObj.set(0.80)
+        root.brightnessReadProc.stdout.text = "panel,backlight,1000,24%,4095\n"
+        root.brightnessReadProc.stdout.streamFinished()
+        compare(root.brightnessObj.percent, 80)
+    }
+
+    // -------------------------------------------------------- microphone tests
+
+    function test_mic_native_source_never_starts_fallback() {
+        Pipewire.defaultAudioSource = nativeSource
+        verify(root.micObj.nativeAudio)
+        verify(!root.micObj.fallbackMode)
+        verify(root.micObj.available)
+        verify(root.micObj.enabled)
+        compare(root.micObj.status, "On")
+        compare(root.micMonitorProc.starts, 0, "native audio never starts pactl subscribe")
+        compare(root.micReadProc.starts, 0, "native audio never runs wpctl")
+
+        root.micObj.toggle()
+        compare(nativeAudioObj.muted, true)
+        compare(root.micObj.enabled, false)
+        compare(root.micObj.status, "Muted")
+        compare(root.micToggle.starts, 0)
+    }
+
+    function test_mic_null_source_never_starts_fallback() {
+        Pipewire.defaultAudioSource = null
+        verify(!root.micObj.nativeAudio)
+        verify(!root.micObj.fallbackMode)
+        verify(!root.micObj.available)
+        compare(root.micObj.status, "No microphone")
+        compare(root.micMonitorProc.starts, 0)
+        compare(root.micReadProc.starts, 0)
+    }
+
+    function test_mic_virtual_source_fallback_and_monitor_lifecycle() {
+        // Attach untyped / virtual source (!!source && !source.audio)
+        Pipewire.defaultAudioSource = virtualSource
+        verify(root.micObj.fallbackMode)
+        verify(!root.micObj.nativeAudio)
+        compare(root.micReadProc.starts, 1, "queries wpctl immediately")
+        compare(root.micMonitorProc.running, true, "starts pactl subscribe")
+        compare(root.micMonitorProc.starts, 1)
+
+        // wpctl reports unmuted volume
+        root.micReadProc.stdout.text = "Volume: 1.00\n"
+        root.micReadProc.stdout.streamFinished()
+        root.micReadProc.running = false
+        root.micReadProc.exited(0)
+        verify(root.micObj.available)
+        verify(root.micObj.enabled)
+        compare(root.micObj.status, "On")
+
+        // Toggle uses wpctl set-mute toggle and confirms via wpctl get-volume
+        root.micObj.toggle()
+        compare(root.micObj.enabled, false, "optimistic mute")
+        compare(root.micToggle.running, true)
+        compare(JSON.stringify(root.micToggle.command),
+                JSON.stringify(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]))
+        root.micToggle.running = false
+        root.micToggle.exited(0)
+        compare(root.micReadProc.starts, 2, "re-reads after toggle")
+        root.micReadProc.stdout.text = "Volume: 1.00 [MUTED]\n"
+        root.micReadProc.stdout.streamFinished()
+        root.micReadProc.running = false
+        root.micReadProc.exited(0)
+        compare(root.micObj.enabled, false)
+        compare(root.micObj.status, "Muted")
+
+        // Unrelated pactl events are ignored
+        root.micMonitorProc.stdout.read("Event 'change' on sink-input #12")
+        root.micMonitorProc.stdout.read("Event 'new' on source-output #4")
+        verify(!root.micDebounceTimer.running, "unrelated events ignored")
+
+        // Relevant source/server events schedule debounced refresh
+        root.micMonitorProc.stdout.read("Event 'change' on source #42")
+        verify(root.micDebounceTimer.running)
+        tryCompare(root.micReadProc, "starts", 3, 500)
+        root.micReadProc.running = false
+        root.micReadProc.exited(0)
+
+        root.micMonitorProc.stdout.read("Event 'change' on server #0")
+        verify(root.micDebounceTimer.running)
+        tryCompare(root.micReadProc, "starts", 4, 500)
+        root.micReadProc.running = false
+        root.micReadProc.exited(0)
+
+        // Switching to a second virtual source re-queries immediately
+        Pipewire.defaultAudioSource = secondVirtualSource
+        compare(root.micReadProc.starts, 5)
+        root.micReadProc.running = false
+        root.micReadProc.exited(0)
+
+        // Switching back to native source.audio stops monitor immediately
+        Pipewire.defaultAudioSource = nativeSource
+        verify(!root.micObj.fallbackMode)
+        compare(root.micMonitorProc.running, false, "monitor stopped immediately on native audio")
+        verify(!root.micRestartTimer.running)
+
+        // Switching to virtual then null also stops monitor immediately
+        Pipewire.defaultAudioSource = virtualSource
+        compare(root.micMonitorProc.running, true)
+        Pipewire.defaultAudioSource = null
+        compare(root.micMonitorProc.running, false, "monitor stopped immediately on null source")
+        verify(!root.micRestartTimer.running)
+    }
+
+    function test_mic_monitor_crash_backoff() {
+        Pipewire.defaultAudioSource = virtualSource
+        compare(root.micMonitorProc.running, true)
+        compare(root.micObj.monitorBackoffMs, 1000)
+
+        // First rapid crash -> 1000ms restart scheduled, next backoff 2000ms
+        root.micMonitorProc.running = false
+        root.micMonitorProc.exited(1)
+        verify(root.micRestartTimer.running)
+        compare(root.micRestartTimer.interval, 1000)
+        compare(root.micObj.monitorBackoffMs, 2000)
+
+        // Second rapid crash -> 2000ms restart scheduled, next backoff 4000ms
+        root.micRestartTimer.stop()
+        root.micObj.startMonitor()
+        root.micMonitorProc.running = false
+        root.micMonitorProc.exited(1)
+        compare(root.micRestartTimer.interval, 2000)
+        compare(root.micObj.monitorBackoffMs, 4000)
+
+        // Leaving fallbackMode cancels pending restart timer
+        Pipewire.defaultAudioSource = null
+        verify(!root.micRestartTimer.running)
+        compare(root.micObj.monitorBackoffMs, 1000)
+    }
+}

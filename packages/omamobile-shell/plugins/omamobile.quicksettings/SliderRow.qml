@@ -12,9 +12,13 @@ Item {
 
   property string icon: ""
   property real value: 0
+  property real minimum: 0
+  property real maximum: 1
+  property real step: 0.05
   property bool available: true
   property string unavailableText: ""
   property color foreground: Commons.Color.popups.text
+  readonly property bool dragging: slider.dragging
 
   signal moved(real value)
   signal released(real value)
@@ -65,9 +69,9 @@ Item {
     anchors.verticalCenter: parent.verticalCenter
     height: root.touchSize
     value: root.value
-    minimum: 0
-    maximum: 1
-    step: 0.05
+    minimum: root.minimum
+    maximum: root.maximum
+    step: root.step
     trackHeight: Math.max(6, Style.space(6))
     knobSize: Math.max(22, Style.space(22))
     trackColor: Style.selectedFillFor(root.foreground, Commons.Color.accent)

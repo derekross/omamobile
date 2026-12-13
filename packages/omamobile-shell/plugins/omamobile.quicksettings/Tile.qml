@@ -31,6 +31,7 @@ BorderSurface {
   // The chevron opens the page even while the tile can't toggle.
   property bool detailsUnavailable: false
   property bool longPress: false
+  property bool touchSpent: false
 
   property color foreground: Commons.Color.popups.text
   property color accent: Commons.Color.accent
@@ -114,9 +115,14 @@ BorderSurface {
       gesturePolicy: TapHandler.DragThreshold
       cursorShape: Qt.PointingHandCursor
       longPressThreshold: 0.45
-      onTapped: root.clicked()
+      onPressedChanged: if (!pressed) Qt.callLater(function() { if (!touch.pressed) root.touchSpent = false })
+      onTapped: if (!root.touchSpent) root.clicked()
       // Handling longPressed is what stops the release from also tapping.
-      onLongPressed: if (root.details || root.longPress) root.detailsRequested()
+      onLongPressed: {
+        if (!root.details && !root.longPress) return
+        root.touchSpent = true
+        root.detailsRequested()
+      }
     }
   }
 

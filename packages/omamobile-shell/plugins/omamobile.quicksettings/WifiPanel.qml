@@ -44,10 +44,12 @@ Item {
 
   // ---------------------------------------------------------------- lifecycle
 
-  function open() {
+  function open(fromLongPress) {
     if (opened) return
     opened = true
     holdSync = false
+    if (fromLongPress === true) spendTouch()
+    else releaseSpentTouch()
     cancelSheet()
     failureSsid = ""
     failureText = ""
@@ -59,6 +61,7 @@ Item {
   function close() {
     if (!opened) return
     opened = false
+    releaseSpentTouch()
     cancelSheet()
     setScanner(false)
   }
@@ -116,6 +119,27 @@ Item {
   property bool scanning: false
   // A finger is on a row: hold list rebuilds so its long-press survives.
   property bool holdSync: false
+  // Brief touch swallow after a long-press opens this panel or an action sheet
+  // while the finger is still pressed, until lift-off or a short safety window.
+  property bool touchSpent: false
+
+  function spendTouch() {
+    touchSpent = true
+    touchSpentClear.restart()
+  }
+
+  function releaseSpentTouch() {
+    touchSpentClear.stop()
+    touchSpent = false
+  }
+
+  onHoldSyncChanged: if (!holdSync && touchSpent) Qt.callLater(root.releaseSpentTouch)
+
+  Timer {
+    id: touchSpentClear
+    interval: 350
+    onTriggered: root.touchSpent = false
+  }
 
   readonly property var failReasons: ({
     NoSecrets: ConnectionFailReason.NoSecrets,
@@ -299,7 +323,10 @@ Item {
 
   function longPressRow(row) {
     if (!row || actionKind !== "") return
-    if (row.kind === "saved" || WifiModel.longPressActions(row).length > 0) openActions(row)
+    if (row.kind === "saved" || WifiModel.longPressActions(row).length > 0) {
+      spendTouch()
+      openActions(row)
+    }
   }
 
   function connect(ssid, secured) {
@@ -900,6 +927,18 @@ Item {
           }
         }
       }
+    }
+
+    // Swallows stray touches after a long-press opens this panel or a row
+    // action sheet until the finger lifts off.
+    MouseArea {
+      id: touchSpentGuard
+      objectName: "touchSpentGuard"
+      anchors.fill: parent
+      visible: root.touchSpent
+      enabled: root.touchSpent
+      onReleased: root.releaseSpentTouch()
+      onCanceled: root.releaseSpentTouch()
     }
   }
 }

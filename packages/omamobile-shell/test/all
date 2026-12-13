@@ -969,6 +969,39 @@ else
   pass "open-refresh queue settles, coalesces and cancels pending work"
 fi
 
+# Streaming brightness helper, virtual PipeWire mic fallback, and long-press
+# touchSpent swallow guard when opening Quick Settings sub-sheets.
+python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-brightness-stream || fail "omamobile-brightness-stream parses"
+python3 -B test/brightness-stream.py >/dev/null || { python3 -B test/brightness-stream.py; fail "omamobile-brightness-stream"; }
+qs=plugins/omamobile.quicksettings/QuickSettings.qml
+grep -cF 'command: ["omamobile-brightness-stream"]' "$qs" >/dev/null || fail "QuickSettings streams brightness through omamobile-brightness-stream"
+grep -cF 'command: ["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]' "$qs" >/dev/null || fail "virtual mic fallback reads mute via wpctl"
+grep -cF 'command: ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]' "$qs" >/dev/null || fail "virtual mic fallback toggles mute via wpctl"
+grep -cF 'command: ["pactl", "subscribe"]' "$qs" >/dev/null || fail "virtual mic fallback follows pactl subscribe"
+for panel in QuickSettings WifiPanel BluetoothPanel; do
+  grep -cF 'objectName: "touchSpentGuard"' "plugins/omamobile.quicksettings/$panel.qml" >/dev/null || fail "$panel has the long-press touchSpentGuard"
+done
+rc=0
+out=$(python3 -B test/quicksettings-brightness-mic.py "$qs" 2>&1) || rc=$?
+if [[ $rc == 77 ]]; then
+  pass "QuickSettings brightness stream and virtual mic fallback # SKIP no qmltestrunner"
+elif [[ $rc != 0 ]]; then
+  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2
+  fail "QuickSettings brightness stream and virtual mic fallback (test/quicksettings-brightness-mic.py)"
+else
+  pass "QuickSettings brightness stream and virtual mic fallback"
+fi
+rc=0
+out=$(bash test/tile-longpress-guard 2>&1) || rc=$?
+if [[ $rc == 77 ]]; then
+  pass "QuickSettings tile long-press touchSpent guard # SKIP no qmltestrunner"
+elif [[ $rc != 0 ]]; then
+  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2
+  fail "QuickSettings tile long-press touchSpent guard (test/tile-longpress-guard)"
+else
+  pass "QuickSettings tile long-press touchSpent guard"
+fi
+
 # The shade's media card (MPRIS): which player shows, what each control
 # calls, the seek bar, the card's tap. test/media-touch drives it; the art
 # rule and the order are in test/media-model.js; test/quicksettings-render
@@ -1468,6 +1501,8 @@ grep -B3 'touch ~/.local/state/omarchy/toggles/omamobile-sleep$' bin/omamobile-s
   || fail "install stages the permission sheet and its portal files"
 [[ -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.quicksettings/screenshot.sh ]] \
   || fail "install stages the Quick Settings screenshot helper"
+[[ -x $tmp/root/usr/bin/omamobile-brightness-stream ]] \
+  || fail "install stages omamobile-brightness-stream"
 [[ -x $tmp/root/usr/bin/omamobile-widget && -f $tmp/root/usr/share/omamobile/shell/WIDGETS.md \
    && -f $tmp/root/usr/share/omamobile/shell/widget-template/manifest.json \
    && -f $tmp/root/usr/share/omamobile/shell/widget-examples/countdown/Widget.qml ]] \

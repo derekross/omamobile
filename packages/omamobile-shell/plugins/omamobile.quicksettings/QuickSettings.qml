@@ -70,6 +70,7 @@ Item {
     }
     wifiPicker.close()
     bluetoothPanelItem.close()
+    releaseSpentTouch()
     if (editing) finishEditing()
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
@@ -133,6 +134,7 @@ Item {
     if (editing) finishEditing()
     confirmClear = false
     opened = false
+    brightness.stopStream()
   }
 
   // User-initiated close routes through the host so its open state stays in step.
@@ -529,18 +531,148 @@ Item {
     function toggle() { if (available) root.runTileAction("stay-awake", !enabled) }
   }
 
-  // The default microphone's mute, through PipeWire.
+  // ---------------------------------------------------------------- microphone
+
+  // The default microphone's mute, through PipeWire. Virtual / filter-chain /
+  // echo-cancel sources can appear as defaultAudioSource without a PwNodeAudio
+  // attachment (`!!source && !source.audio`); in that case fall back to wpctl
+  // updated by an event-driven `pactl subscribe` monitor with crash backoff.
   QtObject {
     id: mic
     readonly property var source: Pipewire.defaultAudioSource
-    readonly property bool available: !!source && !!source.audio
-    readonly property bool enabled: available && !source.audio.muted
+    readonly property bool nativeAudio: !!source && !!source.audio
+    readonly property bool fallbackMode: !!source && !source.audio
+    property bool fallbackAvailable: false
+    property bool fallbackMuted: false
+    property bool refreshQueued: false
+    property int monitorBackoffMs: 1000
+    property double monitorStartedAt: 0
+
+    readonly property bool available: nativeAudio || (fallbackMode && fallbackAvailable)
+    readonly property bool enabled: nativeAudio ? !source.audio.muted : (available && !fallbackMuted)
     readonly property string icon: enabled ? "󰍬" : "󰍭"
     readonly property string status: !available ? "No microphone" : enabled ? "On" : "Muted"
-    function toggle() { if (available) source.audio.muted = !source.audio.muted }
+
+    function startFallback() {
+      monitorBackoffMs = 1000
+      micMonitorRestart.stop()
+      refreshFallback()
+      if (!micMonitor.running) startMonitor()
+    }
+
+    function stopFallback() {
+      micMonitorRestart.stop()
+      micRefreshDebounce.stop()
+      refreshQueued = false
+      if (micMonitor.running) micMonitor.running = false
+      if (micRead.running) micRead.running = false
+      fallbackAvailable = false
+      fallbackMuted = false
+      monitorBackoffMs = 1000
+    }
+
+    function startMonitor() {
+      if (!fallbackMode || micMonitor.running) return
+      monitorStartedAt = Date.now()
+      micMonitor.running = true
+    }
+
+    function refreshFallback() {
+      if (!fallbackMode) return
+      if (micRead.running) {
+        refreshQueued = true
+        return
+      }
+      refreshQueued = false
+      micRead.running = true
+    }
+
+    function toggle() {
+      if (nativeAudio) {
+        source.audio.muted = !source.audio.muted
+        return
+      }
+      if (!available || micToggleProc.running) return
+      fallbackMuted = !fallbackMuted
+      micToggleProc.running = true
+    }
+
+    onFallbackModeChanged: fallbackMode ? startFallback() : stopFallback()
+    onSourceChanged: if (fallbackMode) refreshFallback()
+    Component.onCompleted: if (fallbackMode) startFallback()
+    Component.onDestruction: stopFallback()
   }
 
   PwObjectTracker { objects: mic.source ? [mic.source] : [] }
+
+  Process {
+    id: micRead
+    command: ["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!mic.fallbackMode) return
+        const line = String(text || "").trim()
+        if (/^Volume:\s*[0-9.]+/.test(line)) {
+          mic.fallbackAvailable = true
+          mic.fallbackMuted = /\[MUTED\]/.test(line)
+        } else {
+          mic.fallbackAvailable = false
+        }
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && mic.fallbackMode) mic.fallbackAvailable = false
+      if (mic.refreshQueued && mic.fallbackMode) mic.refreshFallback()
+    }
+  }
+
+  Process {
+    id: micToggleProc
+    command: ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]
+    onExited: mic.refreshFallback()
+  }
+
+  Process {
+    id: micMonitor
+    command: ["pactl", "subscribe"]
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (!mic.fallbackMode) return
+        if (/\bon (source|server)(?:\s+#|\s*$)/.test(String(line || "")))
+          micRefreshDebounce.restart()
+      }
+    }
+    onExited: {
+      if (!mic.fallbackMode) return
+      const lived = Date.now() - mic.monitorStartedAt
+      if (lived >= 10000) mic.monitorBackoffMs = 1000
+      micMonitorRestart.interval = mic.monitorBackoffMs
+      mic.monitorBackoffMs = Math.min(30000, mic.monitorBackoffMs * 2)
+      micMonitorRestart.restart()
+    }
+  }
+
+  Timer {
+    id: micRefreshDebounce
+    interval: 50
+    onTriggered: mic.refreshFallback()
+  }
+
+  Timer {
+    id: micMonitorRestart
+    interval: 1000
+    onTriggered: mic.startMonitor()
+  }
+
+  Connections {
+    target: root
+    function onOpenedChanged() {
+      if (root.opened && mic.fallbackMode) mic.refreshFallback()
+    }
+  }
+
+  // ---------------------------------------------------------------- screenshot
 
   // Screenshot: the sheet slides away first so it isn't in the picture.
   QtObject {
@@ -704,13 +836,34 @@ Item {
     root.dismiss()
   }
 
+  // A long-press on a tile opens a sub-sheet while the finger is still pressed.
+  // Hold stray touches on the dismissing sheet and the newly opened sub-sheet
+  // until lift-off (or a short safety window if no release event arrives).
+  property bool touchSpent: false
+
+  function spendTouch() {
+    touchSpent = true
+    touchSpentClear.restart()
+  }
+
+  function releaseSpentTouch() {
+    touchSpentClear.stop()
+    touchSpent = false
+  }
+
+  Timer {
+    id: touchSpentClear
+    interval: 400
+    onTriggered: root.touchSpent = false
+  }
+
   // One page at a time.
   function openPage(page) {
     if (page !== "wifi") wifiPicker.close()
     if (page !== "bluetooth") bluetoothPanelItem.close()
     if (page !== "record") recordPanelItem.close()
-    if (page === "wifi") wifiPicker.open()
-    else if (page === "bluetooth") bluetoothPanelItem.open()
+    if (page === "wifi") wifiPicker.open(root.touchSpent)
+    else if (page === "bluetooth") bluetoothPanelItem.open(root.touchSpent)
     else if (page === "record") recordPanelItem.open()
   }
 
@@ -1331,30 +1484,73 @@ Item {
 
   // ---------------------------------------------------------------- brightness
 
-  // The panel backlight through brightnessctl's backlight class, the device
-  // a phone actually has. No backlight (a desktop with only external
-  // monitors) leaves the row dimmed.
+  // The panel backlight: read through brightnessctl's backlight class, and
+  // driven during drags through a persistent omamobile-brightness-stream
+  // process (one float percentage line per move on stdin, no fork per tick).
+  // If the stream helper exits unexpectedly, writes fall back to brightnessctl.
   QtObject {
     id: brightness
 
     property bool available: false
     property int percent: 0
-    property int pendingPercent: -1
+    property real fraction: 0
+    property bool dragging: false
+    property real targetPercent: -1
+    property bool streamReady: false
+    property bool streamFailed: false
+    property bool closingStream: false
+    property bool fallbackPending: false
+
+    function clampPercent(value) {
+      const pct = Number(value) * 100
+      if (!isFinite(pct)) return 1
+      return Math.max(1, Math.min(100, pct))
+    }
 
     function refresh() {
       if (!brightnessRead.running) brightnessRead.running = true
     }
 
-    function set(fraction) {
-      percent = Math.max(1, Math.round(fraction * 100))
-      pendingPercent = percent
-      if (!brightnessWrite.running) flush()
+    function set(value) {
+      const pct = clampPercent(value)
+      fraction = pct / 100
+      percent = Math.round(pct)
+      targetPercent = pct
+      if (!streamFailed) {
+        if (brightnessStream.running && streamReady && !closingStream) {
+          brightnessStream.write(pct.toFixed(2) + "\n")
+          targetPercent = -1
+          return
+        }
+        if (!brightnessStream.running) {
+          closingStream = false
+          brightnessStream.stdinEnabled = true
+          brightnessStream.running = true
+        }
+        return
+      }
+      fallbackPending = true
+      if (!brightnessWrite.running) flushFallback()
     }
 
-    function flush() {
-      if (pendingPercent < 0) return
-      brightnessWrite.command = ["brightnessctl", "--class=backlight", "--quiet", "set", pendingPercent + "%"]
-      pendingPercent = -1
+    function stopStream() {
+      targetPercent = -1
+      if (!brightnessStream.running) {
+        closingStream = false
+        streamReady = false
+        brightnessStreamStop.stop()
+        return
+      }
+      closingStream = true
+      streamReady = false
+      brightnessStream.stdinEnabled = false
+      brightnessStreamStop.restart()
+    }
+
+    function flushFallback() {
+      if (!fallbackPending) return
+      fallbackPending = false
+      brightnessWrite.command = ["brightnessctl", "--class=backlight", "--quiet", "set", percent + "%"]
       brightnessWrite.running = true
     }
   }
@@ -1366,18 +1562,75 @@ Item {
       waitForEnd: true
       onStreamFinished: {
         // device,class,current,percent%,max
-        var parts = String(text || "").trim().split(",")
-        var value = parts.length >= 4 ? parseInt(parts[3], 10) : NaN
+        const parts = String(text || "").trim().split(",")
+        const value = parts.length >= 4 ? parseInt(parts[3], 10) : NaN
+        const current = parts.length >= 3 ? parseInt(parts[2], 10) : NaN
+        const maxVal = parts.length >= 5 ? parseInt(parts[4], 10) : NaN
         brightness.available = isFinite(value)
-        if (isFinite(value)) brightness.percent = value
+        if (isFinite(value) && !brightness.dragging) {
+          brightness.percent = value
+          brightness.fraction = (isFinite(current) && isFinite(maxVal) && maxVal > 0)
+            ? Math.max(0.01, Math.min(1, current / maxVal))
+            : Math.max(0.01, Math.min(1, value / 100))
+        }
       }
     }
     onExited: function(exitCode) { if (exitCode !== 0) brightness.available = false }
   }
 
   Process {
+    id: brightnessStream
+    command: ["omamobile-brightness-stream"]
+    stdinEnabled: true
+    onStarted: {
+      if (brightness.closingStream) {
+        stdinEnabled = false
+        return
+      }
+      brightness.streamReady = true
+      if (brightness.targetPercent >= 0) {
+        write(brightness.targetPercent.toFixed(2) + "\n")
+        brightness.targetPercent = -1
+      }
+    }
+    onRunningChanged: if (!running) brightness.streamReady = false
+    onExited: function(exitCode) {
+      brightnessStreamStop.stop()
+      brightness.streamReady = false
+      if (brightness.closingStream) {
+        brightness.closingStream = false
+        if (brightness.targetPercent >= 0 && !brightness.streamFailed) {
+          brightnessStream.stdinEnabled = true
+          brightnessStream.running = true
+        }
+        return
+      }
+      brightness.streamFailed = true
+      if (brightness.targetPercent >= 0 || exitCode !== 0) {
+        brightness.targetPercent = -1
+        brightness.fallbackPending = true
+        if (!brightnessWrite.running) brightness.flushFallback()
+      }
+    }
+  }
+
+  Timer {
+    id: brightnessStreamStop
+    interval: 250
+    onTriggered: if (brightnessStream.running) brightnessStream.running = false
+  }
+
+  Process {
     id: brightnessWrite
-    onExited: brightness.flush()
+    onExited: brightness.flushFallback()
+  }
+
+  Connections {
+    target: root
+    function onOpenedChanged() {
+      if (!root.opened) brightness.stopStream()
+      else brightness.streamFailed = false
+    }
   }
 
   // ---------------------------------------------------------------- volume
@@ -1500,11 +1753,12 @@ Item {
         property real offset: 0
         onPressed: function(mouse) { startY = mouse.y; offset = 0 }
         onPositionChanged: function(mouse) {
+          if (root.touchSpent) return
           offset = Math.min(0, mouse.y - startY)
           if (mouse.y - startY > Style.space(40) && !root.expanded) root.expanded = true
         }
         onReleased: {
-          if (offset < -Style.space(60)) root.dismiss()
+          if (!root.touchSpent && offset < -Style.space(60)) root.dismiss()
           offset = 0
         }
         onCanceled: offset = 0
@@ -1909,12 +2163,16 @@ Item {
             spacing: Style.spacing.sm
 
             SliderRow {
+              id: brightnessSlider
               width: parent.width
               icon: "󰃠"
-              value: brightness.percent / 100
+              value: brightness.fraction
+              minimum: 0.01
               available: brightness.available
               unavailableText: "No backlight"
+              onDraggingChanged: brightness.dragging = dragging
               onMoved: function(value) { brightness.set(value) }
+              onReleased: function(value) { brightness.set(value) }
             }
 
             SliderRow {
@@ -2095,6 +2353,18 @@ Item {
         }
       }
     }
+
+    // Swallows stray touches after a tile long-press opens a sub-sheet until
+    // the finger lifts off.
+    MouseArea {
+      id: touchSpentGuard
+      objectName: "touchSpentGuard"
+      anchors.fill: parent
+      visible: root.touchSpent
+      enabled: root.touchSpent
+      onReleased: root.releaseSpentTouch()
+      onCanceled: root.releaseSpentTouch()
+    }
   }
 
   // A tile bound to its backend by TilesModel id. `host` is this sheet:
@@ -2114,7 +2384,12 @@ Item {
     details: !!backend && backend.details === true
     detailsUnavailable: !!backend && backend.detailsUnavailable === true
     longPress: !!backend && backend.longPress === true
+    onTouchSpentChanged: if (!touchSpent && host && host.touchSpent) Qt.callLater(host.releaseSpentTouch)
     onClicked: if (backend) backend.toggle()
-    onDetailsRequested: if (backend && typeof backend.openDetails === "function") backend.openDetails()
+    onDetailsRequested: {
+      if (!backend || typeof backend.openDetails !== "function") return
+      if (touchSpent && host) host.spendTouch()
+      backend.openDetails()
+    }
   }
 }
