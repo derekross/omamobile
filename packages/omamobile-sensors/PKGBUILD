@@ -4,18 +4,23 @@ pkgname=omamobile-sensors
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
 pkgdesc="Omamobile sensors for the Pixel 7 Pro and 8 Pro: iio-sensor-proxy's D-Bus API from the AoC, auto-rotate for Hyprland"
-arch=(any)
+arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
-depends=(python python-gobject dbus hyprland)
+depends=(python python-gobject dbus hyprland systemd-libs)
+makedepends=(gcc pkgconf systemd-libs)
 optdepends=('e2fsprogs: load the factory sensor calibration from persist (debugfs, read-only)')
 provides=(iio-sensor-proxy)
 conflicts=(iio-sensor-proxy)
+
+build() {
+  "$startdir/build" "$srcdir/build"
+}
 
 check() {
   "$startdir/test/all"
 }
 
 package() {
-  "$startdir/install" "$pkgdir"
+  "$startdir/install" "$pkgdir" "$srcdir/build"
 }

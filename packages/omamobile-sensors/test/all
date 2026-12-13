@@ -140,15 +140,22 @@ assert len(sent(usf.REQ_STOP_SAMPLING)) == 1
 PY
 pass "gyroscope rates, records, AoC clock and USF backend"
 
+grep -q '\.\./\.\.' build && fail "build reaches outside the package directory"
+./build "$tmp/build" || fail "omamobile-autorotate compiles"
+pass "omamobile-autorotate compiles"
+
+"$tmp/build/omamobile-autorotate" --self-test || fail "autorotate self-test"
+pass "autorotate state-machine self-test"
+
 # D-Bus round trip on a private session bus: test backend -> autorotate (dry run)
 if command -v dbus-run-session >/dev/null; then
   # A private state directory: the user's own rotation lock must not apply
   XDG_STATE_HOME=$tmp/state GIO_USE_VFS=local dbus-run-session -- bash -c '
     PYTHONPATH=lib python3 lib/sensor_proxy.py --backend test --session & p=$!
     sleep 1
-    timeout 8 python3 lib/autorotate.py --session --dry-run 2> '"$tmp"'/rot.log || true
-    OMAMOBILE_TEST_LOCKED=1 timeout 8 python3 lib/autorotate.py --session --dry-run 2> '"$tmp"'/rot-locked.log || true
-    kill $p' || true
+    timeout 8 "$1/omamobile-autorotate" --session --dry-run 2> "$2/rot.log" || true
+    OMAMOBILE_TEST_LOCKED=1 timeout 8 "$1/omamobile-autorotate" --session --dry-run 2> "$2/rot-locked.log" || true
+    kill $p' _ "$tmp/build" "$tmp" || true
   grep -q "transform 0" "$tmp/rot.log" || grep -q "transform = 0" "$tmp/rot.log" || fail "autorotate applies normal"
   grep -q "transform = 1" "$tmp/rot.log" || fail "autorotate applies left-up"
   pass "proxy and autorotate over D-Bus"
@@ -156,6 +163,75 @@ if command -v dbus-run-session >/dev/null; then
   grep -q "portrait while locked" "$tmp/rot-locked.log" || fail "autorotate holds portrait while the shell is locked"
   if grep -q "transform = 1" "$tmp/rot-locked.log"; then fail "autorotate rotated a locked screen"; fi
   pass "the lock screen stays portrait"
+
+  # zero idle wakeups & rotation-lock inotify on a quiet D-Bus sensor proxy
+  XDG_STATE_HOME=$tmp/idle-state GIO_USE_VFS=local dbus-run-session -- bash -c '
+    set -euo pipefail
+    bin=$1; tmp=$2
+    python3 - "$tmp/stub.log" <<'"'"'PY'"'"' &
+import sys, signal
+import gi
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib
+
+XML = """<node>
+  <interface name="net.hadess.SensorProxy">
+    <method name="ClaimAccelerometer"/>
+    <method name="ReleaseAccelerometer"/>
+    <property name="HasAccelerometer" type="b" access="read"/>
+    <property name="AccelerometerOrientation" type="s" access="read"/>
+  </interface>
+</node>"""
+
+log = open(sys.argv[1], "w", buffering=1)
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+
+def on_call(conn, sender, path, iface, method, params, inv):
+    log.write(method + "\n")
+    inv.return_value(None)
+
+def on_get(conn, sender, path, iface, prop):
+    if prop == "HasAccelerometer":
+        return GLib.Variant("b", True)
+    if prop == "AccelerometerOrientation":
+        return GLib.Variant("s", "normal")
+    return None
+
+bus.register_object("/net/hadess/SensorProxy", info, on_call, on_get, None)
+Gio.bus_own_name_on_connection(bus, "net.hadess.SensorProxy", Gio.BusNameOwnerFlags.NONE, None, None)
+loop = GLib.MainLoop()
+signal.signal(signal.SIGTERM, lambda *a: loop.quit())
+loop.run()
+PY
+    stub=$!
+    sleep 0.5
+    "$bin" --session --dry-run 2> "$tmp/idle.log" & a=$!
+    # Wait for initial claim + 0.4 s settle + apply(0) to complete
+    sleep 1.0
+    v1=$(awk "/^voluntary_ctxt_switches:/ { print \$2 }" "/proc/$a/status")
+    sleep 2.0
+    v2=$(awk "/^voluntary_ctxt_switches:/ { print \$2 }" "/proc/$a/status")
+    printf "%s %s\n" "$v1" "$v2" > "$tmp/idle-switches.txt"
+    # Verify rotation-lock inotify releases and re-claims the accelerometer
+    mkdir -p "$XDG_STATE_HOME/omamobile"
+    : > "$XDG_STATE_HOME/omamobile/rotation-lock"
+    sleep 0.3
+    rm -f "$XDG_STATE_HOME/omamobile/rotation-lock"
+    sleep 0.3
+    kill "$a" "$stub" 2>/dev/null || true
+    wait "$a" "$stub" 2>/dev/null || true
+  ' _ "$tmp/build/omamobile-autorotate" "$tmp"
+  grep -q "transform = 0" "$tmp/idle.log" || fail "idle autorotate settled to portrait"
+  read -r v1 v2 < "$tmp/idle-switches.txt"
+  delta=$((v2 - v1))
+  (( delta <= 1 )) || fail "autorotate woke up $delta times over 2 s idle (voluntary_ctxt_switches $v1 -> $v2)"
+  pass "autorotate zero idle wakeups (voluntary_ctxt_switches delta=$delta over 2 s)"
+  grep -q "rotation locked" "$tmp/idle.log" || fail "inotify rotation-lock logged release"
+  [[ $(grep -c '^ClaimAccelerometer$' "$tmp/stub.log") -ge 2 ]] || fail "inotify rotation-unlock re-claimed accelerometer"
+  grep -q '^ReleaseAccelerometer$' "$tmp/stub.log" || fail "inotify rotation-lock released accelerometer"
+  pass "rotation-lock inotify releases and re-claims accelerometer"
 fi
 
 # gyroscope over D-Bus: an fd stream, the fastest claim sets the rate, and
@@ -186,7 +262,7 @@ if command -v dbus-run-session >/dev/null; then
   pass "gyroscope stream over D-Bus"
 fi
 
-./install "$tmp/root"
+./install "$tmp/root" "$tmp/build"
 for f in usr/bin/omamobile-sensor-proxy usr/bin/omamobile-autorotate usr/bin/omamobile-usf usr/bin/omamobile-gyro \
          usr/lib/omamobile-sensors/usf.py usr/lib/omamobile-sensors/usf_backend.py usr/lib/omamobile-sensors/gyro.py \
          usr/lib/omamobile-sensors/sensor_proxy.py usr/lib/omamobile-sensors/autorotate.py \
@@ -194,6 +270,8 @@ for f in usr/bin/omamobile-sensor-proxy usr/bin/omamobile-autorotate usr/bin/oma
          usr/share/dbus-1/system.d/net.hadess.SensorProxy.conf; do
   [[ -e $tmp/root/$f ]] || fail "install stages $f"
 done
+[[ $(head -c 4 "$tmp/root/usr/bin/omamobile-autorotate" | od -An -tx1 | tr -d ' \n') == 7f454c46 ]] ||
+  fail "omamobile-autorotate is a native ELF binary"
 [[ $(find "$tmp/root" -path '*wants*' -name '*.service' -printf '%P\n') == usr/lib/systemd/system/multi-user.target.wants/omamobile-sensor-proxy.service ]] ||
   fail "only the sensor proxy is enabled"
 [[ -e $tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-sensor-proxy.service ]] || fail "the proxy link resolves"
