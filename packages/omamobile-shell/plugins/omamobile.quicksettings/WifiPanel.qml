@@ -48,17 +48,24 @@ Item {
     if (opened) return
     opened = true
     holdSync = false
+    pendingSync = false
+    signalBuckets = ({})
+    procWifiSignal = -1
     cancelSheet()
     failureSsid = ""
     failureText = ""
     syncRows(true)
     refreshSaved()
+    refreshConnectivityUri()
     rescan()
   }
 
   function close() {
     if (!opened) return
     opened = false
+    holdSync = false
+    pendingSync = false
+    procWifiSignal = -1
     cancelSheet()
     setScanner(false)
   }
@@ -67,11 +74,14 @@ Item {
   // signal only; nothing secret is ever held here past a submit.
   function snapshot() {
     var rows = WifiModel.buildRows(networkObjects, WifiSecurityType.Open, WifiSecurityType.Owe)
+    if (rows.connected && rows.connected.signal <= 0 && procWifiSignal > 0)
+      rows.connected.signal = WifiModel.effectiveSignal(rows.connected.signal, procWifiSignal)
     return JSON.stringify({
       opened: opened,
       device: device ? device.name : null,
       enabled: wifiOn,
       connected: rows.connected ? rows.connected.ssid : null,
+      connectivity: connectivity,
       available: rows.available.map(function(row) { return { ssid: row.ssid, signal: row.signal, secured: row.secured, known: row.known } }),
       savedOutOfRange: savedRows.map(function(profile) { return profile.name }),
       action: actionKind ? { kind: actionKind, ssid: actionSsid } : null,
@@ -114,8 +124,99 @@ Item {
   property bool showPassword: false
 
   property bool scanning: false
-  // A finger is on a row: hold list rebuilds so its long-press survives.
+  // A finger is on a row, or the password sheet is open: defer list rebuilds
+  // so long-presses survive and background scans don't churn the list while
+  // typing a password. Any deferred scan is applied once released.
   property bool holdSync: false
+  readonly property bool syncFrozen: holdSync || sheet === "password"
+  property bool pendingSync: false
+  property var signalBuckets: ({})
+  property int procWifiSignal: -1
+
+  readonly property string connectedSsid: {
+    var list = networkObjects || []
+    for (var i = 0; i < list.length; i++)
+      if (list[i] && list[i].connected && list[i].name) return String(list[i].name)
+    return ""
+  }
+  readonly property int nmConnectedSignal: {
+    var list = networkObjects || []
+    for (var i = 0; i < list.length; i++)
+      if (list[i] && list[i].connected) return WifiModel.signalPercent(list[i].signalStrength)
+    return -1
+  }
+  readonly property bool needProcWireless: opened && wifiOn && connectedSsid !== "" && nmConnectedSignal <= 0
+
+  FileView {
+    id: procWireless
+    path: root.needProcWireless ? "/proc/net/wireless" : ""
+    printErrors: false
+    onLoaded: {
+      root.procWifiSignal = WifiModel.parseProcNetWireless(text(), root.device ? root.device.name : "")
+      root.syncRows(false)
+    }
+    onLoadFailed: root.procWifiSignal = -1
+  }
+
+  onNeedProcWirelessChanged: {
+    if (needProcWireless) procWireless.reload()
+    else procWifiSignal = -1
+  }
+
+  // NetworkManager connectivity state (captive portal / limited internet),
+  // settled for 3 s after association so DHCP and the first probe never flash
+  // a false sign-in prompt.
+  property string captivePortalUrl: WifiModel.CAPTIVE_PORTAL_URL
+  property bool connectivityUriLoaded: false
+  readonly property var connectivityStates: ({
+    Portal: NetworkConnectivity.Portal,
+    Limited: NetworkConnectivity.Limited,
+    Full: NetworkConnectivity.Full,
+    None: NetworkConnectivity.None
+  })
+  readonly property bool connectivityChecksEnabled: Networking.canCheckConnectivity !== false
+    && Networking.connectivityCheckEnabled !== false
+  readonly property string rawConnectivity: WifiModel.parseConnectivity(Networking.connectivity, connectivityStates)
+  readonly property bool pendingConnectivity: wifiOn && connectedSsid !== ""
+    && connectivityChecksEnabled
+    && (rawConnectivity === "portal" || rawConnectivity === "limited")
+  property bool connectivitySettled: false
+  onConnectedSsidChanged: {
+    connectivitySettled = false
+    if (pendingConnectivity) connectivitySettle.restart()
+  }
+  onPendingConnectivityChanged: if (!pendingConnectivity) connectivitySettled = false
+  Timer {
+    id: connectivitySettle
+    interval: 3000
+    running: root.pendingConnectivity && !root.connectivitySettled
+    onTriggered: if (root.pendingConnectivity) root.connectivitySettled = true
+  }
+  readonly property string connectivity: WifiModel.connectivityState(
+    wifiOn && connectedSsid !== "", Networking.connectivity, connectivityStates, connectivityChecksEnabled, connectivitySettled)
+
+  function refreshConnectivityUri() {
+    if (connectivityUriLoaded || nmConfigProc.running) return
+    nmConfigProc.running = true
+  }
+
+  Process {
+    id: nmConfigProc
+    command: ["NetworkManager", "--print-config"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.captivePortalUrl = WifiModel.parseConnectivityUri(text)
+        root.connectivityUriLoaded = true
+      }
+    }
+  }
+
+  function openCaptivePortal() {
+    if (connectivity !== "portal") return
+    Quickshell.execDetached(WifiModel.captivePortalArgv(captivePortalUrl))
+    close()
+  }
 
   readonly property var failReasons: ({
     NoSecrets: ConnectionFailReason.NoSecrets,
@@ -125,6 +226,12 @@ Item {
     WifiClientFailed: ConnectionFailReason.WifiClientFailed
   })
 
+  onSyncFrozenChanged: {
+    if (!syncFrozen && pendingSync) {
+      pendingSync = false
+      syncRows(true)
+    }
+  }
   onNetworkObjectsChanged: syncRows(false)
   onWifiOnChanged: {
     syncRows(true)
@@ -133,13 +240,20 @@ Item {
 
   function syncRows(force) {
     if (!opened) return
-    if (holdSync && !force) return
+    if (syncFrozen && !force) {
+      pendingSync = true
+      return
+    }
+    pendingSync = false
     var rows = WifiModel.buildRows(networkObjects, WifiSecurityType.Open, WifiSecurityType.Owe)
+    if (rows.connected && rows.connected.signal <= 0 && procWifiSignal > 0)
+      rows.connected.signal = WifiModel.effectiveSignal(rows.connected.signal, procWifiSignal)
     var visible = rows.available.slice()
     if (rows.connected) visible.push(rows.connected)
     savedRows = WifiModel.savedOutOfRange(savedProfiles, visible)
-    var next = WifiModel.listEntries(rows, savedRows, wifiOn)
-    if (!WifiModel.sameRows(next, entries)) entries = next
+    var next = WifiModel.listEntries(rows, savedRows, wifiOn, signalBuckets)
+    signalBuckets = WifiModel.collectBuckets(next)
+    if (!WifiModel.sameVisibleRows(next, entries)) entries = next
     checkAction()
   }
 
@@ -148,7 +262,10 @@ Item {
     interval: 2000
     repeat: true
     running: root.opened
-    onTriggered: root.syncRows(false)
+    onTriggered: {
+      if (root.needProcWireless && !root.syncFrozen) procWireless.reload()
+      root.syncRows(false)
+    }
   }
 
   function networkForSsid(ssid) {
@@ -210,7 +327,7 @@ Item {
       waitForEnd: true
       onStreamFinished: {
         root.savedProfiles = WifiModel.parseSavedConnections(text)
-        root.syncRows(true)
+        root.syncRows(false)
       }
     }
   }
@@ -591,10 +708,91 @@ Item {
           }
         }
 
+        // ---------- Captive portal: sign-in banner once connectivity settles
+        BorderSurface {
+          id: portalBanner
+          objectName: "captivePortalBanner"
+          visible: root.wifiOn && root.connectivity === "portal"
+          anchors.top: banner.bottom
+          anchors.topMargin: visible ? Style.spacing.lg : 0
+          anchors.left: parent.left
+          anchors.right: parent.right
+          height: visible ? Math.max(root.touchSize, portalColumn.implicitHeight + Style.spacing.xl * 2) : 0
+          radius: Style.cornerRadius
+          color: portalTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent)
+            : Util.alpha(Commons.Color.accent, Style.selectedFillAlpha)
+          borderSpec: Border.controlSpec("selected", root.foreground, Commons.Color.accent)
+
+          Text {
+            id: portalGlyph
+            anchors.left: parent.left
+            anchors.leftMargin: Style.spacing.xl + portalBanner.borderLeft
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.font.display
+            horizontalAlignment: Text.AlignHCenter
+            textFormat: Text.PlainText
+            text: "󰤩"
+            color: Commons.Color.accent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.display
+          }
+
+          Column {
+            id: portalColumn
+            anchors.left: portalGlyph.right
+            anchors.leftMargin: Style.spacing.xl
+            anchors.right: portalChevron.left
+            anchors.rightMargin: Style.spacing.lg
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.spacing.xxs
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Sign in to network"
+              color: root.foreground
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              font.bold: true
+              elide: Text.ElideRight
+            }
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.connectedSsid ? root.connectedSsid + " requires sign-in" : "Tap to open the sign-in page"
+              color: Qt.darker(root.foreground, 1.4)
+              font.family: Style.font.family
+              font.pixelSize: Readable.px(Style.font.caption)
+              elide: Text.ElideRight
+            }
+          }
+
+          Text {
+            id: portalChevron
+            anchors.right: parent.right
+            anchors.rightMargin: Style.spacing.xl + portalBanner.borderRight
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "󰅂"
+            color: Commons.Color.accent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.iconLarge
+          }
+
+          MouseArea {
+            id: portalTouch
+            anchors.fill: parent
+            enabled: portalBanner.visible
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.openCaptivePortal()
+          }
+        }
+
         // ---------- Off: say so instead of an empty list
         Text {
           visible: !root.wifiOn
-          anchors.top: banner.bottom
+          anchors.top: portalBanner.bottom
           anchors.topMargin: Style.spacing.huge
           anchors.left: parent.left
           anchors.right: parent.right
@@ -611,7 +809,7 @@ Item {
         ListView {
           id: list
           visible: root.wifiOn
-          anchors.top: banner.bottom
+          anchors.top: portalBanner.bottom
           anchors.topMargin: Style.spacing.lg
           anchors.left: parent.left
           anchors.right: parent.right
@@ -697,7 +895,8 @@ Item {
                 width: Style.font.display
                 horizontalAlignment: Text.AlignHCenter
                 textFormat: Text.PlainText
-                text: entryItem.isSaved ? "󰤮" : WifiModel.wifiIcon(entryItem.row.signal)
+                text: entryItem.isSaved ? "󰤮"
+                  : WifiModel.wifiIconForBucket(entryItem.row.bucket, entryItem.row.connected ? root.connectivity : "")
                 color: entryItem.row.connected ? Commons.Color.accent : root.foreground
                 opacity: entryItem.isSaved ? 0.5 : 1
                 font.family: Style.font.family
@@ -727,7 +926,8 @@ Item {
                   width: parent.width
                   textFormat: Text.PlainText
                   text: entryItem.isSaved ? (entryItem.failure || "Saved")
-                    : WifiModel.rowStatus(entryItem.row, entryItem.busy ? root.actionKind : "", entryItem.failure)
+                    : WifiModel.rowStatus(entryItem.row, entryItem.busy ? root.actionKind : "", entryItem.failure,
+                      entryItem.row.connected ? root.connectivity : "")
                   color: entryItem.failure ? Commons.Color.urgent : Qt.darker(root.foreground, 1.4)
                   font.family: Style.font.family
                   font.pixelSize: Readable.px(Style.font.caption)
@@ -875,7 +1075,15 @@ Item {
               }
             }
 
-            // Actions: Disconnect / Forget / Cancel.
+            // Actions: Sign in (captive portal) / Disconnect / Forget / Cancel.
+            SheetButton {
+              visible: root.sheet === "actions" && root.sheetConnected && root.connectivity === "portal"
+              width: parent.width
+              label: "Sign in to network"
+              primary: true
+              onTapped: root.openCaptivePortal()
+            }
+
             SheetButton {
               visible: root.sheet === "actions" && root.sheetConnected
               width: parent.width

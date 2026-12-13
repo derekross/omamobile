@@ -6,6 +6,9 @@
 // Node runs these in test/wifi-model.js through the module.exports below.
 
 var ICONS = ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"]
+var ALERT_ICON = "󰤩"
+var HYSTERESIS = 5
+var CAPTIVE_PORTAL_URL = "http://ping.omacom.io/nm-check.txt"
 
 // The Wi-Fi device by type: a connected one wins, then a managed primary
 // interface (skipping auxiliary virtual radios such as aware_nmi0 or p2p-*).
@@ -48,8 +51,125 @@ function signalBucket(percent) {
   return Math.max(0, Math.min(4, Math.ceil(value / 20) - 1))
 }
 
-function wifiIcon(percent) {
-  return ICONS[signalBucket(percent)]
+// +-5 percentage-point deadband around the 20/40/60/80 bucket thresholds so
+// small RSSI jitter doesn't flip icons or rebuild list rows. Omitting
+// prevBucket (or passing -1 / null) falls back to the raw bucket.
+function signalBucketWithHysteresis(percent, prevBucket) {
+  var value = Number(percent)
+  if (!isFinite(value) || value < 0) value = 0
+  if (value > 100) value = 100
+  var raw = signalBucket(value)
+  if (typeof prevBucket !== "number" || !isFinite(prevBucket) || prevBucket < 0 || prevBucket > 4)
+    return raw
+  var prev = Math.floor(prevBucket)
+  if (raw === prev) return prev
+  if (raw > prev) {
+    var up = prev
+    while (up < 4 && value > (up + 1) * 20 + HYSTERESIS) up++
+    return up
+  }
+  var down = prev
+  while (down > 0 && value < down * 20 - HYSTERESIS) down--
+  return down
+}
+
+function wifiIcon(percent, prevBucket, connectivity) {
+  if (connectivity === "portal" || connectivity === "limited") return ALERT_ICON
+  return ICONS[signalBucketWithHysteresis(percent, prevBucket)]
+}
+
+function wifiIconForBucket(bucket, connectivity) {
+  if (connectivity === "portal" || connectivity === "limited") return ALERT_ICON
+  var idx = typeof bucket === "number" && isFinite(bucket) ? Math.max(0, Math.min(4, Math.floor(bucket))) : 0
+  return ICONS[idx]
+}
+
+// Fallback link quality from /proc/net/wireless when NetworkManager reports
+// 0% between scans on an active link. Standard cfg80211 link quality uses a
+// 0..70 scale; when link is 0, fall back to dBm level (-100..-40 -> 0..100).
+// Returns 0..100, or -1 if no usable reading is present.
+function parseProcNetWireless(text, ifname) {
+  var target = String(ifname || "").trim()
+  var lines = String(text || "").split(/\r?\n/)
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i]
+    var colon = line.indexOf(":")
+    if (colon < 0) continue
+    var iface = line.slice(0, colon).trim()
+    if (!iface || (target && iface !== target)) continue
+    var cols = line.slice(colon + 1).trim().split(/\s+/)
+    if (cols.length < 3) continue
+    var link = parseFloat(cols[1])
+    if (isFinite(link) && link > 0)
+      return Math.max(0, Math.min(100, Math.round((link / 70) * 100)))
+    var level = parseFloat(cols[2])
+    if (isFinite(level) && level < 0 && level > -200)
+      return Math.max(0, Math.min(100, Math.round(((level + 100) / 60) * 100)))
+    if (target) return -1
+  }
+  return -1
+}
+
+function effectiveSignal(nmPercent, procPercent) {
+  var nm = Number(nmPercent)
+  if (isFinite(nm) && nm > 0) return Math.min(100, Math.round(nm))
+  var proc = Number(procPercent)
+  if (isFinite(proc) && proc > 0) return Math.min(100, Math.round(proc))
+  return 0
+}
+
+// Normalize NetworkManager connectivity from either Quickshell's
+// NetworkConnectivity enum (with a `states` map) or `nmcli networking
+// connectivity` text ("portal" | "limited" | "full" | "none" | "unknown").
+function parseConnectivity(raw, states) {
+  if (typeof raw === "string") {
+    var s = raw.trim().toLowerCase()
+    if (s === "portal" || s === "limited" || s === "full" || s === "none") return s
+    return "unknown"
+  }
+  var map = states || {}
+  if (raw === map.Portal) return "portal"
+  if (raw === map.Limited) return "limited"
+  if (raw === map.Full) return "full"
+  if (raw === map.None) return "none"
+  return "unknown"
+}
+
+// Surface "portal" / "limited" only after the 3 s settle timer finishes so
+// DHCP and the initial probe on a fresh association never flash a warning.
+function connectivityState(connected, raw, states, checksEnabled, settled) {
+  if (!connected) return "none"
+  if (checksEnabled === false) return "unknown"
+  var state = parseConnectivity(raw, states)
+  if (state === "portal" || state === "limited") return settled === true ? state : "unknown"
+  return state
+}
+
+// Extract [connectivity] uri=... from `NetworkManager --print-config`,
+// accepting only HTTP(S) URLs and falling back to CAPTIVE_PORTAL_URL.
+function parseConnectivityUri(text) {
+  var lines = String(text || "").split(/\r?\n/)
+  var inSection = false
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim()
+    if (!line || line.charAt(0) === "#" || line.charAt(0) === ";") continue
+    if (line.charAt(0) === "[" && line.charAt(line.length - 1) === "]") {
+      inSection = line.slice(1, -1).trim().toLowerCase() === "connectivity"
+      continue
+    }
+    if (!inSection) continue
+    var match = /^uri\s*=\s*(\S+)$/i.exec(line)
+    if (match && /^https?:\/\/\S+$/i.test(match[1])) return match[1]
+  }
+  return CAPTIVE_PORTAL_URL
+}
+
+// Open the captive portal check URL through omamobile-launch so the browser
+// gets its own workspace (or focuses the running one).
+function captivePortalArgv(url) {
+  var value = String(url || "").trim()
+  var target = /^https?:\/\/\S+$/i.test(value) ? value : CAPTIVE_PORTAL_URL
+  return ["omamobile-launch", "url", target]
 }
 
 // Open and OWE (Enhanced Open) need no password. Unknown security counts as
@@ -167,13 +287,17 @@ function longPressActions(row) {
   return actions
 }
 
-function rowStatus(row, busyKind, failure) {
+function rowStatus(row, busyKind, failure, connectivity) {
   if (!row) return ""
   if (failure) return failure
   if (busyKind === "connect") return "Connecting…"
   if (busyKind === "disconnect") return "Disconnecting…"
   if (busyKind === "forget") return "Forgetting…"
-  if (row.connected) return "Connected"
+  if (row.connected) {
+    if (connectivity === "portal") return "Sign in required"
+    if (connectivity === "limited") return "Connected · No internet"
+    return "Connected"
+  }
   if (row.known) return "Saved"
   return row.secured ? "Secured" : "Open"
 }
@@ -214,22 +338,30 @@ function nmcliFailureMessage(stderr) {
 // profiles out of range. Every entry has every field, so delegates never
 // read undefined.
 function entry(kind, fields) {
-  var e = { kind: kind, text: "", ssid: "", signal: 0, secured: false, connected: false, known: false, changing: false, uuid: "" }
+  var e = { kind: kind, text: "", ssid: "", signal: 0, bucket: 0, secured: false, connected: false, known: false, changing: false, uuid: "" }
   for (var key in fields) e[key] = fields[key]
   return e
 }
 
-function listEntries(rows, saved, wifiOn) {
+function listEntries(rows, saved, wifiOn, prevBuckets) {
   var entries = []
   if (!wifiOn) return entries
   var value = rows || { connected: null, available: [] }
+  var buckets = prevBuckets && typeof prevBuckets === "object" ? prevBuckets : null
+  function withBucket(r) {
+    var prev = buckets && Object.prototype.hasOwnProperty.call(buckets, r.ssid) ? buckets[r.ssid] : undefined
+    var out = {}
+    for (var k in r) out[k] = r[k]
+    out.bucket = signalBucketWithHysteresis(r.signal, prev)
+    return out
+  }
   if (value.connected) {
     entries.push(entry("header", { text: "Connected" }))
-    entries.push(entry("network", value.connected))
+    entries.push(entry("network", withBucket(value.connected)))
   }
   entries.push(entry("header", { text: "Available networks" }))
   var available = value.available || []
-  for (var i = 0; i < available.length; i++) entries.push(entry("network", available[i]))
+  for (var i = 0; i < available.length; i++) entries.push(entry("network", withBucket(available[i])))
   if (available.length === 0) entries.push(entry("empty", { text: "Searching for networks…" }))
   var profiles = saved || []
   if (profiles.length > 0) {
@@ -240,18 +372,56 @@ function listEntries(rows, saved, wifiOn) {
   return entries
 }
 
+function collectBuckets(entries) {
+  var map = {}
+  var list = entries || []
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].kind === "network" && list[i].ssid)
+      map[list[i].ssid] = list[i].bucket
+  }
+  return map
+}
+
 // Rows reassign the list model only when something visible changed, so a
 // row being pressed isn't rebuilt under the finger.
 function sameRows(a, b) {
   return JSON.stringify(a || null) === JSON.stringify(b || null)
 }
 
+// Compare entries by rendered fields only, ignoring raw sub-bucket signal
+// jitter that did not cross the hysteresis deadband.
+function sameVisibleRows(a, b) {
+  var left = a || []
+  var right = b || []
+  if (left.length !== right.length) return false
+  for (var i = 0; i < left.length; i++) {
+    var x = left[i], y = right[i]
+    if (!x || !y) return x === y
+    if (x.kind !== y.kind || x.text !== y.text || x.ssid !== y.ssid ||
+        x.bucket !== y.bucket || x.secured !== y.secured ||
+        x.connected !== y.connected || x.known !== y.known ||
+        x.changing !== y.changing || x.uuid !== y.uuid)
+      return false
+  }
+  return true
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
+    ALERT_ICON: ALERT_ICON,
+    CAPTIVE_PORTAL_URL: CAPTIVE_PORTAL_URL,
     findDevice: findDevice,
     signalPercent: signalPercent,
     signalBucket: signalBucket,
+    signalBucketWithHysteresis: signalBucketWithHysteresis,
     wifiIcon: wifiIcon,
+    wifiIconForBucket: wifiIconForBucket,
+    parseProcNetWireless: parseProcNetWireless,
+    effectiveSignal: effectiveSignal,
+    parseConnectivity: parseConnectivity,
+    connectivityState: connectivityState,
+    parseConnectivityUri: parseConnectivityUri,
+    captivePortalArgv: captivePortalArgv,
     requiresCredentials: requiresCredentials,
     wifiRow: wifiRow,
     sortBySignal: sortBySignal,
@@ -267,6 +437,8 @@ if (typeof module !== "undefined") {
     nmcliConnectArgv: nmcliConnectArgv,
     nmcliFailureMessage: nmcliFailureMessage,
     listEntries: listEntries,
-    sameRows: sameRows
+    collectBuckets: collectBuckets,
+    sameRows: sameRows,
+    sameVisibleRows: sameVisibleRows
   }
 }

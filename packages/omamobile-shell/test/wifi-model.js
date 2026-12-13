@@ -175,6 +175,139 @@ test("sameRows compares by value", () => {
   assert.strictEqual(M.sameRows(null, undefined), true)
 })
 
+test("signal hysteresis holds across +-5% jitter on every threshold", () => {
+  // Fresh / no-prev falls back to raw signalBucket
+  for (const prev of [undefined, null, -1, 5, NaN]) {
+    assert.strictEqual(M.signalBucketWithHysteresis(21, prev), 1)
+    assert.strictEqual(M.signalBucketWithHysteresis(20, prev), 0)
+    assert.strictEqual(M.signalBucketWithHysteresis(81, prev), 4)
+  }
+
+  // Upward crossing across every boundary (20, 40, 60, 80)
+  for (const [prev, boundary] of [[0, 20], [1, 40], [2, 60], [3, 80]]) {
+    assert.strictEqual(M.signalBucketWithHysteresis(boundary, prev), prev)
+    assert.strictEqual(M.signalBucketWithHysteresis(boundary + 1, prev), prev)
+    assert.strictEqual(M.signalBucketWithHysteresis(boundary + 5, prev), prev)
+    assert.strictEqual(M.signalBucketWithHysteresis(boundary + 6, prev), prev + 1)
+  }
+
+  // Downward crossing across every boundary (20, 40, 60, 80)
+  for (const [prev, boundary] of [[1, 20], [2, 40], [3, 60], [4, 80]]) {
+    assert.strictEqual(M.signalBucketWithHysteresis(boundary, prev), prev)
+    assert.strictEqual(M.signalBucketWithHysteresis(boundary - 1, prev), prev)
+    assert.strictEqual(M.signalBucketWithHysteresis(boundary - 5, prev), prev)
+    assert.strictEqual(M.signalBucketWithHysteresis(boundary - 6, prev), prev - 1)
+  }
+
+  // Jitter around 60% stays locked in its starting bucket
+  let bucket = M.signalBucketWithHysteresis(60, -1)
+  assert.strictEqual(bucket, 2)
+  for (const sample of [61, 59, 63, 65, 60, 58, 64, 61]) {
+    bucket = M.signalBucketWithHysteresis(sample, bucket)
+    assert.strictEqual(bucket, 2, "jitter sample " + sample)
+  }
+  bucket = M.signalBucketWithHysteresis(66, bucket)
+  assert.strictEqual(bucket, 3)
+  for (const sample of [64, 60, 55, 61, 57, 65]) {
+    bucket = M.signalBucketWithHysteresis(sample, bucket)
+    assert.strictEqual(bucket, 3, "jitter sample " + sample)
+  }
+  assert.strictEqual(M.signalBucketWithHysteresis(54, bucket), 2)
+
+  // Large jumps cross multiple buckets in one step
+  assert.strictEqual(M.signalBucketWithHysteresis(95, 0), 4)
+  assert.strictEqual(M.signalBucketWithHysteresis(5, 4), 0)
+
+  // wifiIcon preserves backwards compatibility and honours prevBucket + connectivity
+  assert.strictEqual(M.wifiIcon(61), "󰤥")
+  assert.strictEqual(M.wifiIcon(61, 2), "󰤢")
+  assert.strictEqual(M.wifiIcon(66, 2), "󰤥")
+  assert.strictEqual(M.wifiIcon(80, 3, "portal"), M.ALERT_ICON)
+  assert.strictEqual(M.wifiIconForBucket(4, "limited"), M.ALERT_ICON)
+  assert.strictEqual(M.wifiIconForBucket(4, "full"), "󰤨")
+})
+
+test("listEntries hysteresis keeps visible rows stable under small RSSI jitter", () => {
+  const first = M.listEntries(M.buildRows([net("Home", 0.60, { connected: true, known: true })], OPEN, OWE), [], true)
+  const buckets = M.collectBuckets(first)
+  assert.strictEqual(buckets.Home, 2)
+  const jitter = M.listEntries(M.buildRows([net("Home", 0.63, { connected: true, known: true })], OPEN, OWE), [], true, buckets)
+  assert.strictEqual(M.collectBuckets(jitter).Home, 2)
+  assert.strictEqual(M.sameVisibleRows(first, jitter), true)
+  const crossed = M.listEntries(M.buildRows([net("Home", 0.68, { connected: true, known: true })], OPEN, OWE), [], true, buckets)
+  assert.strictEqual(M.collectBuckets(crossed).Home, 3)
+  assert.strictEqual(M.sameVisibleRows(first, crossed), false)
+})
+
+test("/proc/net/wireless parser and effective signal fallback", () => {
+  const sample = [
+    "Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE",
+    " face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22",
+    " wlan0: 0000   46.  -64.  -256        0      0      0      0      0        0",
+    " wlan1: 0000   70.  -40.  -256        0      0      0      0      0        0"
+  ].join("\n")
+  assert.strictEqual(M.parseProcNetWireless(sample, "wlan0"), 66)
+  assert.strictEqual(M.parseProcNetWireless(sample, "wlan1"), 100)
+  assert.strictEqual(M.parseProcNetWireless(sample, ""), 66)
+  assert.strictEqual(M.parseProcNetWireless(sample, "wlan9"), -1)
+
+  const dbmOnly = [
+    "Inter-| sta-|   Quality",
+    " face | tus | link level noise",
+    " wlan0: 0000    0.  -64.  -256"
+  ].join("\n")
+  assert.strictEqual(M.parseProcNetWireless(dbmOnly, "wlan0"), 60)
+
+  const noReading = " wlan0: 0000    0.  -256  -256\n"
+  assert.strictEqual(M.parseProcNetWireless(noReading, "wlan0"), -1)
+  assert.strictEqual(M.parseProcNetWireless("", "wlan0"), -1)
+
+  assert.strictEqual(M.effectiveSignal(72, 66), 72)
+  assert.strictEqual(M.effectiveSignal(0, 66), 66)
+  assert.strictEqual(M.effectiveSignal(0, -1), 0)
+})
+
+test("captive portal connectivity state, status copy, URI parsing and launch argv", () => {
+  const STATES = { Unknown: 0, None: 1, Portal: 2, Limited: 3, Full: 4 }
+  assert.strictEqual(M.parseConnectivity("portal\n"), "portal")
+  assert.strictEqual(M.parseConnectivity(" LIMITED "), "limited")
+  assert.strictEqual(M.parseConnectivity(STATES.Portal, STATES), "portal")
+  assert.strictEqual(M.parseConnectivity(STATES.Full, STATES), "full")
+  assert.strictEqual(M.parseConnectivity("bogus"), "unknown")
+
+  // Unsettled portal/limited never flashes before the 3 s settle timer
+  assert.strictEqual(M.connectivityState(true, STATES.Portal, STATES, true, false), "unknown")
+  assert.strictEqual(M.connectivityState(true, STATES.Limited, STATES, true, false), "unknown")
+  assert.strictEqual(M.connectivityState(true, STATES.Portal, STATES, true, true), "portal")
+  assert.strictEqual(M.connectivityState(true, STATES.Limited, STATES, true, true), "limited")
+  assert.strictEqual(M.connectivityState(true, STATES.Full, STATES, true, false), "full")
+  assert.strictEqual(M.connectivityState(true, STATES.Portal, STATES, false, true), "unknown")
+  assert.strictEqual(M.connectivityState(false, STATES.Portal, STATES, true, true), "none")
+
+  const live = { secured: false, known: true, connected: true }
+  assert.strictEqual(M.rowStatus(live, "", "", "portal"), "Sign in required")
+  assert.strictEqual(M.rowStatus(live, "", "", "limited"), "Connected · No internet")
+  assert.strictEqual(M.rowStatus(live, "", "", "full"), "Connected")
+
+  const nmConf = [
+    "[main]",
+    "plugins=keyfile",
+    "[connectivity]",
+    "# uri=http://ignored.example/check",
+    "uri=http://nmcheck.gnome.org/check_network_status.txt",
+    "[logging]",
+    "uri=http://wrong-section.example/"
+  ].join("\n")
+  assert.strictEqual(M.parseConnectivityUri(nmConf), "http://nmcheck.gnome.org/check_network_status.txt")
+  assert.strictEqual(M.parseConnectivityUri("[connectivity]\nuri=javascript:alert(1)\n"), M.CAPTIVE_PORTAL_URL)
+  assert.strictEqual(M.parseConnectivityUri(""), M.CAPTIVE_PORTAL_URL)
+
+  assert.deepStrictEqual(M.captivePortalArgv("http://nmcheck.gnome.org/check_network_status.txt"),
+    ["omamobile-launch", "url", "http://nmcheck.gnome.org/check_network_status.txt"])
+  assert.deepStrictEqual(M.captivePortalArgv("file:///etc/passwd"),
+    ["omamobile-launch", "url", M.CAPTIVE_PORTAL_URL])
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try {
