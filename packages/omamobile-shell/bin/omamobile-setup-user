@@ -181,8 +181,11 @@ fi
 # Phone scale, seeded once: the Pixel 7 Pro's 1440x3120 at 3 is 480x1040
 # logical; the Pixel 9a's 1080x2424 at 8/3 is 405x909, its owner's choice
 # (device/tegu NOTES, 2026-10-25). monitors.lua is Lua, so 8 / 3 is a value.
+# The Galaxy Tab A7 Lite's 800x1340 at 1.25 is 640x1072 logical.
 scale=3
+tablet=0
 tr -d '\0' < "${OMAMOBILE_DT:-/proc/device-tree}/compatible" 2>/dev/null | grep -c 'google,zumapro-tegu' >/dev/null && scale='8 \/ 3'
+tr -d '\0' < "${OMAMOBILE_DT:-/proc/device-tree}/compatible" 2>/dev/null | grep -c 'samsung,gta7litewifi' >/dev/null && { scale=1.25; tablet=1; }
 if omarchy-done ensure omamobile-monitor-scale; then
   sed -i "s/^local omarchy_monitor_scale = .*/local omarchy_monitor_scale = $scale/" ~/.config/hypr/monitors.lua
 fi
@@ -193,6 +196,10 @@ fi
 if omarchy-done ensure omamobile-gdk-scale; then
   if grep -c '^local omarchy_monitor_scale = 3$' ~/.config/hypr/monitors.lua >/dev/null 2>&1; then
     sed -i 's/^local omarchy_gdk_scale = 2$/local omarchy_gdk_scale = 3/' ~/.config/hypr/monitors.lua
+  elif ((tablet)); then
+    # a fractional monitor scale: GDK_SCALE is an integer, so 1 (at 2, X11 GTK
+    # apps and icons drew far too large on the tablet)
+    sed -i 's/^local omarchy_gdk_scale = 2$/local omarchy_gdk_scale = 1/' ~/.config/hypr/monitors.lua
   fi
 fi
 

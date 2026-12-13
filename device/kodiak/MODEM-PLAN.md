@@ -148,3 +148,10 @@ Ask the human before any flash, reboot, or radio bring-up step (`AGENTS.md` §1)
 1. Which exact upstream/ported PCIe host controller driver (`pcie-google-malibu`) and MediaTek `a900a` (`pci14c3,0900`) driver path match `kodiak`'s secure ATU / MSI / boot sequence?
 2. Which RAM-copy or `userdata`-overlay mechanism satisfies MediaTek `a900a` NV requests across `protect_f`, `protect_s`, `nvdata`, `nvram`, and `modemdp` while keeping all UFS partitions `ro=1`?
 3. What GPIO/UART handshake on `google,modem-uart` controls CP wake/sleep during `s2idle`?
+
+## Mainline 7.3 hardware findings (2026-12-10)
+
+Evidence labels: `[V]` = measured on the phone, `[C]` = compiled or tested offline only, `[U]` = unknown or not yet measured. `M/` = mainline `7.3.0-rc6-omamobile-kodiak-slotb` (a `linux-omamobile` build) booted on Slot B only, RAM-backed rootfs, all UFS LUNs kept `ro=1`; Slot A, `userdata` and the calibration partitions were never written.
+
+- `[V]` **`pcie0` root port Stage-1 probe on M/:** applying a runtime overlay for `49de024.pcie` (`pcie0`) bound `google-malibu-pcie` and enumerated PCIe0 root port `0000:00:00.0` (`1ae0:c001`, `pcieport`, `[bus 01-ff]`) with zero kernel oopses and `wlan0` (`49de08c.pcie`) undisturbed.
+- `[U]` MediaTek `a900a` (`pci14c3,0900`) endpoint enumeration (`pci-pwrctrl` / `mtk_t7xx`), `google,modem-uart`, RFS/NV handling, and cellular calls/SMS/data remain unverified on `M/`. Unverified `pcie0` modem/pwrctrl/`t7xx` code is withheld from draft PR `derekross/linux-omamobile#367`.

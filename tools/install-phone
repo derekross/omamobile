@@ -1136,9 +1136,12 @@ while true; do
 done
 tz_default=$(timedatectl show -p Timezone --value 2>/dev/null || true)
 [[ -n $tz_default ]] || tz_default=$(readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true)
+# The laptop's own zone list. Most distributions keep it in /usr/share/zoneinfo;
+# NixOS in /etc/zoneinfo, and TZDIR names it where it is set.
+zoneinfo_has() { local d; for d in ${TZDIR:-} /usr/share/zoneinfo /etc/zoneinfo; do [[ -f $d/$1 ]] && { echo "$d"; return; }; done; }
 while true; do
   timezone=$(ask "Time zone" "${tz_default:-UTC}")
-  [[ $timezone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -f /usr/share/zoneinfo/$timezone ]] && break
+  [[ $timezone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -n $(zoneinfo_has "$timezone") ]] && break
   echo "  not a time zone (like Europe/Paris or America/New_York)" >&2
 done
 full_name=$(ask "Full name for git (optional)")

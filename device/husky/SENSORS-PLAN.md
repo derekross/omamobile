@@ -205,4 +205,4 @@ zuma AoC as modules. [V] unless marked.
 - Not done: factory calibration from `persist` (none was loaded; the proxy logged nothing for it), the rail
   power-cycle question (the rails were off at boot each time), long use with the touch entries in the registry.
 - Kernel side for upstream: the zuma AoC series with ordered sensor supplies for zuma and the husky DT rails
-  (Lef's AoC branch, not yet a PR).
+  proposed in [kernel #313](https://github.com/derekross/linux-omamobile/pull/313), not merged.
