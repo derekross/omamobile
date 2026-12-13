@@ -56,3 +56,174 @@ done
 ok "images open in Loupe, with imv behind it"
 grep -q 'install -Dm644 mimeapps.list "$pkgdir/etc/xdg/mimeapps.list"' "$here/PKGBUILD" || fail "the defaults go to /etc/xdg"
 ok "the defaults are installed to /etc/xdg/mimeapps.list"
+
+# Stage the package with PKGBUILD's package() into a scratch pkgdir so we test
+# both the source/sha256sums arrays and the exact installed file paths.
+mkdir -p "$root/src" "$root/pkg"
+(
+  startdir=$here
+  # shellcheck source=../PKGBUILD
+  source "$here/PKGBUILD"
+  [[ ${#source[@]} -eq ${#sha256sums[@]} ]] || exit 11
+  for s in "${source[@]}"; do
+    cp -a "$here/$s" "$root/src/$s"
+  done
+  cd "$root/src"
+  pkgdir=$root/pkg
+  package
+) || fail "PKGBUILD package() stages all sources"
+ok "PKGBUILD package() stages all sources"
+
+ac_staged=$root/pkg/usr/lib/firefox/defaults/pref/omamobile-autoconfig.js
+cfg_staged=$root/pkg/usr/lib/firefox/omamobile.cfg
+[[ -f $ac_staged && -f $cfg_staged ]] || fail "Firefox AutoConfig drop-ins staged"
+[[ $(stat -c '%a' "$ac_staged") == 644 && $(stat -c '%a' "$cfg_staged") == 644 ]] || fail "Firefox AutoConfig drop-ins have mode 644"
+ok "Firefox AutoConfig drop-ins staged to /usr/lib/firefox"
+
+for conflict in \
+  usr/lib/firefox/distribution/policies.json \
+  usr/lib/firefox/distribution/distribution.ini \
+  usr/lib/firefox/defaults/pref/channel-prefs.js \
+  usr/lib/firefox/browser/defaults/preferences/vendor.js; do
+  [[ ! -e "$root/pkg/$conflict" ]] || fail "must not ship conflicting $conflict"
+done
+ok "no conflicting Arch Firefox or policy files staged"
+
+# Firefox AutoConfig ignores line 1 of the .cfg file.
+IFS= read -r first_line < "$here/omamobile.cfg"
+[[ $first_line == //* ]] || fail "omamobile.cfg line 1 is a // comment"
+ok "omamobile.cfg line 1 is a // comment"
+
+# Never lock preferences: users must remain able to override them in about:config.
+! grep -q 'lockPref' "$here/omamobile-autoconfig.js" "$here/omamobile.cfg" || fail "no lockPref calls in Firefox drop-ins"
+ok "no lockPref calls in Firefox drop-ins"
+
+if command -v node >/dev/null; then
+  node --check "$here/omamobile-autoconfig.js" || fail "omamobile-autoconfig.js syntax"
+  cp "$here/omamobile.cfg" "$root/omamobile.cfg.js"
+  node --check "$root/omamobile.cfg.js" || fail "omamobile.cfg syntax"
+  ok "Firefox AutoConfig JS files pass node --check"
+
+  node - "$here/omamobile-autoconfig.js" "$here/omamobile.cfg" <<'NODE' || fail "Firefox AutoConfig runtime behavior"
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+const [autoconfigPath, cfgPath] = process.argv.slice(2);
+
+// 1. Validate omamobile-autoconfig.js pref() calls.
+const bootPrefs = {};
+vm.runInNewContext(fs.readFileSync(autoconfigPath, "utf8"), {
+  pref(k, v) {
+    bootPrefs[k] = v;
+  },
+  lockPref(k) {
+    throw new Error(`unexpected lockPref(${k})`);
+  },
+});
+assert.equal(bootPrefs["general.config.filename"], "omamobile.cfg");
+assert.equal(bootPrefs["general.config.obscure_value"], 0);
+assert.equal(bootPrefs["general.config.sandbox_enabled"], false);
+
+// 2. Validate omamobile.cfg with line 1 stripped (matching Firefox AutoConfig).
+const cfgRaw = fs.readFileSync(cfgPath, "utf8");
+const firstNewline = cfgRaw.indexOf("\n");
+assert.ok(firstNewline > 0, "omamobile.cfg must have multiple lines");
+const cfgBody = cfgRaw.slice(firstNewline + 1);
+
+const expectedDefaults = {
+  "browser.tabs.unloadOnLowMemory": true,
+  "browser.tabs.min_inactive_duration_before_unload": 60000,
+  "dom.ipc.processPrelaunch.enabled": false,
+  "browser.newtab.preload": false,
+  "network.dns.disablePrefetch": true,
+  "network.predictor.enabled": false,
+  "network.prefetch-next": false,
+  "browser.sessionstore.interval": 60000,
+  "apz.gtk.kinetic_scroll.enabled": true,
+};
+
+function runCfg({ withComponents = true, alreadyRegistered = false } = {}) {
+  const defaults = {};
+  const registered = [];
+  const ctx = {
+    defaultPref(k, v) {
+      defaults[k] = v;
+    },
+    lockPref(k) {
+      throw new Error(`forbidden lockPref(${k})`);
+    },
+  };
+  if (withComponents) {
+    const USER_SHEET = 1;
+    const sss = {
+      USER_SHEET,
+      sheetRegistered() {
+        return alreadyRegistered;
+      },
+      loadAndRegisterSheet(uri, type) {
+        registered.push({ uri, type });
+      },
+    };
+    const ios = {
+      newURI(spec) {
+        return { spec };
+      },
+    };
+    ctx.Components = {
+      interfaces: {
+        nsIStyleSheetService: "nsIStyleSheetService",
+        nsIIOService: "nsIIOService",
+      },
+      classes: {
+        "@mozilla.org/content/style-sheet-service;1": {
+          getService(iface) {
+            assert.equal(iface, "nsIStyleSheetService");
+            return sss;
+          },
+        },
+        "@mozilla.org/network/io-service;1": {
+          getService(iface) {
+            assert.equal(iface, "nsIIOService");
+            return ios;
+          },
+        },
+      },
+    };
+  }
+  vm.runInNewContext(cfgBody, ctx);
+  return { defaults, registered };
+}
+
+const full = runCfg({ withComponents: true, alreadyRegistered: false });
+assert.deepEqual(full.defaults, expectedDefaults);
+assert.equal(full.registered.length, 1);
+assert.equal(full.registered[0].type, 1);
+const prefix = "data:text/css;charset=utf-8,";
+assert.ok(full.registered[0].uri.spec.startsWith(prefix));
+const css = decodeURIComponent(full.registered[0].uri.spec.slice(prefix.length));
+assert.ok(css.includes('chrome://browser/content/browser.xhtml'));
+for (const sel of [
+  "#navigator-toolbox",
+  "#nav-bar",
+  "#TabsToolbar",
+  "#urlbar-container",
+  "#urlbar",
+]) {
+  assert.ok(css.includes(sel), `CSS missing selector ${sel}`);
+}
+assert.ok(css.includes("min-width: 0 !important;"), "CSS missing min-width rule");
+
+// Already-registered sheet is not registered twice.
+const dup = runCfg({ withComponents: true, alreadyRegistered: true });
+assert.deepEqual(dup.defaults, expectedDefaults);
+assert.equal(dup.registered.length, 0);
+
+// Missing Components never breaks preference application.
+const noXpcom = runCfg({ withComponents: false });
+assert.deepEqual(noXpcom.defaults, expectedDefaults);
+NODE
+  ok "Firefox AutoConfig prefs and USER_SHEET CSS payload verified"
+else
+  fail "node is required to validate Firefox AutoConfig scripts"
+fi

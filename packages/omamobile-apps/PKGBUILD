@@ -33,11 +33,19 @@ optdepends=(
 )
 backup=(etc/xdg/mimeapps.list)
 install=omamobile-apps.install
-source=(omamobile-snapshot-name omamobile-snapshot-name.hook mimeapps.list)
-sha256sums=(SKIP SKIP SKIP)
+source=(
+  omamobile-snapshot-name
+  omamobile-snapshot-name.hook
+  mimeapps.list
+  omamobile-autoconfig.js
+  omamobile.cfg
+)
+sha256sums=(SKIP SKIP SKIP SKIP SKIP)
 
 package() {
   install -Dm755 omamobile-snapshot-name "$pkgdir/usr/lib/omamobile/omamobile-snapshot-name"
   install -Dm644 omamobile-snapshot-name.hook "$pkgdir/usr/share/libalpm/hooks/omamobile-snapshot-name.hook"
   install -Dm644 mimeapps.list "$pkgdir/etc/xdg/mimeapps.list"
+  install -Dm644 omamobile-autoconfig.js "$pkgdir/usr/lib/firefox/defaults/pref/omamobile-autoconfig.js"
+  install -Dm644 omamobile.cfg "$pkgdir/usr/lib/firefox/omamobile.cfg"
 }

@@ -19,3 +19,33 @@ A meta package: the apps a phone needs that desktop Omarchy doesn't ship.
 An app moves from `optdepends` to `depends` when the hardware behind it
 works on the reference device, or when it is useful without that hardware
 and shows clearly what is missing (Phone and Messages).
+
+## Firefox phone defaults
+
+Desktop Firefox enforces a ~450 px toolbar minimum width (clipping horizontally
+on 360–414 px phone displays), keeps spare content processes and preloaded new
+tabs in RAM, prefetches DNS/links, and writes `sessionstore` every 15 s.
+
+This package installs two non-conflicting AutoConfig drop-ins under
+`/usr/lib/firefox/` (without touching Arch's `channel-prefs.js`, `vendor.js`,
+or `distribution/policies.json`):
+
+- `/usr/lib/firefox/defaults/pref/omamobile-autoconfig.js` — points Firefox
+  AutoConfig at `omamobile.cfg` with `general.config.obscure_value = 0` and
+  `general.config.sandbox_enabled = false` (required for `nsIStyleSheetService`).
+- `/usr/lib/firefox/omamobile.cfg` — registers a chrome-scoped `USER_SHEET`
+  setting `min-width: 0 !important;` on `#navigator-toolbox`, `#nav-bar`,
+  `#TabsToolbar`, `#urlbar-container`, and `#urlbar`, and sets mobile defaults
+  with `defaultPref()` (never `lockPref`, so any preference can be overridden
+  in `about:config`):
+  - low-memory tab unloading (`browser.tabs.unloadOnLowMemory = true`,
+    `browser.tabs.min_inactive_duration_before_unload = 60000`)
+  - no spare content process or new-tab preload
+    (`dom.ipc.processPrelaunch.enabled = false`,
+    `browser.newtab.preload = false`)
+  - no speculative DNS/link prefetch or predictor wakeups
+    (`network.dns.disablePrefetch = true`, `network.predictor.enabled = false`,
+    `network.prefetch-next = false`)
+  - 60 s sessionstore write interval (`browser.sessionstore.interval = 60000`)
+  - Wayland GTK kinetic touch scrolling
+    (`apz.gtk.kinetic_scroll.enabled = true`)
