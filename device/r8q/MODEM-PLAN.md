@@ -2668,3 +2668,13 @@ Notes: <free text>
   - **MCFG not fetched via TFTP:** `tqftpserv` only has `mcfg.tmp` (1 byte) and `server_check.txt`, no `so/549_7_0.mbn` or `mcfg_hw`/`mcfg_sw` files served.
 - **Conclusion:** the MCFG fetch hypothesis is refuted. The data path is broken at a deeper level than the MCFG fetch. The modem firmware is not consuming from the IP_HW0 event rings (ER4/ER5), and the start-network command times out, suggesting the modem is not responding to WDS requests on the data path.
 - **Next step:** compare the SDX55M MHI channel configuration with a working setup, or investigate why the modem is not servicing ER4/ER5. The Meizu 18X project (`meizu-m2172-mainline/modem-userspace`) shows the correct approach for the same SDX55M on SM8250, but the r8q modem is not responding to the data-path requests.
+
+### Investigation (`2026-12-13`, qrtr service announcement failure)
+
+- **Kernel log findings:**
+  - `mhi mhi0: Device already in SBL, queuing transition` at 17:49:47: the `sbl_quirks` flag (added in commit `6d11128f6` on 12-03) caused the modem to detect it was already in SBL during BHI firmware download and queue a manual SBL transition.
+  - `failed to announce new service` at 17:49:50: the modem tried to announce a new service to the qrtr name service, but the announcement failed.
+  - `failed while handling packet from 2:-2` (repeated): qrtr control port (port -2 = `QRTR_PORT_CTRL`) errors from node 2 (the modem). The control commands are failing with `ret < 0`.
+- **ER4/ER5 state:** `rp` still pinned at base (`0x1ffe8000` and `0x1ffd0000`), `wp` ahead. The modem is not consuming from the hardware data rings.
+- **Hypothesis:** the qrtr service announcement failure might be related to the data path. The modem might be trying to register the data path service (IP_HW0), and the announcement is failing, preventing the data path from coming up.
+- **Next step:** investigate why the qrtr service announcement is failing. Check if the data path service is properly registered and if the modem has the correct permissions to announce it. Compare with the 11-25 working run to see if the service announcement was successful then.
