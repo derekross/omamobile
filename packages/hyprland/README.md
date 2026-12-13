@@ -2,7 +2,7 @@
 # hyprland (Omamobile build)
 
 This is Omarchy's Hyprland 0.57.0-2 recipe (`hyprland` and `hyprpm`), built
-for aarch64 with three changes. Hyprland gave up on a refused DPMS commit after
+for aarch64 with four changes. Hyprland gave up on a refused DPMS commit after
 a single retry, and aquamarine refuses commits while a page flip is in
 flight. So when a client kept rendering, DPMS off was lost: Hyprland
 reported the screen off, but the CRTC never turned off. See
@@ -15,6 +15,7 @@ reported the screen off, but the CRTC never turned off. See
 | `0001-dpms-keep-retrying-a-refused-dpms-commit.patch` | The Omamobile change to `src/output/Monitor.cpp` |
 | `0002-render-hold-the-last-frame-across-a-rotation.patch` | The Omamobile change to `src/render/Renderer.cpp` and `src/render/OpenGL.cpp` (the rotation hold, below) |
 | `0003-session-lock-configure-the-lock-surface-on-a-turn.patch` | The Omamobile change to `src/protocols/SessionLock.cpp` and `SessionLock.hpp` (a turned monitor configures its lock surface, below) |
+| `0004-protocols-text-input-v3-version-2.patch` | The Omamobile change to `ProtocolManager.cpp`, `TextInputV3.{hpp,cpp}`, `InputMethodV2.{hpp,cpp}`, `TextInput.{hpp,cpp}` and `InputMethodRelay.{hpp,cpp}` (`zwp_text_input_v3` version 2, below) |
 
 ## What differs from Omarchy's `hyprland` 0.57.0-2
 
@@ -48,7 +49,23 @@ reported the screen off, but the CRTC never turned off. See
   no longer the one it was last told. A turn made while the display is off
   is applied by Hyprland at the next wake, and the lock surface is
   configured then. Hyprland's main branch had the same gap on 2026-11-13.
-- `pkgrel=3.4`: the higher of Omarchy's (0.57.0-2) and Arch Linux ARM's
+- `zwp_text_input_v3` version 2 (0004). Hyprland 0.57 advertised
+  `zwp_text_input_manager_v3` at version 1 only, so after a user dismissed
+  the on-screen keyboard while a text field kept focus, tapping that
+  already-focused Qt or GTK field again had no protocol path to ask the
+  compositor to re-show the keyboard. Hyprland now advertises version 2
+  whenever the generated `wayland-protocols` bindings expose the v2
+  requests (falling back cleanly to version 1 otherwise), validates
+  double-buffered `set_available_actions` requests (raising
+  `invalid_action` on `none`, duplicates, or malformed arrays), and relays
+  the immediate `show_input_panel` and `hide_input_panel` hints for the
+  focused, enabled text input: `show_input_panel` re-sends
+  `zwp_input_method_v2.activate` + state + `done` so Squeekboard or Tactus
+  pops back up, and `hide_input_panel` sends `deactivate` + `done` without
+  dropping text-input focus or enabled state. Consecutive `enable` +
+  `commit` on an already-enabled text input is also treated as a reset so
+  moving between fields inside one surface re-activates the input method.
+- `pkgrel=3.8`: the higher of Omarchy's (0.57.0-2) and Arch Linux ARM's
   (`extra/hyprland` 0.57.0-3, a rebuild for aquamarine 0.16.0 and
   hyprgraphics 0.6.0) release, plus `.1`, so it sorts above both; `.2` for
   the rotation hold, since 3.1 is published; `.3` for the half turn's
@@ -61,7 +78,8 @@ reported the screen off, but the CRTC never turned off. See
   (Pinning, below), not because of the version; `.5` for the lock surface
   (0003), since 3.4 is published; `.7` a rebuild, with no source change,
   against hyprgraphics 0.8.0 (`libhyprgraphics.so=7`, built 2026-12-06),
-  which replaced 0.7.0 in Arch Linux ARM: 3.5 needed so=6 (#1302).
+  which replaced 0.7.0 in Arch Linux ARM: 3.5 needed so=6 (#1302); `.8` for
+  `zwp_text_input_v3` version 2 (0004), since 3.7 is published.
 - `arch=(aarch64)` only.
 - `build()` runs the two cmake steps of `make release` itself:
   - with Arch's `-DCMAKE_SKIP_RPATH=ON` (Arch's PKGBUILD seds it into the
@@ -79,6 +97,14 @@ of hyprwm/Hyprland#16343. 0.57.0 includes that change
 Omarchy dropped the patch, so it is gone here too.
 
 ## Status
+
+**0.57.0-3.8: 3.7 with 0004 (`zwp_text_input_v3` version 2).** All seven
+patches apply with `--fuzz=0` to the pinned `0.57.0` tarball, the full
+`Hyprland` binary builds and links cleanly on aarch64 against
+`wayland-protocols` 1.50, `aquamarine` 0.16.0 and `hyprgraphics` 0.8.0
+with zero warnings in the touched files, and `packages/hyprland/test/all`
+exercises the PKGBUILD pins, patch shape and a C++20 state-machine unit
+test. Not run on a phone yet.
 
 **0.57.0-3.7: 3.5 rebuilt against hyprgraphics 0.8.0 (2026-12-07), no
 source change.** Built in an Arch Linux ARM container (qemu aarch64) on a

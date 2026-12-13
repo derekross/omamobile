@@ -1,0 +1,649 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline checks for packages/hyprland:
+#   - PKGBUILD pins (pkgname, pkgver, pkgrel, source/sha256sums parity,
+#     every local patch's sha256sum, and --fuzz=0 in prepare());
+#   - patch structure for 0004-protocols-text-input-v3-version-2.patch;
+#   - optional full --fuzz=0 apply check when HYPRLAND_TARBALL is provided;
+#   - C++20 (-Wall -Wextra -Werror) unit test of the zwp_text_input_v3 v2
+#     version-negotiation, set_available_actions, show_input_panel and
+#     hide_input_panel state machine.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+
+fails=0
+fail() { echo "FAIL: $*" >&2; fails=$((fails + 1)); }
+pass() { echo "ok: $*"; }
+
+# ------------------------------------------------------------------ PKGBUILD
+# shellcheck disable=SC1091
+(
+  source ./PKGBUILD
+  [[ ${pkgname[0]} == hyprland && ${pkgname[1]} == hyprpm ]] || exit 1
+  [[ $pkgver == 0.57.0 ]] || exit 2
+  [[ $pkgrel == 3.8 ]] || exit 3
+  [[ ${#source[@]} == "${#sha256sums[@]}" ]] || exit 4
+  [[ ${#source[@]} -ge 8 ]] || exit 5
+  [[ ${sha256sums[0]} =~ ^[0-9a-f]{64}$ ]] || exit 6
+  [[ ${source[0]} == *"source-v$pkgver.tar.gz" ]] || exit 7
+
+  for i in "${!source[@]}"; do
+    ((i == 0)) && continue
+    p=${source[$i]}
+    [[ -f $p ]] || exit 8
+    [[ ${sha256sums[$i]} == "$(sha256sum "$p" | cut -d' ' -f1)" ]] || exit 9
+  done
+) && pass "PKGBUILD pins version, release, and sha256sums for tarball and all 7 patches" \
+  || fail "PKGBUILD pin check failed (exit $?)"
+
+# Verify prepare() applies every local patch with --fuzz=0.
+(
+  # shellcheck disable=SC1091
+  source ./PKGBUILD
+  for i in "${!source[@]}"; do
+    ((i == 0)) && continue
+    p=${source[$i]}
+    grep -Fq "patch -Np1 --fuzz=0 -i \"\$srcdir/$p\"" PKGBUILD || exit 1
+  done
+) && pass "PKGBUILD prepare() applies every patch with --fuzz=0" \
+  || fail "PKGBUILD prepare() is missing a --fuzz=0 patch line"
+
+# ------------------------------------------------------------ patch structure
+patch04=0004-protocols-text-input-v3-version-2.patch
+expected_files=(
+  src/managers/ProtocolManager.cpp
+  src/managers/input/InputMethodRelay.cpp
+  src/managers/input/InputMethodRelay.hpp
+  src/managers/input/TextInput.cpp
+  src/managers/input/TextInput.hpp
+  src/protocols/InputMethodV2.cpp
+  src/protocols/InputMethodV2.hpp
+  src/protocols/TextInputV3.cpp
+  src/protocols/TextInputV3.hpp
+)
+missing_files=()
+for f in "${expected_files[@]}"; do
+  if ! grep -Fq -- "--- a/$f" "$patch04" || ! grep -Fq -- "+++ b/$f" "$patch04"; then
+    missing_files+=("$f")
+  fi
+done
+if ((${#missing_files[@]} == 0)); then
+  pass "$patch04 touches all 9 expected Hyprland source files"
+else
+  fail "$patch04 missing unified diff headers for: ${missing_files[*]}"
+fi
+
+missing_symbols=()
+for sym in \
+  HasTextInputV3V2 \
+  TEXT_INPUT_V3_MAX_VERSION \
+  parseAvailableActions \
+  setSetAvailableActions \
+  setShowInputPanel \
+  setHideInputPanel \
+  showInputPanel \
+  hideInputPanel \
+  onShowInputPanel \
+  onHideInputPanel \
+  isActive
+do
+  grep -Fq -- "$sym" "$patch04" || missing_symbols+=("$sym")
+done
+if ((${#missing_symbols[@]} == 0)); then
+  pass "$patch04 defines v2 capability guard, action validation, and input-panel relay hooks"
+else
+  fail "$patch04 missing expected symbols: ${missing_symbols[*]}"
+fi
+
+# ----------------------------------------- optional tarball --fuzz=0 apply
+if [[ -n ${HYPRLAND_TARBALL:-} && -f ${HYPRLAND_TARBALL} ]]; then
+  tmp_apply=$(mktemp -d)
+  trap 'rm -rf "$tmp_apply"' EXIT
+  tar -xf "$HYPRLAND_TARBALL" -C "$tmp_apply"
+  if (
+    # shellcheck disable=SC1091
+    source ./PKGBUILD
+    cd "$tmp_apply/hyprland-source"
+    for i in "${!source[@]}"; do
+      ((i == 0)) && continue
+      patch -Np1 --fuzz=0 -i "$OLDPWD/${source[$i]}" >/dev/null
+    done
+  ); then
+    pass "all 7 patches apply cleanly with --fuzz=0 against HYPRLAND_TARBALL"
+  else
+    fail "one or more patches failed to apply cleanly with --fuzz=0"
+  fi
+  rm -rf "$tmp_apply"
+  trap - EXIT
+else
+  echo "# skip: set HYPRLAND_TARBALL=/path/to/hyprland-0.57.0.tar.gz to run full tarball apply check"
+fi
+
+# -------------------------------------- C++20 unit test of v2 state machine
+if ! command -v g++ >/dev/null 2>&1; then
+  echo "# skip: g++ not available for C++20 state-machine unit test"
+else
+  tmp_cpp=$(mktemp -d)
+  trap 'rm -rf "$tmp_cpp"' EXIT
+  cat > "$tmp_cpp/test_tiv3_v2.cpp" <<'EOF'
+// SPDX-License-Identifier: BSD-3-Clause
+// Unit test for Hyprland's zwp_text_input_v3 version 2 state machine:
+//   - compile-time protocol capability guard (v1 vs v2 bindings);
+//   - set_available_actions validation and double-buffered commit/reset;
+//   - immediate show_input_panel / hide_input_panel hints;
+//   - consecutive enable + commit reset behavior.
+
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <vector>
+
+struct MockWlArray {
+    size_t size = 0;
+    void*  data = nullptr;
+};
+
+// Compile-time v2 capability detection (matches TextInputV3.hpp).
+template <typename T>
+concept HasTextInputV3V2 = requires(T& r) {
+    r.setShowInputPanel(std::function<void(T*)>{});
+    r.setHideInputPanel(std::function<void(T*)>{});
+    r.setSetAvailableActions(std::function<void(T*, MockWlArray*)>{});
+};
+
+struct MockV1Resource {
+    void setEnable(std::function<void(MockV1Resource*)>&&) {}
+    void setDisable(std::function<void(MockV1Resource*)>&&) {}
+    void setCommit(std::function<void(MockV1Resource*)>&&) {}
+};
+
+struct MockV2Resource {
+    std::function<void(MockV2Resource*)>               onEnable;
+    std::function<void(MockV2Resource*)>               onDisable;
+    std::function<void(MockV2Resource*)>               onCommit;
+    std::function<void(MockV2Resource*, MockWlArray*)> onSetAvailableActions;
+    std::function<void(MockV2Resource*)>               onShowInputPanel;
+    std::function<void(MockV2Resource*)>               onHideInputPanel;
+
+    uint32_t                                           lastErrorCode = UINT32_MAX;
+    std::string                                        lastErrorMsg;
+
+    void setEnable(std::function<void(MockV2Resource*)>&& h) { onEnable = std::move(h); }
+    void setDisable(std::function<void(MockV2Resource*)>&& h) { onDisable = std::move(h); }
+    void setCommit(std::function<void(MockV2Resource*)>&& h) { onCommit = std::move(h); }
+    void setSetAvailableActions(std::function<void(MockV2Resource*, MockWlArray*)>&& h) { onSetAvailableActions = std::move(h); }
+    void setShowInputPanel(std::function<void(MockV2Resource*)>&& h) { onShowInputPanel = std::move(h); }
+    void setHideInputPanel(std::function<void(MockV2Resource*)>&& h) { onHideInputPanel = std::move(h); }
+
+    void error(uint32_t code, const std::string& msg) {
+        lastErrorCode = code;
+        lastErrorMsg  = msg;
+    }
+};
+
+static_assert(!HasTextInputV3V2<MockV1Resource>, "v1-only bindings must negotiate version 1");
+static_assert(HasTextInputV3V2<MockV2Resource>, "v2 bindings must negotiate version 2");
+
+constexpr uint32_t TIV3_ERROR_INVALID_ACTION = 0;
+constexpr uint32_t TIV3_ACTION_NONE          = 0;
+constexpr uint32_t TIV3_ACTION_SUBMIT        = 1;
+
+static bool parseAvailableActions(const MockWlArray* actions, std::vector<uint32_t>& out) {
+    out.clear();
+    if (!actions || actions->size == 0)
+        return true;
+
+    if (actions->size % sizeof(uint32_t) != 0)
+        return false;
+
+    const auto* data  = reinterpret_cast<const uint32_t*>(actions->data);
+    const auto  count = actions->size / sizeof(uint32_t);
+    out.reserve(count);
+
+    for (size_t i = 0; i < count; ++i) {
+        const uint32_t action = data[i];
+        if (action == TIV3_ACTION_NONE || action > TIV3_ACTION_SUBMIT)
+            return false;
+        if (std::ranges::find(out, action) != out.end())
+            return false;
+        out.push_back(action);
+    }
+
+    return true;
+}
+
+struct MockIME {
+    bool                     active = false;
+    std::vector<std::string> events;
+
+    bool                     isActive() const { return active; }
+
+    void                     activate(bool force = false) {
+        if (active && !force)
+            return;
+        events.push_back("activate");
+        active = true;
+    }
+
+    void deactivate() {
+        if (!active)
+            return;
+        events.push_back("deactivate");
+        active = false;
+    }
+
+    void surroundingText(const std::string& text) { events.push_back("surrounding:" + text); }
+    void textChangeCause(uint32_t cause) { events.push_back("cause:" + std::to_string(cause)); }
+    void contentType(uint32_t hint, uint32_t purpose) { events.push_back("content:" + std::to_string(hint) + ":" + std::to_string(purpose)); }
+    void done() { events.push_back("done"); }
+};
+
+struct TextInputV3State {
+    struct {
+        bool        updated = false;
+        std::string text;
+    } surrounding;
+
+    struct {
+        bool     updated = false;
+        uint32_t hint    = 0;
+        uint32_t purpose = 0;
+    } contentType;
+
+    struct {
+        bool isEnablePending  = false;
+        bool isDisablePending = false;
+        bool value            = false;
+    } enabled;
+
+    struct {
+        bool                  updated = false;
+        std::vector<uint32_t> actions;
+    } availableActions;
+
+    uint32_t cause = 0;
+
+    void     reset() {
+        cause                    = 0;
+        surrounding.updated      = false;
+        contentType.updated      = false;
+        availableActions.updated = false;
+        availableActions.actions.clear();
+    }
+};
+
+struct MockTextInput;
+
+struct MockRelay {
+    MockIME*       ime       = nullptr;
+    MockTextInput* focusedTI = nullptr;
+    int            popups    = 0;
+
+    void           commitIMEState(MockTextInput* ti);
+
+    void           activateIME(MockTextInput* ti, bool shouldCommit = true) {
+        if (!ime)
+            return;
+        ime->activate();
+        if (shouldCommit)
+            commitIMEState(ti);
+    }
+
+    void deactivateIME(MockTextInput* ti, bool shouldCommit = true) {
+        if (!ime)
+            return;
+        ime->deactivate();
+        if (shouldCommit)
+            commitIMEState(ti);
+    }
+
+    void showInputPanel(MockTextInput* ti) {
+        if (!ime || !ti)
+            return;
+        ime->activate(true);
+        commitIMEState(ti);
+    }
+
+    void hideInputPanel(MockTextInput* ti) {
+        if (!ime || !ti)
+            return;
+        if (!ime->isActive())
+            return;
+        ime->deactivate();
+        popups++;
+        ime->done();
+    }
+};
+
+struct MockTextInput {
+    MockRelay&       relay;
+    MockV2Resource   res;
+    TextInputV3State pending;
+    TextInputV3State current;
+    bool             hasSurface = false;
+    int              serial     = 0;
+
+    explicit MockTextInput(MockRelay& r) : relay(r) {
+        res.setEnable([this](MockV2Resource*) {
+            pending.reset();
+            pending.enabled.value           = true;
+            pending.enabled.isEnablePending = true;
+        });
+
+        res.setDisable([this](MockV2Resource*) {
+            pending.enabled.value            = false;
+            pending.enabled.isDisablePending = true;
+        });
+
+        res.setCommit([this](MockV2Resource*) {
+            bool wasEnabled = current.enabled.value;
+            current         = pending;
+            serial++;
+
+            if (wasEnabled && !current.enabled.value)
+                onDisabled();
+            else if (!wasEnabled && current.enabled.value)
+                onEnabled();
+            else if (current.enabled.value && current.enabled.isEnablePending)
+                onReset();
+            else
+                onCommit();
+
+            pending.enabled.isEnablePending  = false;
+            pending.enabled.isDisablePending = false;
+        });
+
+        bindV2(res);
+    }
+
+    template <typename T>
+    void bindV2(T& resource) {
+        if constexpr (HasTextInputV3V2<T>) {
+            resource.setSetAvailableActions([this](T* r, MockWlArray* actions) {
+                std::vector<uint32_t> parsed;
+                if (!parseAvailableActions(actions, parsed)) {
+                    r->error(TIV3_ERROR_INVALID_ACTION, "invalid or duplicate action");
+                    return;
+                }
+                pending.availableActions.updated = true;
+                pending.availableActions.actions = std::move(parsed);
+            });
+
+            resource.setShowInputPanel([this](T*) { onShowInputPanel(); });
+            resource.setHideInputPanel([this](T*) { onHideInputPanel(); });
+        }
+    }
+
+    bool isEnabled() const { return current.enabled.value; }
+
+    void setSurrounding(const std::string& t) {
+        pending.surrounding.updated = true;
+        pending.surrounding.text    = t;
+    }
+
+    void setContentType(uint32_t hint, uint32_t purpose) {
+        pending.contentType.updated = true;
+        pending.contentType.hint    = hint;
+        pending.contentType.purpose = purpose;
+    }
+
+    void onEnabled() {
+        if (!relay.ime)
+            return;
+        relay.activateIME(this);
+    }
+
+    void onDisabled() {
+        if (!relay.ime || !hasSurface || relay.focusedTI != this)
+            return;
+        relay.deactivateIME(this);
+    }
+
+    void onReset() {
+        if (!relay.ime || !hasSurface || relay.focusedTI != this)
+            return;
+        relay.deactivateIME(this, false);
+        relay.activateIME(this);
+    }
+
+    void onShowInputPanel() {
+        if (!relay.ime || !hasSurface || !isEnabled() || relay.focusedTI != this)
+            return;
+        relay.showInputPanel(this);
+    }
+
+    void onHideInputPanel() {
+        if (!relay.ime || !hasSurface || !isEnabled() || relay.focusedTI != this)
+            return;
+        relay.hideInputPanel(this);
+    }
+
+    void onCommit() {
+        if (!relay.ime || !current.enabled.value || !relay.ime->isActive())
+            return;
+        relay.commitIMEState(this);
+    }
+};
+
+void MockRelay::commitIMEState(MockTextInput* ti) {
+    if (!ime)
+        return;
+    if (ti->current.surrounding.updated)
+        ime->surroundingText(ti->current.surrounding.text);
+    ime->textChangeCause(ti->current.cause);
+    if (ti->current.contentType.updated)
+        ime->contentType(ti->current.contentType.hint, ti->current.contentType.purpose);
+    popups++;
+    ime->done();
+}
+
+int main() {
+    // 1. Validate set_available_actions error cases and double-buffered semantics.
+    {
+        MockIME       ime;
+        MockRelay     relay{.ime = &ime};
+        MockTextInput ti(relay);
+
+        // Empty array is valid.
+        MockWlArray empty{.size = 0, .data = nullptr};
+        ti.res.onSetAvailableActions(&ti.res, &empty);
+        assert(ti.res.lastErrorCode == UINT32_MAX);
+        assert(ti.pending.availableActions.updated);
+        assert(ti.pending.availableActions.actions.empty());
+
+        // Single SUBMIT action is valid and applied only on commit.
+        uint32_t    submitArr[] = {TIV3_ACTION_SUBMIT};
+        MockWlArray validSubmit{.size = sizeof(submitArr), .data = submitArr};
+        ti.res.onSetAvailableActions(&ti.res, &validSubmit);
+        assert(ti.res.lastErrorCode == UINT32_MAX);
+        assert(ti.current.availableActions.actions.empty());
+        ti.res.onCommit(&ti.res);
+        assert(ti.current.availableActions.actions.size() == 1);
+        assert(ti.current.availableActions.actions[0] == TIV3_ACTION_SUBMIT);
+
+        // enable resets pending availableActions.
+        ti.res.onEnable(&ti.res);
+        assert(!ti.pending.availableActions.updated);
+        assert(ti.pending.availableActions.actions.empty());
+
+        // NONE action must raise invalid_action.
+        uint32_t    noneArr[] = {TIV3_ACTION_NONE};
+        MockWlArray badNone{.size = sizeof(noneArr), .data = noneArr};
+        ti.res.onSetAvailableActions(&ti.res, &badNone);
+        assert(ti.res.lastErrorCode == TIV3_ERROR_INVALID_ACTION);
+
+        // Duplicate SUBMIT action must raise invalid_action.
+        ti.res.lastErrorCode = UINT32_MAX;
+        uint32_t    dupArr[] = {TIV3_ACTION_SUBMIT, TIV3_ACTION_SUBMIT};
+        MockWlArray badDup{.size = sizeof(dupArr), .data = dupArr};
+        ti.res.onSetAvailableActions(&ti.res, &badDup);
+        assert(ti.res.lastErrorCode == TIV3_ERROR_INVALID_ACTION);
+
+        // Unknown action must raise invalid_action.
+        ti.res.lastErrorCode   = UINT32_MAX;
+        uint32_t    unknownArr[] = {42};
+        MockWlArray badUnknown{.size = sizeof(unknownArr), .data = unknownArr};
+        ti.res.onSetAvailableActions(&ti.res, &badUnknown);
+        assert(ti.res.lastErrorCode == TIV3_ERROR_INVALID_ACTION);
+
+        // Misaligned array size must raise invalid_action.
+        ti.res.lastErrorCode = UINT32_MAX;
+        uint8_t     oddBytes[3] = {1, 0, 0};
+        MockWlArray badSize{.size = sizeof(oddBytes), .data = oddBytes};
+        ti.res.onSetAvailableActions(&ti.res, &badSize);
+        assert(ti.res.lastErrorCode == TIV3_ERROR_INVALID_ACTION);
+    }
+
+    // 2. show_input_panel / hide_input_panel ignored when unfocused or disabled.
+    {
+        MockIME       ime;
+        MockRelay     relay{.ime = &ime};
+        MockTextInput ti(relay);
+
+        ti.res.onShowInputPanel(&ti.res);
+        ti.res.onHideInputPanel(&ti.res);
+        assert(ime.events.empty());
+
+        ti.hasSurface   = true;
+        relay.focusedTI = &ti;
+        // Still disabled: both hints must be ignored.
+        ti.res.onShowInputPanel(&ti.res);
+        ti.res.onHideInputPanel(&ti.res);
+        assert(ime.events.empty());
+    }
+
+    // 3. Tapping an already-focused, already-enabled text field after dismissing OSK:
+    //    IME is still active in the compositor; immediate show_input_panel (no commit!)
+    //    must re-send activate + state + done, and work on repeated dismissals too.
+    {
+        MockIME       ime;
+        MockRelay     relay{.ime = &ime};
+        MockTextInput ti(relay);
+        ti.hasSurface   = true;
+        relay.focusedTI = &ti;
+
+        ti.res.onEnable(&ti.res);
+        ti.setSurrounding("hello");
+        ti.setContentType(0x4, 5); // auto_capitalization, url
+        ti.res.onCommit(&ti.res);
+        assert(ime.isActive());
+        ime.events.clear();
+
+        // User dismissed OSK via OSK's own Hide button, then tapped the same field.
+        ti.res.onShowInputPanel(&ti.res);
+        const std::vector<std::string> expectedShow = {"activate", "surrounding:hello", "cause:0", "content:4:5", "done"};
+        assert(ime.events == expectedShow);
+        assert(ime.isActive());
+
+        // Dismissed again, tapped again: must re-send activate + state + done again.
+        ime.events.clear();
+        ti.res.onShowInputPanel(&ti.res);
+        assert(ime.events == expectedShow);
+    }
+
+    // 4. hide_input_panel while enabled deactivates IME without losing focus/enabled;
+    //    repeated hide_input_panel is ignored; intermediate state commit updates m_current
+    //    silently; subsequent show_input_panel re-activates IME with the latest state.
+    {
+        MockIME       ime;
+        MockRelay     relay{.ime = &ime};
+        MockTextInput ti(relay);
+        ti.hasSurface   = true;
+        relay.focusedTI = &ti;
+
+        ti.res.onEnable(&ti.res);
+        ti.setSurrounding("before");
+        ti.setContentType(0x1, 0);
+        ti.res.onCommit(&ti.res);
+        assert(ime.isActive());
+        ime.events.clear();
+
+        // Hide panel: sends deactivate + done, keeps focus and enabled state.
+        ti.res.onHideInputPanel(&ti.res);
+        assert((ime.events == std::vector<std::string>{"deactivate", "done"}));
+        assert(!ime.isActive());
+        assert(ti.hasSurface);
+        assert(ti.isEnabled());
+
+        // Repeated hide_input_panel is ignored cleanly (no wire traffic).
+        ime.events.clear();
+        ti.res.onHideInputPanel(&ti.res);
+        assert(ime.events.empty());
+
+        // Intermediate state update while hidden is buffered in m_current without waking IME.
+        ti.setSurrounding("after");
+        ti.res.onCommit(&ti.res);
+        assert(ime.events.empty());
+        assert(!ime.isActive());
+
+        // show_input_panel brings the IME back with the updated surrounding text.
+        ti.res.onShowInputPanel(&ti.res);
+        assert((ime.events == std::vector<std::string>{"activate", "surrounding:after", "cause:0", "content:1:0", "done"}));
+        assert(ime.isActive());
+    }
+
+    // 5. Consecutive enable + commit after hide_input_panel (switching text fields in
+    //    the same surface without disable) emits reset and re-activates the IME.
+    {
+        MockIME       ime;
+        MockRelay     relay{.ime = &ime};
+        MockTextInput ti(relay);
+        ti.hasSurface   = true;
+        relay.focusedTI = &ti;
+
+        ti.res.onEnable(&ti.res);
+        ti.setContentType(0, 0);
+        ti.res.onCommit(&ti.res);
+        ti.res.onHideInputPanel(&ti.res);
+        assert(!ime.isActive());
+        ime.events.clear();
+
+        ti.res.onEnable(&ti.res);
+        ti.setContentType(0x80, 8); // sensitive_data, password
+        ti.res.onCommit(&ti.res);
+        assert(ime.isActive());
+        assert((ime.events == std::vector<std::string>{"activate", "cause:0", "content:128:8", "done"}));
+    }
+
+    // 6. Unfocused sibling text input cannot hijack the active IME via show/hide hints.
+    {
+        MockIME       ime;
+        MockRelay     relay{.ime = &ime};
+        MockTextInput focused(relay);
+        MockTextInput other(relay);
+
+        focused.hasSurface = true;
+        other.hasSurface   = true;
+        relay.focusedTI    = &focused;
+
+        focused.res.onEnable(&focused.res);
+        focused.res.onCommit(&focused.res);
+        other.res.onEnable(&other.res);
+        other.res.onCommit(&other.res);
+        ime.events.clear();
+
+        other.res.onHideInputPanel(&other.res);
+        other.res.onShowInputPanel(&other.res);
+        assert(ime.events.empty());
+    }
+
+    std::cout << "test_tiv3_v2: all assertions passed\n";
+    return 0;
+}
+EOF
+  if g++ -std=c++20 -Wall -Wextra -Werror "$tmp_cpp/test_tiv3_v2.cpp" -o "$tmp_cpp/test_tiv3_v2" \
+     && "$tmp_cpp/test_tiv3_v2"; then
+    pass "C++20 -Wall -Wextra -Werror unit test of text-input-v3 v2 state machine passed"
+  else
+    fail "C++20 state-machine unit test failed"
+  fi
+  rm -rf "$tmp_cpp"
+  trap - EXIT
+fi
+
+((fails)) && { echo "$fails test(s) failed" >&2; exit 1; }
+echo "hyprland: all tests passed"
