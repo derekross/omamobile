@@ -24,6 +24,8 @@ install -Dm644 systemd/omamobile-modules-cleanup.service "$u/omamobile-modules-c
 install -Dm644 systemd/omamobile-modules-cleanup.timer "$u/omamobile-modules-cleanup.timer"
 install -Dm644 systemd/linux-modules-cleanup.service.d/10-omamobile.conf \
   "$u/linux-modules-cleanup.service.d/10-omamobile.conf"
+install -Dm644 systemd/archlinux-keyring-wkd-sync.timer.d/10-omamobile.conf \
+  "$u/archlinux-keyring-wkd-sync.timer.d/10-omamobile.conf"
 install -d "$u/timers.target.wants"
 ln -sfn ../omamobile-modules-cleanup.timer "$u/timers.target.wants/omamobile-modules-cleanup.timer"
 install -Dm644 systemd/omamobile-power-profile.service "$u/omamobile-power-profile.service"
