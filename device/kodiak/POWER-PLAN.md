@@ -49,7 +49,7 @@ Path abbreviations:
 
 ## 2. Design and options
 
-1. **Keep USB-C / Type-C (`tcpci_*`, `max77779-*`) isolated from rescue until dead-man-guarded:** USB NCM (`a210000.dwc3`) is the sole link during tethered RAM bring-up (`BRINGUP-NOTES.md` explicitly excludes `tcpci_*` and `max77779-*` in rescue). Bring up `spmi-google-malibu` + `max77779` PMIC/FG/charger read-only first, then `tcpci_maxim_spmi` behind a detached USB dead-man timer (`tools/usbc-deadman` or `systemd-run --on-active=90`).
+1. **Keep USB-C / Type-C (`tcpci_*`, `max77779-*`) isolated from rescue until dead-man-guarded:** USB NCM (`a210000.dwc3`) is the sole link during tethered RAM bring-up (`BRINGUP-NOTES.md` explicitly excludes `tcpci_*` and `max77779-*` in rescue). Bring up `spmi-google-malibu` + `max77779` PMIC/FG/charger read-only first, then `tcpci_maxim_spmi` behind a detached USB dead-man timer (`systemd-run --unit=x-deadman --on-active=90 <undo>`; `tools/usbc-deadman` only knows the Pixel 7 Pro's MAX77759 and refuses on kodiak).
 2. **Reconcile `max77779` SPMI compatible strings:** Local staging branch `malibu-tier5-peripherals` keeps `maxim,max77779-{pmic,charger,fg}-spmi` disabled in `malibu-kodiak.dts` alongside YAML bindings so mainline `max77779*` drivers can add SPMI `of_match_table` entries without breaking I2C boards.
 3. **Classify idle thermal zones explicitly:** Thermal monitors on Malibu must treat `-ENODATA` on powered-off subsystem zones (`GPU`, `TPU`, `AUR`, `ISPFE`, `ISPBE`, `AOSS`) as idle telemetry rather than sensor faults, while preserving strict alerting on active SoC/PMIC zones (`DSU`, `CME`, thermistors).
 4. **Fail closed on `[deep]` sleep:** Any suspend or power-drain gate must refuse to suspend when `/sys/power/mem_sleep` defaults to `[deep]` instead of `[s2idle]` (note `device/kodiak/device.conf` `VENDOR_CMDLINE` will need `mem_sleep_default=s2idle` before any suspend run), and keep modem sleep gated off until modem wakeup is proven.
@@ -107,10 +107,10 @@ Ask the human before any flash, reboot, or suspend run (`AGENTS.md` §1). Hardwa
 
 ### Gate P3 — `tcpci_maxim_spmi` & `max77779` charger under USB dead-man switch
 
-- **Commands:** Follow the shared two-stage ladder in [`USB-C-PLAN.md`](USB-C-PLAN.md) (Gates U3 and U4): enable `charger@3` at a 500 mA USB2 limit first (Gate U3), then wrap `tcpc@4` (`max77759tcpc-spmi@4`) under `tools/usbc-deadman --confirm 90` with the hardware watchdog armed (Gate U4), test USB cable replug, and confirm over a fresh SSH session (`tools/phone-ssh --fresh`) before stopping the dead-man timer.
+- **Commands:** Follow the shared two-stage ladder in [`USB-C-PLAN.md`](USB-C-PLAN.md) (Gates U3 and U4): enable `charger@3` at a 500 mA USB2 limit first (Gate U3), then wrap `tcpc@4` (`max77759tcpc-spmi@4`) under the generic dead-man form (`systemd-run --unit=x-deadman --on-active=90 sh -c 'echo "blacklist tcpci_maxim_spmi" > /etc/modprobe.d/x-deadman.conf; systemctl reboot'`, which blacklists the TCPC driver and reboots into Slot B without the overlay) with the hardware watchdog armed (Gate U4), test USB cable replug, confirm over a fresh SSH login (`tools/phone-ssh --fresh`), then stop the timer (`systemctl stop x-deadman.timer`).
 - **Expect/Pass:** `/sys/class/typec/port0` reports sink/device role cleanly; charging current (500 mA initial limit) and USB gadget NCM survive cable replug.
-- **Stop if:** Fresh SSH login fails (let `tools/usbc-deadman` revert and/or watchdog reset).
-- **Rollback:** Automatic `tools/usbc-deadman` undo / reboot without overlay.
+- **Stop if:** Fresh SSH login fails (let the `x-deadman` timer reboot into Slot B without the overlay, and/or the watchdog reset).
+- **Rollback:** The `x-deadman` timer's reboot into Slot B without the overlay, then the hardware watchdog reset if even that fails. Not run on kodiak yet `[U]`.
 - **Risk:** Medium-high (can sever USB SSH link).
 
 ### Gate P4 — Enforce `[s2idle]` & measure cable-out idle/suspend drain
