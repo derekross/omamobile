@@ -5,10 +5,10 @@ Status (2026-12-05): **Read-only Stock D1 `spmi@ebf1000` (`7` MAX77779 child ent
 
 Goal, in order of value:
 
-1. **Preserve live USB NCM SSH (`172.16.42.1`) across all bring-up steps**: never enable `tcpci_maxim_spmi` (`max77759tcpc-spmi@4`) or role-switch changes without a `tools/usbc-deadman` rollback and watchdog guard, because TCPC port reset drops USB2 until attach negotiation succeeds.
+1. **Preserve live USB NCM SSH (`172.16.42.1`) across all bring-up steps**: never enable `tcpci_maxim_spmi` (`max77759tcpc-spmi@4`) or role-switch changes without a dead-man rollback (`systemd-run --unit=x-deadman --on-active=90 <undo>`) and watchdog guard, because TCPC port reset drops USB2 until attach negotiation succeeds.
 2. **Read-only battery & PMIC telemetry (`spmi_cpm` + `max77779-pmic-spmi` + `max77779-fg-spmi`)**: expose `/sys/class/power_supply/*` (`current_now`, `voltage_now`, `charge_now`) safely without touching USB data switches or charging limits.
 3. **Safe charging with thermal backstop (`max77779-charger-spmi`)**: bring up charging at conservative `default_ilim_ua` (500 mA USB2 limit) and JEITA/CPM thermal protection (`malibu_cpm_thermal`).
-4. **Type-C role switching, replug recovery, and DP Alt-Mode (`tcpci_maxim_spmi` + `dwc3-google-malibu`)**: validate clean unplug/replug recovery under `tools/usbc-deadman` before enabling PD, host/OTG mode, or DisplayPort Alt-Mode (`dwc_dptx`).
+4. **Type-C role switching, replug recovery, and DP Alt-Mode (`tcpci_maxim_spmi` + `dwc3-google-malibu`)**: validate clean unplug/replug recovery under the `x-deadman` timer before enabling PD, host/OTG mode, or DisplayPort Alt-Mode (`dwc_dptx`).
 
 Path abbreviations:
 
@@ -51,8 +51,8 @@ Path abbreviations:
    - Like `cheetah`'s `USB-C-PLAN.md` §2 (`B3` before `B4`), bringing up `spmi_cpm`, `max77779-pmic-spmi`, `max77779-fg-spmi`, and `max77779-charger-spmi` first reads battery telemetry and enforces safe input current limits without touching the USB2 data switch or risking an SSH drop (`[I]`).
 2. **Use `maxim,max77779-*-spmi` drivers consolidated with `tegu`'s I2C code (`derekross/linux-omamobile#357`):**
    - Splitting `max77779`, `max77779_charger`, and `max77779_battery` into shared core + I2C + SPMI (`devm_regmap_init_spmi_ext()`) avoids duplicating register logic between `tegu` (`MAX77779` on I2C) and `kodiak`/`grizzly` (`MAX77779` on SPMI), keeping `tegu`'s I2C path untouched (`cheetah` uses `MAX77759`, not `MAX77779`) (`CONTRIBUTING.md` §6.2) (`[V]`).
-3. **Keep `tcpc` sink-only (`pd-disable`, `sink`, `device`) behind `tools/usbc-deadman` for first TCPC probe:**
-   - Do not enable USB PD, host (`otg`) VBUS sourcing, or `dp-encoder` until basic `tcpci_maxim_spmi` attach/detach and USB NCM replug recovery pass under `tools/usbc-deadman` + hardware watchdog (`[V]`/`[I]`).
+3. **Keep `tcpc` sink-only (`pd-disable`, `sink`, `device`) behind the `x-deadman` timer for first TCPC probe:**
+   - Do not enable USB PD, host (`otg`) VBUS sourcing, or `dp-encoder` until basic `tcpci_maxim_spmi` attach/detach and USB NCM replug recovery pass under the `x-deadman` timer + hardware watchdog (`[V]`/`[I]`).
 4. **Reuse upstream `phy-ti-tusb2e11` for eUSB2 repeater (`repeater@3e`):**
    - `dwc3-google-malibu.c` (`L/malibu/upstream-tier2-usb2`) uses `devm_phy_get("repeater")` with `drivers/phy/phy-ti-tusb2e11.c` (Malibu DT match published in [`derekross/linux-omamobile#358`](https://github.com/derekross/linux-omamobile/pull/358), draft) rather than carrying a duplicate misc driver (`[V]`).
 
@@ -72,13 +72,13 @@ Path abbreviations:
 | `malibu/upstream-tier2-usb2` (local staging branch, not yet published on GitHub) | Malibu USB2, SPMI, LSIOE pinctrl, TUSB2E11, and MAX77779 TCPC | `spmi-google-malibu.c`, `pinctrl-google-malibu-lsioe.c`, `phy-google-usb.c`, `dwc3-google-malibu.c`, `tcpci_maxim_spmi.c`, `malibu-usb2.dtsi` (`status = "disabled"`) |
 | `malibu-tier8-defconfig-hardening` (local staging branch, not yet published on GitHub) | Full `defconfig` + `=m`/`=y` + `CONFIG_PM=n` hardening | All USB2/SPMI/MAX77779 targets compile `W=1 KCFLAGS="-Werror"` clean (`0` errors/warnings) |
 
-Not built yet on `linux-omamobile` / `omamobile`: `kodiak`-specific battery step-charging / `batt-id-kohm` DT nodes, `kodiak` USB-C `usbc-deadman` bring-up overlays, and DP Alt-Mode / external OTG boost support.
+Not built yet on `linux-omamobile` / `omamobile`: `kodiak`-specific battery step-charging / `batt-id-kohm` DT nodes, `kodiak` USB-C bring-up overlays, and DP Alt-Mode / external OTG boost support.
 
 ---
 
 ## 4. Risks
 
-- **Loss of USB NCM SSH (`172.16.42.1`) on TCPC probe or replug:** `max77759tcpc-spmi@4` can open the USB2 data switch or drop VBUS valid during port reset, stranding a headless phone without SSH. Always blacklist `tcpci_maxim_spmi` during bring-up and wrap every TCPC test in `tools/usbc-deadman` + hardware watchdog (`CONTRIBUTING.md` §3.4, `device/cheetah/USB-C-PLAN.md`).
+- **Loss of USB NCM SSH (`172.16.42.1`) on TCPC probe or replug:** `max77759tcpc-spmi@4` can open the USB2 data switch or drop VBUS valid during port reset, stranding a headless phone without SSH. Always blacklist `tcpci_maxim_spmi` during bring-up and wrap every TCPC test in the generic dead-man form (`systemd-run --unit=x-deadman --on-active=90 <undo>`) + hardware watchdog (`CONTRIBUTING.md` §3.4). `tools/usbc-deadman` is the Pixel 7 Pro's (MAX77759 on I2C) and refuses on kodiak, so `device/cheetah/USB-C-PLAN.md` is a reference for the idea only.
 - **Over-current brownout on laptop USB ports:** Without conservative `default_ilim_ua` (500 mA USB 2.0 limit), charging from a default-power host port can trip host VBUS over-current and disconnect USB (`device/cheetah/USB-C-PLAN.md` §2).
 - **Unmonitored battery charging / thermal runaway:** Never raise charging current above 500 mA or override float voltage (`fv-max-uv`) before `max77779-fg-spmi`, `malibu_cpm_thermal`, and the userspace charging temperature guard are live (`[I]`).
 - **Non-PD OTG VBUS sourcing:** Never enable `power-role = "dual"` or `vbus-supply` before external boost/OVP GPIO wiring (`extbst-ctl` / `in-switch-gpio` equivalent) is verified from Stock DTs (`[I]`).
@@ -123,11 +123,11 @@ Ask the human before any flash, reboot, charger write, or TCPC test (`AGENTS.md`
 
 ### Gate U4 — Dead-man-guarded `tcpci_maxim_spmi` (`max77759tcpc-spmi@4`) & replug test (TCPC half of `POWER-PLAN` Gate P3)
 
-- **Commands:** Complete [`POWER-PLAN.md` Gate P3](POWER-PLAN.md#gate-p3--tcpci_maxim_spmi--max77779-charger-under-usb-dead-man-switch) under `tools/usbc-deadman` (`--confirm 90`, hardware watchdog armed, `tcpc` sink/device `pd-disable`): enable `max77759tcpc-spmi@4` + `dwc3-google-malibu` role switch, observe brief USB re-enumeration, verify fresh SSH login reconnects, then run one physical unplug/replug test (`--confirm 120`) and confirm `tools/usbc-deadman` sees link drop and restore.
+- **Commands:** Complete [`POWER-PLAN.md` Gate P3](POWER-PLAN.md#gate-p3--tcpci_maxim_spmi--max77779-charger-under-usb-dead-man-switch) under the generic dead-man form (`systemd-run --unit=x-deadman --on-active=90 sh -c 'echo "blacklist tcpci_maxim_spmi" > /etc/modprobe.d/x-deadman.conf; systemctl reboot'`, which blacklists the TCPC driver and reboots into Slot B without the overlay; hardware watchdog armed, `tcpc` sink/device `pd-disable`): enable `max77759tcpc-spmi@4` + `dwc3-google-malibu` role switch, observe brief USB re-enumeration, verify a fresh SSH login (`tools/phone-ssh --fresh`) reconnects, stop the timer (`systemctl stop x-deadman.timer`), then run one physical unplug/replug test under a new 120 s timer (`--on-active=120`) and confirm over a fresh login that the link dropped and came back before stopping it.
 - **Expect/Pass:** `/sys/class/typec/port0` appears (`sink` / `device`), USB NCM SSH recovers automatically across probe and unplug/replug.
-- **Stop if:** Dead-man reverts or watchdog resets the phone (USB2 switch stuck open).
-- **Rollback:** Automatic `tools/usbc-deadman` revert + 15 s hardware watchdog reset into Slot B (`tcpc` disabled).
-- **Risk:** Medium-high (can sever USB SSH; never run without dead-man + watchdog).
+- **Stop if:** The dead-man timer fires or the watchdog resets the phone (USB2 switch stuck open).
+- **Rollback:** The `x-deadman` timer's reboot into Slot B without the overlay (`tcpc` disabled), then the hardware watchdog reset if even that fails. Not run on kodiak yet `[U]`.
+- **Risk:** Medium-high (can sever USB SSH; never run without the dead-man timer + watchdog).
 
 ---
 
