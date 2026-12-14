@@ -36,6 +36,49 @@ tool = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.na
 loader.exec_module(tool)
 
 
+# Synthetic timing fields only. Other IMX712 providers must not supply
+# the selected mode's init sequence.
+def check_lynx(chip, width, height, llp, fll, gain, margin, lanes, pattern,
+               vt, op, pre, div, rate, link):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    def word(addr, value):
+        return [(addr, value >> 8, 0), (addr + 1, value & 255, 0)]
+
+    init = word(0x136, 0x1893)
+    regs = (word(0x34c, width) + word(0x34e, height) + word(0x342, llp)
+            + word(0x340, fll) + word(0x202, fll - margin) + word(0x204, gain)
+            + word(0x306, vt) + word(0x30e, op) + word(0x112, 0x0a0a)
+            + [(0x114, lanes, 0), (0x900, 1, 0), (0x901, pattern, 0),
+               (0x301, 4, 0), (0x303, 2, 0), (0x305, 3, 0), (0x30d, pre, 0),
+               (0x30b, div, 0)])
+    variant = (init, [(0, regs)], 0)
+    other = ([], [(0, word(0x34c, width + 1))], 0)
+    seq, modes, minimum, gap = tool.lynx_mode(chip, [other, variant])
+    assert seq == [(0x136, 24), (0x137, 147)]
+    assert (modes[0][0]["pixel_rate"], modes[0][0]["link_freq"]) == (rate, link)
+    for kwargs, expected in [({}, (0, 10)), (dict(gain_min=minimum, margin=gap), (gain, margin))]:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sensor.bin"
+            tool.write_fw(path, seq, modes, chip, **kwargs)
+            header = struct.unpack_from("<6H", path.read_bytes(), 8)
+            assert header == (chip, 0, expected[0], 480, expected[1], 0)
+    for bad in ([other], [variant, variant], [(init, [(0, regs[:-1])], 0)],
+                [(init, [(0, regs + [(0x114, 0, 0)])], 0)],
+                [(init, [(0, regs + [(0x202, 0, 1)])], 0)]):
+        try:
+            tool.lynx_mode(chip, bad)
+        except SystemExit as exc:
+            assert str(exc).startswith("error:")
+        else:
+            raise AssertionError("accepted unexpected lynx settings")
+
+
+check_lynx(0x712, 2104, 1536, 2932, 1768, 0, 10, 3, 0x22, 76, 135, 3, 1, 311296000, 552960000)
+check_lynx(0x787, 2312, 1736, 19136, 1912, 230, 64, 2, 0x44, 268, 295, 2, 4, 2195456000, 453120000)
+
+
 def check_missing_cpr_api():
     # Run the production constructor with old or incomplete binding surfaces.
     # Refusal must precede opening the HAL or configuring the emulated CPU.

@@ -12,7 +12,10 @@ refresh rate changes the running session only: turning the phone makes
 auto-rotate apply the monitor's preferred mode again, and a session restart or a
 reload of Hyprland's config does too). The page runs
 `backends/display.sh` through a fixed-argument runner, with no shell string.
-A second page, Battery, sets the charge limit (80, 85, 90, 95 or 100 %), only
+A second page, Battery, sets the charge limit: a "Limit charging" switch turns
+it on or off (off is 100 %), and a slider picks where charging stops, from 50
+to 100 % in steps of 5, applied when it is let go (dragging it to 100 turns the
+limit off; turning it back on starts from 80 %). It does this only
 on a phone whose device package declares one in
 `/usr/share/omamobile/charge-limit.conf` (a line `supply=NAME`;
 omamobile-device-husky ships it for `max77759-charger`) and only while that
@@ -24,7 +27,7 @@ appears only if the charger was there when Settings started: a charger that
 shows up later needs Settings to be started again. The page
 runs `backends/charge.sh`, which starts `omamobile-charge-limit@N.service`; the
 polkit rule `50-omamobile-charge-limit.rules` lets the active local user start
-those five instances only. The service runs `libexec/charge-limit` as root,
+those eleven instances only (50 to 100 in steps of 5). The service runs `libexec/charge-limit` as root,
 which checks the declaration, writes the charger (start threshold 0, then the
 end threshold) and only then saves the value to `/etc/omamobile/charge-limit`.
 The device package that declares the limit also ships the udev rule and
@@ -35,7 +38,9 @@ by its own script) is not declared, so Settings leaves it alone. On husky the
 row stays hidden today: omamobile-device-husky blacklists `max77759_charger`
 (`omamobile-max77759.conf`), so there is no `max77759-charger` power supply
 until that blacklist is lifted on a kernel with
-derekross/linux-omamobile#266.
+derekross/linux-omamobile#266. omamobile-device-cheetah declares
+`max77759-charger` too (0.1.63): the Pixel 7 Pro loads the charger at boot,
+so its row appears on the first kernel release with #266.
 Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.
