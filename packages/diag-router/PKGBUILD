@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+# Upstream Qualcomm DIAG protocol router (linux-msm/diag), serving QRTR
+# service 4097 and RPMSG peripherals. Required by on-SoC Qualcomm MPSS
+# modems (e.g. SDM636 / ASUS Zenfone 5 x00qd) whose internal diag task
+# triggers a 120-second dog_hb watchdog crash without a DIAG router.
+# Pinned to an upstream commit because linux-msm/diag publishes no tags.
+
+pkgname=diag-router
+_commit=23c12c167e93215853af4e59c021551767f6fec8
+pkgver=0.r20260709.23c12c1
+pkgrel=1
+pkgdesc='Qualcomm DIAG protocol router over QRTR and RPMSG (linux-msm/diag)'
+arch=(aarch64)
+url='https://github.com/linux-msm/diag'
+license=(BSD-3-Clause)
+depends=(glibc qrtr systemd-libs)
+makedepends=(make)
+source=("diag-$_commit.tar.gz::https://github.com/linux-msm/diag/archive/$_commit.tar.gz"
+        diag-router.service)
+sha256sums=('eb2b9cbc692aefe67272ace1ff78d0c448b514f3785248b1a81655aa5f3c9a35'
+            'd08f27644d7a511e0ba4555ca611e57c1319121abba69bdc9c38ecdc14848b0e')
+
+build() {
+  make -C "diag-$_commit" prefix=/usr diag-router
+}
+
+package() {
+  cd "diag-$_commit"
+  install -Dm755 diag-router "$pkgdir/usr/bin/diag-router"
+  install -Dm644 ../diag-router.service "$pkgdir/usr/lib/systemd/system/diag-router.service"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

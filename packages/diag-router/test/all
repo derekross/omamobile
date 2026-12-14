@@ -1,0 +1,45 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline checks for the diag-router package: the PKGBUILD pins the upstream
+# commit tarball and vendored service checksum, declares qrtr + systemd-libs,
+# and the unit keeps its read-only hardening.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+fails=0
+fail() { echo "FAIL: $*" >&2; fails=$((fails + 1)); }
+pass() { echo "ok: $*"; }
+
+(
+  # shellcheck disable=SC1091
+  source ./PKGBUILD
+  [[ $pkgname == diag-router ]] || exit 1
+  [[ $pkgver == "$(tr -d ' \n' < version)" ]] || exit 2
+  [[ $_commit =~ ^[0-9a-f]{40}$ ]] || exit 3
+  [[ ${#source[@]} == "${#sha256sums[@]}" ]] || exit 4
+  for i in "${!sha256sums[@]}"; do
+    [[ ${sha256sums[$i]} =~ ^([0-9a-f]{64}|SKIP)$ ]] || exit 5
+    if [[ ${sha256sums[$i]} != SKIP && $i -gt 0 ]]; then
+      [[ ${sha256sums[$i]} == "$(sha256sum "${source[$i]}" | cut -d' ' -f1)" ]] || exit 6
+    fi
+  done
+  [[ ${source[0]} == *"linux-msm/diag/archive/$_commit.tar.gz" ]] || exit 7
+  [[ " ${depends[*]} " == *" qrtr "* ]] || exit 8
+  [[ " ${depends[*]} " == *" systemd-libs "* ]] || exit 9
+) && pass "PKGBUILD pins the upstream commit tarball, checksums, and dependencies" \
+  || fail "PKGBUILD check failed (exit $?)"
+
+grep -qE '^ExecStart=/usr/bin/diag-router$' diag-router.service \
+  && pass "unit starts /usr/bin/diag-router" \
+  || fail "diag-router.service must start /usr/bin/diag-router"
+
+for directive in \
+  'ProtectSystem=strict' \
+  'ProtectHome=yes' \
+  'NoNewPrivileges=yes'
+do
+  grep -qF "$directive" diag-router.service \
+    || fail "diag-router.service must set $directive"
+done
+pass "unit keeps its hardening (ProtectSystem=strict, ProtectHome=yes, NoNewPrivileges=yes)"
+
+test "$fails" -eq 0
