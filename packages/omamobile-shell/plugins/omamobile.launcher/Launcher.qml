@@ -274,7 +274,14 @@ Item {
   readonly property color foreground: Commons.Color.menu.text
   readonly property int touch: Math.max(44, Style.space(44))
   readonly property int inputHeight: Math.max(48, Style.space(48))
-  readonly property int dockHeight: inputHeight + Style.spacing.xxl * 2
+  // On a phone with rounded glass the pill ends higher, so its lower
+  // corners are not cut off (LauncherModel.cornerClearance); elsewhere the
+  // usual margin.
+  readonly property real screenCorner: LauncherModel.cornerRadius(
+    Quickshell.env("OMAMOBILE_SCREEN_CORNER_RADIUS"), Quickshell.env("OMAMOBILE_SCREEN_PANEL_WIDTH"),
+    Quickshell.screens.length > 0 ? Math.min(Quickshell.screens[0].width, Quickshell.screens[0].height) : 0)
+  readonly property int dockBottomMargin: LauncherModel.cornerClearance(screenCorner, Style.spacing.xxl, Style.spacing.xxl, Style.space(6))
+  readonly property int dockHeight: inputHeight + Style.spacing.xxl + dockBottomMargin
   // The dock shows on every empty workspace, under the drawer too: it
   // reserves no space (ExclusionMode.Ignore), so neither its coming and
   // going nor the drawer's opening resizes any window. The home screen keeps
@@ -459,6 +466,7 @@ Item {
         SearchPill {
           anchors.fill: parent
           anchors.margins: Style.spacing.xxl
+          anchors.bottomMargin: root.dockBottomMargin
           placeholder: (root.hasAgent ? "Search apps or ask " + root.agentName + "…" : "Search apps…")
           onTapped: root.expand()
           // Hold: the voice bar, as a hold on the pill over an app.
@@ -1075,6 +1083,7 @@ Item {
           id: input
           anchors.fill: parent
           anchors.margins: Style.spacing.xxl
+          anchors.bottomMargin: root.dockBottomMargin
           verticalAlignment: TextInput.AlignVCenter
           font.pixelSize: Style.font.title
           leftPadding: Style.spacing.controlPaddingX + Style.font.iconLarge + Style.spacing.xl
