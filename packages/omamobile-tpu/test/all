@@ -151,7 +151,7 @@ fi
 # to its library's SHA-256
 # (from the repository: tools/ isn't there when only the package is copied)
 if [ -f ../../tools/tpu-provision ]; then
-  builds=$(grep -oE 'cheetah:17/[A-Z0-9.]+/' ../../tools/tpu-provision | cut -d/ -f2)
+  builds=$(grep -oE 'cheetah:17/[A-Z0-9.]+/' ../../tools/tpu-provision | cut -d/ -f2 || true)
   [ -n "$builds" ] || fail "tools/tpu-provision lists the builds it accepts"
   for v in $builds; do
     grep -cE "\{\"$v\", \"[0-9a-f]{64}\",$" bionic/tpu-compile.c >/dev/null || fail "tpu-compile has no hash-pinned patch for $v"
