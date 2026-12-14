@@ -1,0 +1,535 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Hand the modem the capability file it asks for.
+
+The modem asks the phone side, by name, for a file that lists the band
+combinations it may offer a 5G network, and builds what it tells the network
+about itself from the answer. This service gives the answer: it reads the
+request on the modem's side channel, looks the name up in one directory and
+sends the file back in blocks of the size the modem asked for, laid out as
+the stock phone's own service lays them out. Every other message on the
+channel is read and left alone.
+
+It has to be running before 5G is first used in a boot. The modem loads part
+of the file once per boot and keeps the result, an empty one too: 5G switched
+on without an answer carries no data until the phone is restarted, whatever
+is handed over later (device/cheetah/MODEM-PLAN.md, "The capability file").
+
+The files are Google's and are not part of this package: they come from the
+owner's own factory image (tools/extract-vendor-chroot -p modem). The log
+says what was asked for only as a directory number and sizes, never a name or
+contents: a file's name can give away the SIM's home network.
+
+One reader per channel: it takes a lock in its run directory, and the unit
+does not start it when another process has the device open (--check-free,
+run outside the sandbox). It stops, starts and restarts nothing.
+
+usage: omamobile-modem-uecapd DIRECTORY [--device PATH] [--seconds N]
+                              [--keep FILE] [--keep-limit BYTES]
+       omamobile-modem-uecapd --replay FILE DIRECTORY     what a recording would get
+       omamobile-modem-uecapd --check-free DEVICE         exit 1 when it is held
+"""
+import argparse
+import fcntl
+import os
+import re
+import select
+import signal
+import stat
+import struct
+import sys
+import time
+
+DEVICE = '/dev/oem_ipc1'
+RUN = '/run/omamobile-modem-uecap'
+REQUEST, RESPONSE = 1, 2
+FILE_MESSAGE = 12             # message number, and the envelope field that carries it
+CAPABILITY_DIRECTORY = 3      # the modem's number for the capability directory
+KNOWN_DIRECTORIES = range(1, 5)
+SUCCESS, BAD_REQUEST, FAILED = 0, 3, 5      # envelope results
+FILE_OK, FILE_NO_DIRECTORY, FILE_BAD_REQUEST = 0, 2, 3
+SAFE_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\Z')
+LARGEST_FILE = 4 << 20
+PAUSE = 0.04                  # seconds between blocks: the channel's queue holds one block
+KEEP_LIMIT = 4 << 20          # a recording stops growing here
+QUIET_WAIT = 5.0              # seconds between looks while the modem is not running
+
+
+# ---- the wire format (protocol buffers, only what is needed) ---------------
+
+def varint(value):
+    out = bytearray()
+    while True:
+        low = value & 0x7f
+        value >>= 7
+        if value:
+            out.append(low | 0x80)
+        else:
+            out.append(low)
+            return bytes(out)
+
+
+def read_varint(data, at):
+    value = shift = 0
+    while True:
+        if at >= len(data) or shift > 63:
+            raise ValueError('damaged number')
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7f) << shift
+        if not byte & 0x80:
+            return value, at
+        shift += 7
+
+
+def fields(data):
+    """Return the (number, wire type, value) triples of one message."""
+    out = []
+    at = 0
+    while at < len(data):
+        key, at = read_varint(data, at)
+        number, wire = key >> 3, key & 7
+        if wire == 0:
+            value, at = read_varint(data, at)
+        elif wire == 2:
+            size, at = read_varint(data, at)
+            value = data[at:at + size]
+            if len(value) != size:
+                raise ValueError('cut short')
+            at += size
+        elif wire in (1, 5):
+            size = 8 if wire == 1 else 4
+            if at + size > len(data):
+                raise ValueError('cut short')
+            value = int.from_bytes(data[at:at + size], 'little')
+            at += size
+        else:
+            raise ValueError('unknown wire type')
+        out.append((number, wire, value))
+    return out
+
+
+def number_field(number, value):
+    return varint(number << 3) + varint(value)
+
+
+def fixed_field(number, value):
+    return varint(number << 3 | 5) + struct.pack('<I', value & 0xffffffff)
+
+
+def bytes_field(number, value):
+    return varint(number << 3 | 2) + varint(len(value)) + bytes(value)
+
+
+# ---- requests and answers ---------------------------------------------------
+
+class Request:
+    def __init__(self):
+        self.token = None       # None: the modem sent none
+        self.size = 0
+        self.block = 0
+        self.directory = None
+        self.name = None
+
+
+def read_request(frame):
+    """Return the Request in a frame, or None when the frame is something else."""
+    kind = body = token = None
+    for number, wire, value in fields(frame):
+        if number == 1 and wire == 0:
+            kind = value
+        elif number == 3 and wire == 5:
+            token = value
+        elif number == FILE_MESSAGE and wire == 2:
+            body = value
+    if kind != REQUEST or body is None:
+        return None
+    inner = None
+    for number, wire, value in fields(body):
+        if number == 1 and wire == 2:
+            inner = value
+    if inner is None:
+        return None
+    request = Request()
+    request.token = token
+    for number, wire, value in fields(inner):
+        if number == 1 and wire == 0:
+            request.size = value
+        elif number == 2 and wire == 0:
+            request.block = value
+        elif number == 3 and wire == 0:
+            request.directory = value
+        elif number == 4 and wire == 2:
+            request.name = value
+    return request
+
+
+def reply(token, result, file_result, offset=0, data=b'', last=False):
+    """One answer message, laid out field for field as the stock service lays it out."""
+    part = (number_field(1, offset) + bytes_field(2, data)
+            + number_field(3, file_result) + number_field(4, 1 if last else 0))
+    out = number_field(1, RESPONSE) + fixed_field(2, FILE_MESSAGE)
+    if token is not None:
+        out += fixed_field(3, token)
+    return out + number_field(4, result) + bytes_field(FILE_MESSAGE, bytes_field(2, part))
+
+
+def load(directory, request):
+    """The bytes to send for a request, or None when there is no such file."""
+    if request.directory != CAPABILITY_DIRECTORY or directory is None:
+        return None
+    try:
+        name = request.name.decode('ascii')
+    except (UnicodeDecodeError, AttributeError):
+        return None
+    if not SAFE_NAME.match(name) or '..' in name:
+        return None
+    try:
+        with open(os.path.join(directory, name), 'rb') as handle:
+            data = handle.read(LARGEST_FILE + 1)
+    except OSError:
+        return None
+    if len(data) > LARGEST_FILE:
+        return None
+    return data[:request.size]
+
+
+def answers(request, directory):
+    """Every message to send for one request, in order."""
+    if (request.name is None or request.directory not in KNOWN_DIRECTORIES
+            or not 0 < request.block <= 0x10000):
+        return [reply(request.token, BAD_REQUEST, FILE_BAD_REQUEST)]
+    data = load(directory, request)
+    if data is None:
+        return [reply(request.token, FAILED, FILE_NO_DIRECTORY)]
+    out = []
+    token = request.token or 0
+    for offset in range(0, len(data), request.block):
+        out.append(reply(token, SUCCESS, FILE_OK, offset, data[offset:offset + request.block],
+                         offset + request.block >= len(data)))
+        token = (token + 1) & 0xffffffff
+    return out
+
+
+def roughly(size):
+    """A length for the log, in steps of 64 KiB: the files are public, so an
+    exact length names the one that was asked for, and with it the network."""
+    return f'up to {(size + 0xffff) // 0x10000 * 64} KiB'
+
+
+def describe(request):
+    """A request in the log: never the name."""
+    return f'directory {request.directory}, up to {request.size} bytes in blocks of {request.block}'
+
+
+# ---- the service ----------------------------------------------------------------
+
+KINDS = {5: 'modem statistics', 6: 'extended log', 7: 'property', 8: 'log text', 9: 'file',
+         10: 'temperature', 11: 'test', 12: 'capability file', 13: 'events'}
+TYPES = {1: 'request', 2: 'response', 3: 'indication'}
+
+
+def say(text):
+    print(text, flush=True)
+
+
+class Sayer:
+    """Says a thing the first time it happens, then at the 10th, the 100th
+    and so on: a request the modem repeats every few seconds must not fill
+    the log."""
+
+    def __init__(self):
+        self.counts = {}
+
+    def __call__(self, key, text):
+        count = self.counts[key] = self.counts.get(key, 0) + 1
+        if count == 1:
+            say(text)
+        elif count in (10, 100, 1000) or not count % 10000:
+            say(f'{text} ({count} times now)')
+
+
+def other(frame):
+    """What a message that is not a capability-file request is, in a few
+    words for the log: its type and kind, nothing from inside it."""
+    top = fields(frame)
+    kind = next((v for n, w, v in top if n == 2 and w == 5), None)
+    sort = next((v for n, w, v in top if n == 1 and w == 0), None)
+    return f'{TYPES.get(sort, "message")} of kind {kind} ({KINDS.get(kind, "not known")})'
+
+
+def verdict(messages):
+    """What a list of answer messages amounts to, for the log."""
+    if not messages:
+        return 'the file is empty, nothing to send'
+    result = next((v for n, w, v in fields(messages[0]) if n == 4 and w == 0), None)
+    return {SUCCESS: 'sent', BAD_REQUEST: 'refused (not a request this service knows)',
+            FAILED: 'refused (no such file)'}.get(result, 'answered')
+
+
+class Record:
+    """Every message read, with its time, in a file only root can read.
+    For finding out what else the modem asks for; it stops at a size. It
+    holds whole messages, names included: keep it on the phone."""
+
+    def __init__(self, path, limit=KEEP_LIMIT):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        self.handle = os.fdopen(fd, 'ab')
+        self.left = limit - os.fstat(fd).st_size
+
+    def add(self, frame):
+        if self.handle is None:
+            return
+        size = 13 + len(frame)
+        if size > self.left:
+            say('the recording is full: no more is kept')
+            self.close()
+            return
+        self.handle.write(struct.pack('<dBI', time.time(), 1, len(frame)) + frame)
+        self.handle.flush()
+        self.left -= size
+
+    def close(self):
+        if self.handle is not None:
+            self.handle.close()
+            self.handle = None
+
+
+class Service:
+    """The loop on one open channel."""
+
+    def __init__(self, fd, directory, record=None, pause=PAUSE):
+        self.fd, self.directory, self.record, self.pause = fd, directory, record, pause
+        self.note = Sayer()
+        self.served = 0
+        self.others = 0
+
+    def message(self, frame):
+        """One message from the modem: answered when it asks for a file."""
+        if self.record is not None:
+            self.record.add(frame)
+        try:
+            request = read_request(frame)
+            what = None if request is not None else other(frame)
+        except ValueError:
+            self.others += 1
+            self.note('damaged', 'a message that cannot be read: left alone')
+            return
+        if request is None:
+            self.others += 1
+            self.note(what, f'{what}: left alone')
+            return
+        what = describe(request)
+        messages = answers(request, self.directory)
+        sent = 0
+        try:
+            for message in messages:
+                os.write(self.fd, message)
+                sent += 1
+                if sent < len(messages):
+                    time.sleep(self.pause)
+        except OSError as error:
+            self.note(('stopped', what), f'request for a file, {what}: sending stopped ({error.strerror})')
+            return
+        self.served += 1
+        outcome = verdict(messages)
+        size = roughly(sum(len(m) for m in messages))
+        # The name is in the key, never in the line: each file gets its own.
+        self.note((request.name, outcome), f'request for a file, {what}: {outcome}, {size}')
+
+    def run(self, end=None):
+        poller = select.poll()
+        poller.register(self.fd, select.POLLIN)
+        down = False
+        while end is None or time.monotonic() < end:
+            wait = QUIET_WAIT if end is None else max(0.0, min(QUIET_WAIT, end - time.monotonic()))
+            events = poller.poll(int(wait * 1000))
+            if not events:
+                continue
+            if not events[0][1] & select.POLLIN:
+                # The modem is not running. A read now returns nothing and
+                # makes the kernel log a line each time, so none is made.
+                if not down:
+                    down = True
+                    say('the modem is not running: waiting for it')
+                time.sleep(wait)
+                continue
+            if down:
+                down = False
+                say('the modem is running again')
+            frame = os.read(self.fd, 1 << 18)
+            if not frame:
+                time.sleep(0.1)
+                continue
+            self.message(frame)
+
+
+# ---- one reader per channel ---------------------------------------------------
+
+def take_lock(run, device):
+    """The channel's lock, held for as long as the descriptor is open; None
+    when another instance has it."""
+    os.makedirs(run, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(run, os.path.basename(device) + '.lock'),
+                 os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def held_elsewhere(device, proc='/proc'):
+    """Whether another process has this character device open, under this
+    node or any other with the same numbers. It sees only the processes this
+    one may look into: all of them for root outside a sandbox (the unit's
+    ExecCondition, a run by hand), next to none inside the unit's sandbox."""
+    try:
+        want = os.stat(device)
+        pids = os.listdir(proc)
+    except OSError:
+        return False
+    if not stat.S_ISCHR(want.st_mode):
+        return False
+    for pid in pids:
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            descriptors = os.listdir(f'{proc}/{pid}/fd')
+        except OSError:
+            continue
+        for descriptor in descriptors:
+            try:
+                have = os.stat(f'{proc}/{pid}/fd/{descriptor}')
+            except OSError:
+                continue
+            if stat.S_ISCHR(have.st_mode) and have.st_rdev == want.st_rdev:
+                return True
+    return False
+
+
+def open_device(device, end=None):
+    """The channel, opened; None when the time ran out first. Its node is
+    there once the modem's driver is: until then this waits."""
+    tries = 0
+    while True:
+        try:
+            return os.open(device, os.O_RDWR | os.O_CLOEXEC)
+        except OSError as error:
+            if not tries:
+                say(f'{device} cannot be opened yet ({error.strerror}): waiting for it')
+        tries += 1
+        pause = 1.0 if tries < 60 else 10.0
+        if end is not None and time.monotonic() + pause >= end:
+            return None
+        time.sleep(pause)
+
+
+def serve(directory, device, seconds=0, keep=None, keep_limit=KEEP_LIMIT, run=RUN):
+    """Run on one channel. 0 also when the channel is someone else's: that is
+    a clean refusal, not a failure."""
+    end = time.monotonic() + seconds if seconds else None
+    lock = take_lock(run, device)
+    if lock is None:
+        say(f'another instance has {device}: not starting')
+        return 0
+    fd = record = None
+    try:
+        fd = open_device(device, end)
+        if fd is None:
+            say(f'{device} never appeared')
+            return 1
+        if held_elsewhere(device):
+            say(f'another process has {device} open (one reader per channel): not starting')
+            return 0
+        record = Record(keep, keep_limit) if keep else None
+        service = Service(fd, directory, record)
+        files = sum(1 for name in os.listdir(directory) if SAFE_NAME.match(name))
+        say(f'listening on {device}; {files} file(s) to hand out')
+        try:
+            service.run(end)
+        finally:
+            say(f'done: {service.served} request(s) for a file answered, '
+                f'{service.others} other message(s) left alone')
+        return 0
+    finally:
+        if record is not None:
+            record.close()
+        if fd is not None:
+            os.close(fd)
+        os.close(lock)
+
+
+def replay(path, directory, everything=False):
+    """Show what each recorded request would be answered with; with
+    everything, the other messages too, each in a few words. Touches no
+    device."""
+    with open(path, 'rb') as handle:
+        data = handle.read()
+    at = seen = 0
+    last_token = None
+    while at + 13 <= len(data):
+        when, channel, size = struct.unpack_from('<dBI', data, at)
+        frame = data[at + 13:at + 13 + size]
+        at += 13 + size
+        if channel != 1:
+            continue
+        clock = time.strftime('%H:%M:%S', time.localtime(when))
+        try:
+            request = read_request(frame)
+        except ValueError:
+            say(f'{clock} damaged frame, {size} bytes')
+            continue
+        if request is None:
+            if everything:
+                try:
+                    what = other(frame)
+                except ValueError:
+                    what = 'a message that cannot be read'
+                say(f'{clock} {what}, {size} bytes')
+            continue
+        seen += 1
+        step = '' if last_token is None or request.token is None else f', token +{(request.token - last_token) & 0xffffffff}'
+        last_token = request.token
+        messages = answers(request, directory)
+        say(f'{clock} request for a file, {describe(request)}'
+            f'{step}; token {"present" if request.token is not None else "absent"}; '
+            f'answer: {verdict(messages)}, {roughly(sum(len(m) for m in messages))}')
+    say(f'{seen} requests in the recording')
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Hand the modem the capability file it asks for.')
+    parser.add_argument('directory', nargs='?')
+    parser.add_argument('--device', default=DEVICE)
+    parser.add_argument('--seconds', type=int, default=0, help='stop after this long (default: run on)')
+    parser.add_argument('--keep', help='also record every message read to this file')
+    parser.add_argument('--keep-limit', type=int, default=KEEP_LIMIT, help='the size at which a recording stops')
+    parser.add_argument('--replay', help='show what the requests in a recording would get')
+    parser.add_argument('--all', action='store_true', help='with --replay: the other messages too')
+    parser.add_argument('--check-free', metavar='DEVICE', help='exit 1 when another process has DEVICE open')
+    args = parser.parse_args()
+    if args.check_free:
+        if held_elsewhere(args.check_free):
+            say(f'another process has {args.check_free} open (one reader per channel): not starting')
+            return 1
+        return 0
+    if not args.directory or not os.path.isdir(args.directory):
+        parser.error('give the directory that holds the capability files')
+    if args.replay:
+        return replay(args.replay, args.directory, args.all)
+    if not args.directory or not os.path.isdir(args.directory):
+        parser.error('give the directory that holds the capability files')
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        return serve(args.directory, args.device, args.seconds, args.keep, args.keep_limit,
+                     os.environ.get('OMAMOBILE_MODEM_UECAP_RUN', RUN))
+    except OSError as error:
+        say(f'stopping: {error.strerror}')
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

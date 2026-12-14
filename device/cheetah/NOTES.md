@@ -2,6 +2,54 @@
 
 Findings from real hardware, newest first. `BRINGUP-M1.md` is the research map written before first boot.
 
+## 2026-12-11: 5G on an eSIM, and the capability file the modem asks for
+
+From a Pixel 7 Pro running `omamobile-modem-sit` 0.3.55 with a local add-on:
+the built-in eSIM on the modem's second SIM stack (`/dev/umts_ipc1`), a
+T-Mobile-network line, carrier profile `us_tmo`. Kernel
+`7.3.0-rc6-omamobile-g00860bdedea4`, read from the phone on 2026-12-12; its kernel
+package had not changed since before these runs. `omamobile-modem` 0.1.29.
+This is evidence, not the project's code: the project is to reach
+the eSIM through slot mapping (#1207, open) instead of the second stack, and
+only the capability-file answerer is ported (`omamobile-modem` 0.1.31, not
+yet run on a phone; MODEM-PLAN section 8).
+
+- **eSIM:** download, enable, registration, data and an outgoing call
+  connecting, 2026-12-10, on the second stack. Call audio and outgoing texts
+  were not working or not tried.
+- **The cause of "5G carries no data":** the modem asks for a per-operator
+  capability file on `/dev/oem_ipc1`, and nothing answered. With the file
+  handed over, 5G works as a second carrier under LTE: the modem reports NR
+  carriers on band 41 (up to 190 MHz) beside its LTE carrier. Standalone 5G
+  is not proven.
+- **The order that switched it on:** the answerer from boot; up on LTE with
+  data; NR mode 1; then the data SIM message (`0x0740`), whose first send in
+  a boot goes unanswered (asked again 100 s later, it is answered). The modem
+  starts every boot with NR mode 3, which allows standalone 5G too, so the
+  mode goes first.
+- **Cold starts:** two restarts in a row brought it up with nothing done by
+  hand: files handed over 29 s after boot, 5G switched on after 3 min 38 s
+  and 3 min 50 s, data flowing with 5G after 5 min 45 s and 5 min 58 s.
+- **Speed**, every transfer bound to the cellular interface, checked against
+  its byte counter, with the name looked up over it too: 25 MB at 8.0 and
+  23.2 Mbit/s on LTE only, at 42.6 and 128 Mbit/s with a 5G carrier the same
+  evening. One phone lying still in one weak place (LTE about -110 dBm, 5G
+  -102 to -105 dBm).
+- **Soaks over cellular only**, "a 5G carrier in use" meaning an NR carrier
+  in the modem's own carrier report:
+  - 3 h, a probe every 5 minutes, 45 minutes without in the middle: 28 of 28
+    good, a 5G carrier newly reported in each; 20 MB at 80 to 99 Mbit/s four
+    times and at 23 once.
+  - 4.9 h, 2 MB at 250 kB/s every 5 minutes and every sixth time 20 MB, 90
+    minutes without probes: 42 of 42 good, 5G in use at the end of 41 (one
+    undeterminable); 20 MB at 104 to 151 Mbit/s.
+  - 3.0 h after a second cold start: 37 of 37 good, 5G in use at the end of
+    each; 20 MB at 88 to 163 Mbit/s five times and at 2.4 once, while the
+    modem reported the 5G carrier removed and added three times in a minute.
+- **Ruled out:** the capability list itself (byte for byte Google's), the
+  EN-DC switch (on all along), the data request (it follows the stock builder
+  field by field) and anything on the carrier's side (nothing was changed).
+
 ## 2026-11-25: the 2026.11.24 test install
 
 The release's signed bundle, `omamobile-cheetah-2026.11.24`, installed on the

@@ -171,6 +171,21 @@ else
   pass "extract-vendor-chroot: -p modem-svc -d stallion: gets past the device check"
 fi
 
+# The modem profile copies the capability files for the 7 Pro only, and as an
+# optional directory: an image without them still extracts.
+pl=$(sed -n '/^profile_lists() {$/,/^}$/p' "$XVC")
+for dev in cheetah raven tegu stallion; do
+  got=$(bash -c 'set -euo pipefail; DEVICE=$1; '"$pl"'
+    profile_lists modem; printf "%s|%s" "${VENDOR_OPT_DIRS[*]}" "${VENDOR_DIRS[*]}"' _ "$dev" 2>&1) || true
+  want='firmware/carrierconfig|'
+  [[ $dev == cheetah ]] && want='firmware/carrierconfig firmware/uecapconfig|'
+  if [[ $got == "$want" ]]; then
+    pass "extract-vendor-chroot: -p modem -d $dev: the optional directories"
+  else
+    fail "extract-vendor-chroot: -p modem -d $dev: the optional directories are '$got'"
+  fi
+done
+
 # -d husky (the 8 Pro): the gnss profile only, refused before -w is created.
 for prof in modem gnss-slsi waves; do
   rm -rf "$t/work"

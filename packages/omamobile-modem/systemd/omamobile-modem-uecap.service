@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MIT
+# The modem's capability files (device/cheetah/MODEM-PLAN.md, "The capability
+# file"): answers the requests for them on /dev/oem_ipc1. Off unless
+# /etc/omamobile/modem-uecap-enable exists and the image has the files (the
+# Pixel 7 Pro's, tools/extract-vendor-chroot). The modem unit wants it; it
+# stops, starts and restarts nothing, and is not restarted when it fails.
+# Before omamobile-sitd: the modem loads part of the file the first time 5G is
+# used in a boot and keeps the result, an empty one too.
+# One reader per channel: the ExecCondition looks at every process's open
+# files, so it runs outside the sandbox below ("+").
+# No DeviceAllow= or ProtectClock=: either puts a device allow-list on the
+# unit, and it must open the modem's channel.
+[Unit]
+Description=Omamobile modem: hand the modem the capability file it asks for
+After=omamobile-modem.service
+Before=omamobile-sitd.service
+ConditionPathExists=/etc/omamobile/modem-uecap-enable
+ConditionDirectoryNotEmpty=/usr/lib/omamobile-vendor/modem/root/vendor/firmware/uecapconfig
+
+[Service]
+Type=exec
+# For a recording: UECAPD_OPTIONS=--keep /run/omamobile-modem-uecap/record.bin
+Environment=UECAPD_OPTIONS=
+EnvironmentFile=-/etc/default/omamobile-modem-uecap
+ExecCondition=+/usr/bin/python3 -I /usr/lib/omamobile-vendor/omamobile-modem-uecapd --check-free /dev/oem_ipc1
+ExecStart=/usr/bin/python3 -I /usr/lib/omamobile-vendor/omamobile-modem-uecapd /usr/lib/omamobile-vendor/modem/root/vendor/firmware/uecapconfig $UECAPD_OPTIONS
+TimeoutStartSec=10
+TimeoutStopSec=5
+RuntimeDirectory=omamobile-modem-uecap
+RuntimeDirectoryMode=0700
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=64M
+TasksMax=8

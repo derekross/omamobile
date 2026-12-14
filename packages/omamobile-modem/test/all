@@ -18,6 +18,22 @@ if command -v shellcheck >/dev/null; then
 fi
 pass "scripts parse"
 python3 test/test_link.py || fail "device link module parameters and load order"
+python3 test/test_uecapd.py || fail "the capability-file answerer"
+# Off by default, ordered before the phone service, outside the modem's way.
+ue=systemd/omamobile-modem-uecap.service
+for l in ConditionPathExists=/etc/omamobile/modem-uecap-enable \
+         ConditionDirectoryNotEmpty=/usr/lib/omamobile-vendor/modem/root/vendor/firmware/uecapconfig \
+         After=omamobile-modem.service Before=omamobile-sitd.service CapabilityBoundingSet= PrivateNetwork=yes \
+         'ExecCondition=+/usr/bin/python3 -I /usr/lib/omamobile-vendor/omamobile-modem-uecapd --check-free /dev/oem_ipc1'; do
+  grep -qxF "$l" $ue || fail "answerer unit: $l"
+done
+grep -qE '^(Requires|BindsTo|Requisite|PartOf|Conflicts|Restart|WantedBy|ExecStop|ExecStartPre)=' $ue &&
+  fail "answerer unit: ties nothing, restarts nothing, enables nothing"
+grep -qx 'Wants=omamobile-modem-uecap.service' systemd/omamobile-modem.service ||
+  fail "the modem unit only wants the answerer"
+grep -rqE '^(Requires|BindsTo|Requisite|PartOf|After|Before)=.*uecap' systemd &&
+  fail "no unit depends on the answerer"
+pass "capability-file answerer: off by default, wanted, never required"
 
 # spawn_optional keeps its job alive whatever the daemon's exit: run the
 # function from modem.conf under the library's errexit and pipefail with a
@@ -175,7 +191,8 @@ for f in usr/share/doc/omamobile-modem/README.md usr/lib/omamobile-vendor/omamob
          usr/lib/systemd/system/omamobile-modem.service usr/lib/udev/rules.d/60-omamobile-modem-nv-ro.rules \
          usr/lib/omamobile-vendor/omamobile-modem-nv-overlay usr/bin/omamobile-modem \
          usr/lib/systemd/system/omamobile-modem-nv-overlay.service usr/lib/systemd/system/omamobile-modem-nv-overlay.timer \
-         usr/lib/omamobile-vendor/omamobile-modem-switch usr/lib/omamobile-vendor/omamobile-modem-sleep-policy usr/share/polkit-1/actions/org.omamobile.modem.policy; do
+         usr/lib/omamobile-vendor/omamobile-modem-switch usr/lib/omamobile-vendor/omamobile-modem-sleep-policy usr/share/polkit-1/actions/org.omamobile.modem.policy \
+         usr/lib/omamobile-vendor/omamobile-modem-uecapd usr/lib/systemd/system/omamobile-modem-uecap.service; do
   [[ -e $stage/$f ]] || fail "staged $f"
 done
 grep -qx 'persist.vendor.modem.efs.clear.action=none' modem/props.conf ||
@@ -186,7 +203,7 @@ grep -qx 'vendor.modem.bin.path=/mnt/vendor/modem_img/images/default/modem.bin' 
 # host's own units, and a warning about one of those (they begin with the host's
 # unit path) failed the nightly publish on the build host on 2026-11-18.
 if command -v systemd-analyze >/dev/null; then
-  systemd-analyze verify --man=no "$stage"/usr/lib/systemd/system/omamobile-modem{.service,-inhibit.service,-boot.target} 2>&1 |
+  systemd-analyze verify --man=no "$stage"/usr/lib/systemd/system/omamobile-modem{.service,-inhibit.service,-boot.target,-uecap.service} 2>&1 |
     grep -v -e '^/usr/lib/systemd/' -e '^/lib/systemd/' -e '^/etc/systemd/' -e '^/run/systemd/' -e 'not executable' -e 'No such file' -e 'omamobile-aoc.service' -e 'omamobile-audio.service' \
       -e 'omamobile-sitd.service' -e 'omamobile-sit-data.service' -e 'omamobile-mmd.service' -e '^$' &&
     fail "unit verify" || true
