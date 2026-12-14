@@ -578,6 +578,10 @@ Item {
 
   function goHome() {
     // As the switcher's Home: an empty workspace, then the home page.
+    if (!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") && Quickshell.env("SWAYSOCK")) {
+      Quickshell.execDetached(["omamobile-home"])
+      return
+    }
     Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = \"empty\" })"])
     Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.home", "goHome", ""])
   }

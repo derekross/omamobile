@@ -17,9 +17,10 @@
 #   omamobile-home          go home
 #   omamobile-home --help
 #
-# Exit status: 0 when Hyprland took the switch, 1 when it didn't (no
-# Hyprland: a desktop session, a test). The home page call is best effort.
-# OMAMOBILE_HYPRCTL names another hyprctl, for the tests.
+# Exit status: 0 when the compositor took the switch, 1 when it didn't (no
+# compositor: a desktop session, a test). The home page call is best effort.
+# When HYPRLAND_INSTANCE_SIGNATURE is unset and SWAYSOCK is set, Sway is used
+# via swaymsg. OMAMOBILE_HYPRCTL / OMAMOBILE_SWAYMSG name test overrides.
 
 case ${1:-} in
   -h|--help)
@@ -34,8 +35,21 @@ case ${1:-} in
 esac
 
 hyprctl=${OMAMOBILE_HYPRCTL:-hyprctl}
+swaymsg=${OMAMOBILE_SWAYMSG:-swaymsg}
 status=0
-"$hyprctl" dispatch 'hl.dsp.focus({ workspace = "empty" })' >/dev/null 2>&1 || status=1
+if [[ -z ${HYPRLAND_INSTANCE_SIGNATURE:-} && -n ${SWAYSOCK:-} ]]; then
+  ws_json=$("$swaymsg" -t get_workspaces 2>/dev/null) || ws_json=""
+  if [[ -n $ws_json ]] && ws=$(jq -rn --argjson ws "$ws_json" '
+    ($ws | map(.num) | unique) as $used
+    | first(range(1; 1000) | select(. as $n | $used | index($n) | not))
+  ' 2>/dev/null) && [[ -n $ws ]]; then
+    "$swaymsg" workspace number "$ws" >/dev/null 2>&1 || status=1
+  else
+    status=1
+  fi
+else
+  "$hyprctl" dispatch 'hl.dsp.focus({ workspace = "empty" })' >/dev/null 2>&1 || status=1
+fi
 # ...and the home screens (omamobile.home) back on their home page.
 omarchy-shell -q shell call omamobile.home goHome '' >/dev/null 2>&1 || true
 exit "$status"
