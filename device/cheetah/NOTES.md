@@ -2,6 +2,24 @@
 
 Findings from real hardware, newest first. `BRINGUP-M1.md` is the research map written before first boot.
 
+## 2026-12-13: hardware video, off by default (overlays/mfc-test.dtso)
+
+The MFC v15.6 (google,gs201-mfc at 0x1c8d0000) is described in the kernel
+(gs201.dtsi, with cheetah's 256 MiB mfc_pool) but left disabled, as on panther
+(linux-omamobile#250). Its System MMUs and the S2MPUs in front of it are not
+described, so they stay in bypass, and Google's closed firmware, parsing
+whatever video an app hands it, can reach all memory below 4 GiB, the kernel's
+included. So it is off by default. `overlays/mfc-test.dtso` enables it for an
+owner who accepts that (add `mfc-test` to DTB_OVERLAYS); it also needs
+`s5p-mfc-v15.fw`, which `tools/extract-vendor-firmware` stages from the owner's
+own factory image. See VIDEO-DECODE-PLAN.md.
+
+Verified on the reference phone with the overlay on: s5p-mfc binds and registers
+a decoder (/dev/video*, s5p-mfc-dec) and encoder (s5p-mfc-enc); gstreamer's v4l2
+elements decode H.264 (High and baseline, 1080p), HEVC (Main) and VP9 (Profile
+0), and encode H.264. Non-4:2:0 profiles (HEVC Rext, VP9 Profile 1) are rejected
+by the firmware (MFC interrupt error 0x64), as expected.
+
 ## 2026-11-25: the 2026.11.24 test install
 
 The release's signed bundle, `omamobile-cheetah-2026.11.24`, installed on the

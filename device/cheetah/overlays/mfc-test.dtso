@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT
+/*
+ * Opt-in: hardware video decode and encode (the MFC v15.6, s5p-mfc) on the
+ * Pixel 7 Pro (cheetah), left disabled by default. The kernel describes the
+ * MFC (google,gs201-mfc at 0x1c8d0000) and cheetah's 256 MiB mfc_pool
+ * (gs201-cheetah.dts), but the node stays disabled because the MFC's two
+ * System MMUs and the S2MPUs in front of it are not described yet, so they
+ * stay in bypass and Google's closed firmware, parsing whatever video an app
+ * hands it, can reach all memory below 4 GiB, the kernel's included. Enable it
+ * only if you accept that: add "mfc-test" to this device's DTB_OVERLAYS. It
+ * also needs the firmware, mfc_fw.bin from your own factory image, which
+ * tools/extract-vendor-firmware stages as s5p-mfc-v15.fw. The s5p-mfc driver
+ * matches google,gs201-mfc (mfc_drvdata_v15) and sets a 32-bit DMA mask, which
+ * keeps the firmware and buffers below 4 GiB as the bypassed MMU requires.
+ * See VIDEO-DECODE-PLAN.md. Path, not label, so the base DTB needs no
+ * __symbols__.
+ */
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/video-codec@1c8d0000} {
+	status = "okay";
+};
