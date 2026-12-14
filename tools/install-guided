@@ -1743,10 +1743,13 @@ owner_answers() {
   tz=$(timedatectl show -p Timezone --value 2>/dev/null || true)
   [[ -n $tz ]] || tz=$(readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true)
   tz=${tz:-UTC}
+  # The laptop's own zone list. Most distributions keep it in
+  # /usr/share/zoneinfo; NixOS in /etc/zoneinfo, and TZDIR names it where set.
+  zoneinfo_has() { local d; for d in ${TZDIR:-} /usr/share/zoneinfo /etc/zoneinfo; do [[ -f $d/$1 ]] && { echo "$d"; return; }; done; }
   while true; do
     ask "    Time zone [$tz]: "
     timezone=${REPLY:-$tz}
-    [[ $timezone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -f /usr/share/zoneinfo/$timezone ]] && break
+    [[ $timezone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -n $(zoneinfo_has "$timezone") ]] && break
     note "That isn't a time zone (they look like Europe/Paris or America/New_York)."
   done
   while true; do
