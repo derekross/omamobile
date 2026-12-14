@@ -23,7 +23,7 @@ logical at scale 3).
 | `omamobile.voice` | `panel` (keepLoaded) | The voice bar, through Voxtype: hold the pill, or the keyboard's Mic key; it types, sends to an agent, or asks it |
 | `omamobile.access` | `panel` (keepLoaded) | The permission sheet: xdg-desktop-portal's "Allow Camera to use the camera?", in place of GTK's desktop dialog |
 | `omamobile.back` | `panel` (keepLoaded) | The back gesture: swipe in from the left or right edge for Escape; an app at its top level then asks for home (`omamobile-home`) |
-| `omamobile.mobilenetwork` | `panel` (keepLoaded) | The Mobile network page: carrier, signal, mobile data, data roaming, the APN and (under Advanced) the attach APN, the SIM PIN lock; Setup > Mobile network or the Mobile data tile's chevron. "No modem" without the modem stack (docs/TELEPHONY-APPS-PLAN.md 7.6) |
+| `omamobile.mobilenetwork` | `panel` (keepLoaded) | The Mobile network page: carrier, signal, mobile data, data roaming, the APN and (under Advanced) the attach APN, the SIM PIN lock, and the eSIM page (profiles on the eSIM chip: add, on and off, rename, delete); Setup > Mobile network or the Mobile data tile's chevron. "No modem" without the modem stack (docs/TELEPHONY-APPS-PLAN.md 7.6) |
 | lockpad | none | Not built; see [Lock screen](#lock-screen-pin-pad) for why and what upstream needs |
 
 ## Enabling
@@ -159,7 +159,7 @@ existed finds them under "Add tiles" too.
 | --- | --- |
 | Wi-Fi | `Networking.wifiEnabled` (NetworkManager); status shows the SSID. The chevron or a long-press opens the Wi-Fi picker (below) |
 | Bluetooth | `omarchy-bluetooth-power on/off`, the same rfkill path as Omarchy's Bluetooth panel. The chevron or a long-press opens the Bluetooth panel (below) |
-| Mobile data | `omamobile-sit data on/off` (omamobile-modem-sit), which starts or stops `omamobile-sit-data.service` through polkit; on while that unit is active, with the operator's name and technology from `/run/omamobile-sit/state.json` (just the technology when sitd has no name: a bare network code never shows) and "No signal" while unregistered. Its icon is the status bar's signal bars from that file's `signal`, crossed out only with no modem, mobile data off or no network. "No modem" until omamobile-sitd publishes that file, unless `omamobile-modem-start` refused to start the modem this boot and left why in `/run/omamobile/modem-refused` ("Off after a hang or reset", "Off: not provisioned"): then that line is the status, and `journalctl -b -u omamobile-modem` has the rest |
+| Mobile data | `omamobile-sit data on/off` (omamobile-modem-sit), which starts or stops `omamobile-sit-data.service` through polkit; on while that unit is active, with the operator's name and technology from `/run/omamobile-sit/state.json` (just the technology when sitd has no name: a bare network code never shows) and "No signal" while unregistered. Its icon is the status bar's signal bars from that file's `signal`, crossed out only with no modem, mobile data off or no network. "No modem" until omamobile-sitd publishes that file, unless `omamobile-modem-start` refused to start the modem this boot and left why in `/run/omamobile/modem-refused` ("Off after a hang or reset", "Off: not provisioned"): then that line is the status, and `journalctl -b -u omamobile-modem` has the rest. The chevron opens Mobile network; with no modem it stays where the modem was switched off (the page with the switch) and where the eSIM helper is installed (`esim=1`), and then opens the eSIM page (`{"page":"esim"}`) |
 | Airplane mode | Wi-Fi, Bluetooth and WWAN rfkill switches together; on when all are soft-blocked. Turning it off unblocks only the ones that were on (`~/.local/state/omamobile/airplane-restore`). NFC keeps its own tile, and the modem's radio (`omamobile-sit radio`) is not touched, since turning that back on needs a reboot today |
 | Hotspot | `nmcli device wifi hotspot con-name Hotspot` (NetworkManager makes the SSID and password; the Wi-Fi client link drops while it runs) and `nmcli connection down Hotspot`. Long-press opens the Wi-Fi picker |
 | Battery saver | power-profiles-daemon's `power-saver` profile, through `omarchy-powerprofiles-set autodetect power-saver/balanced` (remembered per AC or battery). omamobile-omarchy's follower (`lib/power-profile`) turns the profile into each CPU cluster's frequency limits. A device whose own thermal guard writes the same limits (the Pixel 8 Pro's, #946) ships `/usr/share/omamobile/power-profile-off`, so only one of them writes |
@@ -368,6 +368,59 @@ IPC:
 | `omarchy-shell shell call omamobile.quicksettings notificationRows ''` | JSON: the shade's rows as last read |
 | `omarchy-shell shell call omamobile.quicksettings clearNotifications ''` | Clear all, without the confirming tap |
 | `omarchy-shell shell call omamobile.quicksettings openSettings ''` | The gear: Omarchy's root menu |
+
+## omamobile.mobilenetwork
+
+The Mobile network page (`MobileNetwork.qml`) and, in the same window, the
+eSIM page (`EsimPage.qml`), so the activation code's field keeps the
+window's place above the on-screen keyboard. The SIM line above "Access
+point (APN)" leads to it; it shows only where omamobile-modem-sit's eSIM
+helper and lpac are installed (`status`'s `esim.available`, the same file
+check as the tile's `esim` key). `omarchy-shell shell summon
+omamobile.mobilenetwork '{"page":"esim"}'` opens the eSIM page directly.
+
+Everything goes through `omamobile-mobile-network esim VERB`
+(`bin/omamobile-mobile-network`, its docstring has the details), which
+relays `pkexec /usr/lib/omamobile-sit/omamobile-esim-helper[-write] VERB`:
+
+| Verb | polkit | When |
+| --- | --- | --- |
+| `probe` | no prompt | the page opens, every 3 s while it shows and nothing else runs, once per opening of Mobile network for the SIM line |
+| `info`, `list` | no prompt | the page opens; `list` after every change, `info` after a download or a delete |
+| `download`, `enable AID`, `disable AID`, `nickname AID`, `delete AID` | the owner's PIN | a button on the page |
+| `notifications` | the owner's PIN | never from the page (it removes the sent operator notices from the chip, and the helper sends them after every write); the command line only |
+
+The helper's answers are JSON lines (`step`, `preview`, `result`, `error`,
+`busy`, `warning`), scrubbed again by the relay: no ICCID beyond its last
+four digits, no EID, no activation code. What the page answers (the code and
+confirmation code, `{"preview":"accept"|"reject"}`, `{"cancel":true}`,
+`{"confirm":"delete"}`, `{"nickname":…}`) goes to the helper's stdin, never
+an argv. The helper itself hands the code to lpac on lpac's command line,
+because lpac 2b8cfbc takes it only as `-a` (and the confirmation code only as
+`-c`), with no environment or stdin form: while lpac runs, about a minute,
+any local process can read it in `/proc/<pid>/cmdline`. lpac runs as nobody,
+and the matching ID is single-use at the carrier's server.
+
+The page never shows the EID, offers no way to erase the chip, has no button
+that stops the mobile network (while omamobile-sitd holds the chip the last
+list stays greyed and nothing changes), and never turns a downloaded profile
+on by itself. Delete is a separate red button, refused for a profile that is
+on ("Turn it off first"), then the PIN. A download runs under a sleep
+inhibitor; Cancel works until step 7 (installing on the chip), and closing
+the page before then cancels it, after it lets it finish. On or off leaves
+the helper's restart marker, and the page offers Restart. While sitd doesn't
+report an eSIM slot the page says profiles give no service yet. Where the
+helper answers the modem as `unsupported` (a phone whose eSIM path through the
+modem isn't checked, or whose modem service is masked or missing) the page
+and the SIM line say "Not available on this phone" and offer nothing. A
+change asked for while a read still runs waits for that read to end, so it
+never meets the helper's lock after the PIN.
+
+`shell call omamobile.mobilenetwork snapshot ''` adds `page` and `esim`
+(state, sheet, profile counts, restart): no AIDs, names or digits.
+`OMAMOBILE_ESIM_HELPER` (tests only, ignored as root) points the relay and
+the tile at a stand-in helper run without pkexec. `test/mobilenetwork-render`
+draws both pages and every sheet offscreen against a stand-in backend.
 
 ## omamobile.launcher
 

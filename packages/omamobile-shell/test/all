@@ -1358,7 +1358,7 @@ python3 -c 'import json; assert {"id": "omamobile.mobilenetwork"} in json.load(o
 grep -c 'add_plugin omamobile.mobilenetwork' bin/omamobile-setup-user >/dev/null || fail "existing users get the Mobile network page"
 grep -c '"setup.mobile-network".*"when":"test -x \\/usr\\/lib\\/omamobile-sit\\/omamobile-sit-config".*summon omamobile.mobilenetwork' bin/omamobile-setup-user >/dev/null ||
   fail "Setup > Mobile network opens the page, only with the modem stack"
-grep -c '"omarchy-shell", "shell", "summon", "omamobile.mobilenetwork", "{}"' plugins/omamobile.quicksettings/QuickSettings.qml >/dev/null ||
+grep -c '"omarchy-shell", "shell", "summon", "omamobile.mobilenetwork", detailsView.payload' plugins/omamobile.quicksettings/QuickSettings.qml >/dev/null ||
   fail "the Mobile data tile's chevron opens the page"
 grep -c 'exclusionMode: ExclusionMode.Normal' $m >/dev/null || fail "the APN field stays above the on-screen keyboard"
 if grep -nE 'execDetached\(\[.*(pkexec|omamobile-sit-config)' $m; then fail "the page changes settings only through omamobile-mobile-network"; fi
@@ -1378,13 +1378,33 @@ tool = importlib.util.module_from_spec(spec)
 loader.exec_module(tool)
 if not tool.qmllint_path() or not os.path.isdir(os.path.join(tool.OMARCHY_PATH, "shell")):
     sys.exit(0)
-lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.mobilenetwork/MobileNetwork.qml")])
 noise = ("is not creatable", "QProcess::ExitStatus")
-bad = lint["errors"] + [w for w in lint["warnings"] if not any(n in w for n in noise)]
+bad = []
+for qml in ("MobileNetwork.qml", "EsimPage.qml", "SheetAction.qml", "GlyphTap.qml"):
+    lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.mobilenetwork/" + qml)])
+    bad += lint["errors"] + [w for w in lint["warnings"] if not any(n in w for n in noise)]
 for line in bad:
     print("  " + line)
 sys.exit(1 if bad else 0)
 PY
+# The eSIM page (EsimPage.qml): every change goes through the relay
+# (omamobile-mobile-network esim, pkexec inside it), whatever the page types
+# goes to the helper's stdin, never an argv, and the GUI has no purge, no
+# EID and no button that stops the mobile network.
+e=plugins/omamobile.mobilenetwork/EsimPage.qml
+grep -c 'stdinEnabled: true' $e >/dev/null && grep -c 'actionProc.write(actionProc.first)' $e >/dev/null ||
+  fail "the eSIM page answers the helper on its stdin"
+if grep -nE '"pkexec"|omamobile-esim-helper|\["lpac"|"/usr/bin/lpac"' $e; then fail "the eSIM page runs only omamobile-mobile-network esim"; fi
+if grep -niE 'purge|eidValue|"eid"|systemctl' $e plugins/omamobile.mobilenetwork/MobileNetworkModel.js; then
+  fail "no purge, no EID and no service control on the eSIM page"
+fi
+grep -c 'Model.esimArgv(verb, aid)' $e >/dev/null || fail "the eSIM verbs' argv come from the model (a verb and an AID)"
+grep -c 'page.probe = Model.probeBusy(page.probe, e.by)' $e >/dev/null ||
+  fail "a busy read keeps the last probe (its modem word) and only marks the chip held"
+grep -c 'onClicked: if (page.sheet !== "progress") page.cancelSheet()' $e >/dev/null || fail "a tap beside the progress sheet never cancels a download"
+if [[ -n ${OMAMOBILE_MN_RENDER:-} ]]; then
+  bash test/mobilenetwork-render "$OMAMOBILE_MN_RENDER" >/dev/null || fail "Mobile network and eSIM page render"
+fi
 pass "Mobile network page"
 bash -n bin/omamobile-sleepd || fail "omamobile-sleepd parses"
 bash test/sleepd.sh || fail "omamobile-sleepd"
