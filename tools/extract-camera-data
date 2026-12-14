@@ -459,7 +459,7 @@ def build(hal, with_pd):
     return init, modes
 
 
-def write_fw(path, init, modes, chip_id=CHIP_ID, bayer=0):
+def write_fw(path, init, modes, chip_id=CHIP_ID, bayer=0, *, gain_min=0, margin=10):
     hdr_size = 28
     mode_size = 28
     regs_blob = bytearray()
@@ -483,7 +483,7 @@ def write_fw(path, init, modes, chip_id=CHIP_ID, bayer=0):
                                  base + off, n)
     # IMX386: RGGB as read out with no flip [I]; analogue gain code 0..480 [I]
     hdr = struct.pack("<IHHHHHHHHII", FW_MAGIC, FW_VERSION, len(modes), chip_id,
-                      bayer, 0, 480, 10, 0, base + init_off, init_n)
+                      bayer, gain_min, 480, margin, 0, base + init_off, init_n)
     assert len(hdr) == hdr_size and len(mode_recs) == mode_size * len(modes)
     with open(path, "wb") as f:
         f.write(hdr + mode_recs + regs_blob)
@@ -1885,6 +1885,66 @@ def run_imx712(hal, args, out):
         print(f"wrote {out}: install as {FW_DIR}/imx712-uw.bin")
 
 
+# Pixel 7a, CP2A.260605.012. Only the two binned RAW10 modes tested on
+# hardware. The front and ultrawide use the same IMX712 settings on lynx.
+# width, height, CSI mode, binning pattern, LLP, FLL, exposure, gain,
+# VT pre-divider/multiplier, output pre-divider/multiplier/system divider.
+LYNX_MODES = {
+    0x712: (2104, 1536, 3, 0x22, 2932, 1768, 1758, 0, 3, 76, 3, 135, 1),
+    0x787: (2312, 1736, 2, 0x44, 19136, 1912, 1848, 230, 3, 268, 2, 295, 4),
+}
+
+
+def lynx_mode(chip, variants):
+    def pairs(rows):
+        if not rows or any(delay or not 0 <= v <= 255 for _, v, delay in rows):
+            die("expected non-empty 8-bit lynx settings without delays")
+        return [(r, v) for r, v, _ in rows]
+
+    # The HAL also contains a different IMX712 variant. Select by mode
+    # across all providers, keeping the init list from the same provider.
+    matches = []
+    for init, records, _ in variants:
+        for _, rows in records:
+            rd = {r: v for r, v, _ in rows}
+            size = r16(rd, 0x034C), r16(rd, 0x034E)
+            if size == LYNX_MODES[chip][:2]:
+                matches.append((init, rows))
+    if len(matches) != 1:
+        die(f"expected exactly one lynx IMX{chip:x} mode, found {len(matches)}")
+    init, regs = map(pairs, matches[0])
+    rd = dict(regs)
+    words = (0x034C, 0x034E, 0x0342, 0x0340, 0x0202, 0x0204, 0x0306, 0x030E)
+    if any(a not in rd or a + 1 not in rd for a in words):
+        die("incomplete lynx timing")
+    w, h, llp, fll, exposure, gain, vt, op = (r16(rd, a) for a in words)
+    timing = (w, h, rd.get(0x0114), rd.get(0x0901), llp, fll, exposure, gain,
+              rd.get(0x0305), vt, rd.get(0x030D), op, rd.get(0x030B))
+    if (timing != LYNX_MODES[chip] or r16(dict(init), 0x0136) != 0x1893
+            or r16(rd, 0x0112) != 0x0A0A or rd.get(0x0900) != 1):
+        die(f"unrecognised lynx IMX{chip:x} timing or format")
+    if chip == 0x712:
+        info = mode_info(regs)
+        if not info or info["pixel_rate"] != 311296000 or info["link_freq"] != 552960000:
+            die("unexpected lynx IMX712 clock")
+    else:
+        # Three C-PHY trios. GS201 takes half the symbol rate.
+        info = dict(width=w, height=h, llp=llp, fll=fll, binning=1,
+                    pixel_rate=EXCK_HZ * vt // rd[0x0305],
+                    link_freq=EXCK_HZ * op // rd[0x030D] // rd[0x030B] // 2)
+    return init, [(info, regs)], gain, fll - exposure
+
+
+def run_lynx(hal, args, out):
+    chip = 0x712 if args.sensor == "lynx-imx712" else 0x787
+    init, modes, gain, margin = lynx_mode(chip, samsung_candidates(Emu(hal), chip))
+    info = modes[0][0]
+    print(f"lynx IMX{chip:x}: {info['width']}x{info['height']}, link {info['link_freq']} Hz")
+    if not args.list:
+        write_fw(out, init, modes, chip, gain_min=gain, margin=margin)
+        print(f"wrote {out}")
+
+
 SENSORS = {
     "imx386": ("imx386-uw.bin", run_imx386),
     "s5kgn1": ("s5kgn1-main.bin", run_s5kgn1),
@@ -1893,6 +1953,8 @@ SENSORS = {
     "s5kgn8": ("s5kgn8-main.bin", lambda h, a, o: run_samsung(h, a, o, "s5kgn8")),
 
     "imx712": ("imx712-uw.bin", run_imx712),
+    "lynx-imx712": ("lynx-imx712.bin", run_lynx),
+    "lynx-imx787": ("lynx-imx787.bin", run_lynx),
 }
 # The Pixel 7 Pro's four; the Pixel 9a's are named one at a time.
 ALL_SENSORS = ("imx386", "s5kgn1", "s5k3j1", "s5kgm5")
@@ -1909,7 +1971,8 @@ def main():
                     help="imx386 (ultrawide), s5kgn1 (main), s5k3j1 (front), "
                     "s5kgm5 (telephoto) or all (default: those four, the Pixel 7 "
                     "Pro); imx712 and s5kgn8 are the Pixel 9a ultrawide and "
-                    "main cameras; none writes only "
+                    "main cameras; lynx-imx712 and lynx-imx787 are the Pixel 7a "
+                    "front/ultrawide and main cameras; none writes only "
                     "the DC-PHY file")
     ap.add_argument("-o", "--output", help="the sensor's data file (one sensor only)")
     ap.add_argument("-d", "--dir", default=".",

@@ -28,6 +28,13 @@ private slots:
             QVERIFY(f.open(QIODevice::WriteOnly));
             f.write("printf '%s\\n' '" + it.value() + "'\n");
         }
+        // "rec": a charger that starts with no limit, takes every set, and logs each call's arguments
+        QVERIFY(QDir(m_stubs.path()).mkpath("rec"));
+        QFile rec(stubs("rec") + "/charge.sh");
+        QVERIFY(rec.open(QIODevice::WriteOnly));
+        rec.write("printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/calls\"\n"
+                  "case $1 in set) printf '{\"available\":true,\"limit\":%s}\\n' \"$3\" ;;\n"
+                  "*) printf '{\"available\":true,\"limit\":100}\\n' ;; esac\n");
     }
     void probeShowsTheBatteryRowOnlyWhenTheBackendSaysAvailable() {
         Backend on;
@@ -117,13 +124,17 @@ private slots:
         QQmlComponent component(&engine, QUrl("qrc:/BatteryPage.qml"));
         std::unique_ptr<QObject> page(component.create());
         QVERIFY2(page, qPrintable(component.errorString()));
-        QCOMPARE(page->property("levels").toList().size(), 5);
+        QCOMPARE(page->property("minimum").toInt(), 50);
+        QCOMPARE(page->property("maximum").toInt(), 100);
+        QCOMPARE(page->property("step").toInt(), 5);
         // the page runs `charge get` through the runner and leaves "busy" with the stub's answer
         QTRY_VERIFY(!page->property("busy").toBool());
         if (stub == "on") {
             QVERIFY(page->property("available").toBool());
             QCOMPARE(page->property("limit").toInt(), 90);
-            QVERIFY(page->property("status").toString().startsWith("Stops charging at this level"));
+            QVERIFY(page->property("limiting").toBool());
+            QCOMPARE(page->property("chosen").toInt(), 90);
+            QCOMPARE(page->property("status").toString(), QString("Charging stops at 90\u00a0% and starts again at 85\u00a0%."));
         } else {
             QVERIFY(!page->property("available").toBool());
             QCOMPARE(page->property("status").toString(), QString("Settings cannot set a charge limit on this phone."));
@@ -131,9 +142,74 @@ private slots:
         QMetaObject::invokeMethod(page.get(), "apply", QVariant(QVariantMap{{"available", true}, {"limit", 85}}));
         QVERIFY(page->property("available").toBool());
         QCOMPARE(page->property("limit").toInt(), 85);
-        QVERIFY(page->property("status").toString().startsWith("Stops charging at this level"));
+        QCOMPARE(page->property("chosen").toInt(), 85);
+        QCOMPARE(page->property("status").toString(), QString("Charging stops at 85\u00a0% and starts again at 80\u00a0%."));
+        // 100 is no limit: the switch reads off, and the slider keeps the last limit
+        QMetaObject::invokeMethod(page.get(), "apply", QVariant(QVariantMap{{"available", true}, {"limit", 100}}));
+        QVERIFY(!page->property("limiting").toBool());
+        QCOMPARE(page->property("chosen").toInt(), 85);
+        QCOMPARE(page->property("status").toString(), QString("Off: the battery charges to 100\u00a0%."));
         QMetaObject::invokeMethod(page.get(), "apply", QVariant(QVariantMap{{"available", false}}));
         QCOMPARE(page->property("status").toString(), QString("Settings cannot set a charge limit on this phone."));
+    }
+    void batteryPageSwitchAndSliderSendTheLimit() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("rec"));
+        Backend backend; // its own probe runs `charge get` too: give it the "off" stub, so only the page's calls are logged
+        backend.setBackendDir(stubs("off"));
+        QFile::remove(stubs("rec") + "/calls");
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/BatteryPage.qml"));
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        auto *toggle = page->findChild<QObject *>("chargeLimitSwitch");
+        auto *slider = page->findChild<QObject *>("chargeLimitSlider");
+        QVERIFY(toggle && slider);
+        // no limit yet: the switch is off, the slider waits at 80 and can't be moved
+        QCOMPARE(page->property("limit").toInt(), 100);
+        QVERIFY(!toggle->property("checked").toBool());
+        QVERIFY(!slider->property("enabled").toBool());
+        QCOMPARE(slider->property("value").toInt(), 80);
+        auto call = [&](const char *method, const QVariant &arg) {
+            QVariant sent;
+            QVERIFY(QMetaObject::invokeMethod(page.get(), method, Q_RETURN_ARG(QVariant, sent), Q_ARG(QVariant, arg)));
+            QVERIFY2(sent.toBool(), method);
+            QTRY_VERIFY(!page->property("busy").toBool());
+        };
+        // on: the slider's value; then the slider, snapped to a step; off: 100; on again: the last limit
+        call("setEnabled", true);
+        QCOMPARE(page->property("limit").toInt(), 80);
+        QVERIFY(toggle->property("checked").toBool());
+        QVERIFY(slider->property("enabled").toBool());
+        call("commit", 54);
+        QCOMPARE(page->property("limit").toInt(), 55);
+        QCOMPARE(slider->property("value").toInt(), 55);
+        call("setEnabled", false);
+        QCOMPARE(page->property("limit").toInt(), 100);
+        QVERIFY(!toggle->property("checked").toBool());
+        QCOMPARE(slider->property("value").toInt(), 55);
+        call("setEnabled", true);
+        QCOMPARE(page->property("limit").toInt(), 55);
+        // the slider below 50 stops at 50; at 100 it turns the limit off, and on again starts from 80
+        call("commit", 20);
+        QCOMPARE(page->property("limit").toInt(), 50);
+        call("commit", 100);
+        QVERIFY(!page->property("limiting").toBool());
+        QVERIFY(!toggle->property("checked").toBool());
+        call("setEnabled", true);
+        QCOMPARE(page->property("limit").toInt(), 80);
+        // the value the charger already holds starts nothing
+        QVariant sent;
+        QVERIFY(QMetaObject::invokeMethod(page.get(), "commit", Q_RETURN_ARG(QVariant, sent), Q_ARG(QVariant, 80)));
+        QVERIFY(!sent.toBool());
+        QFile calls(stubs("rec") + "/calls");
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(calls.readAll()).split('\n', Qt::SkipEmptyParts),
+                 QStringList({"get", "set limit 80", "set limit 55", "set limit 100", "set limit 55", "set limit 50",
+                              "set limit 100", "set limit 80"}));
     }
     void searchHasOnlyImplementedRoutesAndBackClearsIt() {
         Backend backend;
