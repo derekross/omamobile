@@ -76,7 +76,12 @@ Item {
       savedOutOfRange: savedRows.map(function(profile) { return profile.name }),
       action: actionKind ? { kind: actionKind, ssid: actionSsid } : null,
       failure: failureText ? { ssid: failureSsid, text: failureText } : null,
-      sheet: sheet
+      sheet: sheet,
+      // Whether the list shows its last row, so a drag up has nothing to
+      // scroll. The picture can't tell: a list that ends just above the
+      // page's strip looks like one cut off there.
+      // tools/phone-gesture-test skips 03 and 04 when it does.
+      listAtEnd: list.visible && list.atYEnd
     })
   }
 

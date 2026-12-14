@@ -101,6 +101,39 @@ tree and goes away if stock is restored.
 20 s and panics, and `panic=10` reboots the phone. ABL then starts the
 active slot, A, which is the rescue.
 
+## 2026-12-09: Adreno 630 renders with freedreno
+
+Booted with `fastboot boot` (netfilter kernel), root on `userdata`.
+Nothing on the phone's other partitions was written.
+
+- **The zap shader** is this phone's own `a630_zap.mbn`, built from the
+  `/firmware/a630_zap.*` files in the stock OxygenOS 11.1.2.2 `vendor`
+  image and placed at `qcom/sdm845/OnePlus/enchilada/a630_zap.mbn` under
+  `/usr/lib/firmware`. It is signed for this phone and is not committed.
+  With it the GPU probes and the 2026-11-05 `-2` is gone.
+- **Mesa**: the project's `mesa 1:26.2.4-1.4` is built without
+  freedreno, so it has no driver for this GPU. ALARM's
+  `extra/mesa 1:26.3.1-3` and `vulkan-freedreno` replace it (the same
+  swap as [r8q](../r8q/NOTES.md)); `IgnorePkg = mesa` keeps a project
+  build from putting it back. [#1140](https://github.com/derekross/omamobile/pull/1140)
+  and [#500](https://github.com/derekross/omamobile/pull/500) would add freedreno to the
+  project's package.
+- `eglinfo` reports `FD630`, OpenGL ES 3.2. The normal Omarchy session
+  on Hyprland 0.57.0 runs at 1080x2280, scale 3, with the lock screen
+  and on-screen keyboard drawn by the GPU; it stayed up for 40 minutes
+  with no msm or GPU-fault messages.
+- **Touch** (Synaptics S3706B) works by hand in that session: unlocking
+  with the PIN pad, swipes, opening the menus and launching apps.
+- **One unexplained crash**: the first session after bring-up aborted
+  on Hyprland's graphics-reset check (`glGetGraphicsResetStatus`), with
+  no GPU hang in the kernel log, and the watchdog restarted it in safe
+  mode. A restart of the session did not reproduce it.
+- **Still missing**: the remote processors (audio DSP, compute DSP,
+  sensor hub, modem) stay offline. Their firmware is signed for this
+  phone in the same way and lives under the same
+  `qcom/sdm845/OnePlus/enchilada/` path, so Wi-Fi, audio, sensors and
+  the modem wait on the same kind of install-time copy.
+
 ## 2026-11-11: `sde`'s GPT, and what marking `boot_b` would reach
 
 Groundwork for this phone's [CONTRIBUTING](../../CONTRIBUTING.md) §3.1
@@ -225,7 +258,8 @@ Same boot as the firewall fix (`fastboot boot`, netfilter kernel, root on
 and is not in linux-firmware, so `adreno_load_gpu` fails with `-2` and
 the compositor cannot start. Like the modem's firmware, it has to come
 from the phone's own partitions at install time and is never committed;
-the modem/rmtfs plan will say how, before any radio step.
+the modem/rmtfs plan will say how, before any radio step. Resolved on
+2026-12-09 (entry above).
 
 ## 2026-11-04: RAM-only first light
 

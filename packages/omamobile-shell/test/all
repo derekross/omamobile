@@ -107,10 +107,12 @@ python3 -c 'import json; assert {"id": "omamobile.back"} in json.load(open("prof
   || fail "the phone profile enables the back gesture"
 grep -c 'add_plugin omamobile.back' bin/omamobile-setup-user >/dev/null || fail "existing users get the back gesture"
 grep -c "google,zumapro-tegu' >/dev/null && scale='8 \\\\/ 3'" bin/omamobile-setup-user >/dev/null || fail "the 9a's scale is 8/3"
-# the seeded line stays valid Lua for both scales
-for sc in 3 '8 \/ 3'; do
+grep -cF "samsung,gta7litewifi' >/dev/null && { scale=1.25; tablet=1; }" bin/omamobile-setup-user >/dev/null || fail "the Galaxy Tab A7 Lite's scale is 1.25"
+grep -cF 's/^local omarchy_gdk_scale = 2$/local omarchy_gdk_scale = 1/' bin/omamobile-setup-user >/dev/null || fail "the Galaxy Tab A7 Lite's GDK scale is 1"
+# the seeded line stays valid Lua for every scale
+for sc in 3 '8 \/ 3' 1.25; do
   t=$(printf 'local omarchy_monitor_scale = 2\n' | sed "s/^local omarchy_monitor_scale = .*/local omarchy_monitor_scale = $sc/")
-  [[ $t == 'local omarchy_monitor_scale = 3' || $t == 'local omarchy_monitor_scale = 8 / 3' ]] || fail "the seeded scale line ($t)"
+  [[ $t == 'local omarchy_monitor_scale = 3' || $t == 'local omarchy_monitor_scale = 8 / 3' || $t == 'local omarchy_monitor_scale = 1.25' ]] || fail "the seeded scale line ($t)"
 done
 grep -c 'Quickshell.execDetached(BackModel.ESCAPE_ARGV)' "$b" >/dev/null || fail "back sends Escape through BackModel"
 grep -c 'WlrLayershell.namespace: "omamobile-back"' "$b" >/dev/null || fail "back strips' namespace"
@@ -150,6 +152,9 @@ for panel in WifiPanel BluetoothPanel; do
   grep -c 'else root.backRequested()' "plugins/omamobile.quicksettings/$panel.qml" >/dev/null || fail "$panel: Escape goes back to quick settings"
 done
 grep -c 'Keys.onEscapePressed: root.backRequested()' plugins/omamobile.quicksettings/RecordPanel.qml >/dev/null || fail "RecordPanel: Escape goes back to quick settings"
+# The Wi-Fi page says whether its list shows its last row
+# (tools/phone-gesture-test skips 03 and 04 when it does).
+grep -c 'listAtEnd: list.visible && list.atYEnd' plugins/omamobile.quicksettings/WifiPanel.qml >/dev/null || fail "WifiPanel: wifiPanel says whether the list shows its last row"
 grep -c 'if (root.actionsOpen && root.actionPage === "pick") root.actionPage = "menu"' plugins/omamobile.switcher/Switcher.qml >/dev/null || fail "recent apps: Escape on Show with… goes back to the menu"
 hs=plugins/omamobile.home/HomeSheets.qml
 grep -c 'onPatchChanged: sheets.settingsUnsaved = HomeModel.settingsChanged(patch, config)' "$hs" >/dev/null || fail "the settings sheet knows its unsaved edits"
@@ -1477,6 +1482,8 @@ grep -B3 'touch ~/.local/state/omarchy/toggles/omamobile-sleep$' bin/omamobile-s
    && -f $tmp/root/usr/lib/systemd/user/omamobile-portal-access.service \
    && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.access/AccessSheet.qml ]] \
   || fail "install stages the permission sheet and its portal files"
+[[ -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.quicksettings/screenshot.sh ]] \
+  || fail "install stages the Quick Settings screenshot helper"
 [[ -x $tmp/root/usr/bin/omamobile-widget && -f $tmp/root/usr/share/omamobile/shell/WIDGETS.md \
    && -f $tmp/root/usr/share/omamobile/shell/widget-template/manifest.json \
    && -f $tmp/root/usr/share/omamobile/shell/widget-examples/countdown/Widget.qml ]] \
@@ -1491,6 +1498,7 @@ OMAMOBILE_POWER_KEY_ANDROID=1 test/keys.sh || fail "omamobile-keys, with the pow
 test/home-command.sh || fail "omamobile-home"
 test/reboot-command.sh || fail "omamobile-reboot"
 bash test/dnd-state.sh || fail "the Do Not Disturb read on Omarchy 4.5 and 4.0"
+bash test/screenshot-tile.sh || fail "Quick Settings screenshot refuses dark panels"
 
 # Every surface on Back's list, and the order, in Qt.
 rc=0; out=$(python3 -B test/back-surfaces.py 2>&1) || rc=$?

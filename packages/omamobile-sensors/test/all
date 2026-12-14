@@ -55,11 +55,16 @@ on = ('plane[35]: plane-0\n\tcrtc=crtc-0\ncrtc[37]: crtc-0\n\tenable=1\n\tactive
       'connector[39]: DSI-1\n\tcrtc=crtc-0\n')
 off = ('crtc[37]: crtc-0\n\tenable=0\n\tactive=0\n\tmode: "": 0 0 0 0 0 0 0 0 0 0 0x0 0x0\n'
        'connector[39]: DSI-1\n\tcrtc=(null)\n')
+# the panel DPMS-off: the CRTC keeps enable=1 and its mode, only active=0
+dpms = ('crtc[37]: crtc-0\n\tenable=1\n\tactive=0\n'
+        '\tmode: "1344x2992": 120 541764 1344 1424 1448 1490 2992 3004 3008 3030 0x48 0x0\n'
+        'connector[39]: DSI-1\n\tcrtc=crtc-0\n')
 # an external display active on another CRTC, the panel at 60 Hz
 two = ('crtc[36]: crtc-1\n\tactive=1\n\tmode: "1920x1080": 30 1 1 1 1 1 1 1 1 1 0x0 0x0\n'
        'crtc[37]: crtc-0\n\tactive=1\n\tmode: "1344x2992": 60 270882 1344 1 1 1 2992 1 1 1 0x48 0x0\n'
        'connector[38]: DP-1\n\tcrtc=crtc-1\nconnector[39]: DSI-1\n\tcrtc=crtc-0\n')
 assert b.drm_panel_hz(on) == 120 and b.drm_panel_hz(off) is None and b.drm_panel_hz(two) == 60
+assert b.drm_panel_hz(dpms) is None                  # mode kept, but not active
 os.environ.pop('OMAMOBILE_PANEL_HZ', None)
 open(st, 'w').write(on)
 assert b.panel_refresh_hz() == 60                     # unset: 60, as before (the 7 Pro)
@@ -69,6 +74,8 @@ os.environ['OMAMOBILE_PANEL_HZ'] = 'drm'
 assert b.panel_refresh_hz() == 120
 open(st, 'w').write(off)
 assert b.panel_refresh_hz() == 60                     # panel off: 60, logged once
+open(st, 'w').write(dpms)
+assert b.panel_refresh_hz() == 60                     # DPMS-off: 60
 b.DRM_STATE_GLOB = os.path.join(sys.argv[1], 'none', '*')
 assert b.panel_refresh_hz() == 60                     # no debugfs
 PY
