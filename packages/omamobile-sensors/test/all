@@ -140,6 +140,9 @@ assert len(sent(usf.REQ_STOP_SAMPLING)) == 1
 PY
 pass "gyroscope rates, records, AoC clock and USF backend"
 
+python3 -B test/autorotate_debounce.py >/dev/null || fail "autorotate debounce"
+pass "autorotate debounce, refresh rate and subclass compatibility"
+
 # D-Bus round trip on a private session bus: test backend -> autorotate (dry run)
 if command -v dbus-run-session >/dev/null; then
   # A private state directory: the user's own rotation lock must not apply
