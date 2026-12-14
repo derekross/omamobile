@@ -1186,6 +1186,9 @@ isolated.
   two hubs and the RTL8153 at 5000M, the USB 2 side (hubs, audio, HID, billboard) at 480M/12M,
   Ethernet up, charger input limit 3 A. One recovered `device not accepting address 2` on the
   SuperSpeed hub; no HC died or Host System Error, no tcpm error, no oops.
+- **The dock's RTL8153 needs `rtl_nic/rtl8153a-3.fw`** (2026-12-13), from `linux-firmware-realtek`,
+  which device-cheetah now depends on. Without it `r8152` logs `unable to load firmware patch
+  rtl_nic/rtl8153a-3.fw (-2)` and runs the chip unpatched.
 - Each reboot and the reset landed in fastboot (the known landing on this phone), then
   `fastboot reboot` after the identity check.
 - `tools/kernel-pr-check --build --merge` on #376's updated branch: all ok (dtschema not
