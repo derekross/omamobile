@@ -8,6 +8,9 @@ Wants=rmtfs.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# A modem that never comes up must not hang the boot: oneshot has no
+# start timeout by default, so cap it and let Wi-Fi fail instead.
+TimeoutStartSec=150
 ExecStart=/usr/bin/omamobile-dipper-wlan-up
 
 [Install]

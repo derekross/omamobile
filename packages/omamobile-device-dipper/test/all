@@ -51,6 +51,7 @@ done
 grep -q '^blacklist ath10k_snoc$' "$tmp/root/usr/lib/modprobe.d/omamobile-dipper-wlan.conf" || fail "udev does not load the WLAN driver before the modem"
 grep -q '^After=rmtfs.service$' "$tmp/root/usr/lib/systemd/system/omamobile-dipper-wlan.service" || fail "the WLAN service waits for rmtfs"
 grep -q '^ExecStart=/usr/bin/omamobile-dipper-wlan-up$' "$tmp/root/usr/lib/systemd/system/omamobile-dipper-wlan.service" || fail "the WLAN service runs the loader"
+grep -q '^TimeoutStartSec=150$' "$tmp/root/usr/lib/systemd/system/omamobile-dipper-wlan.service" || fail "a stuck modem costs Wi-Fi, not the boot"
 grep -q 'exec modprobe ath10k_snoc' "$tmp/root/usr/bin/omamobile-dipper-wlan-up" || fail "the loader loads the WLAN driver"
 [[ -x "$tmp/root/usr/bin/omamobile-dipper-wlan-up" ]] || fail "the WLAN loader is executable"
 [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-dipper-wlan.service") == ../omamobile-dipper-wlan.service ]] || fail "the WLAN service is enabled by vendor link"
