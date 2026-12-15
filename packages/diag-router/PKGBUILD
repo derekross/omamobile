@@ -21,7 +21,7 @@ source=("diag-$_commit.tar.gz::https://github.com/linux-msm/diag/archive/$_commi
         diag-router.service
         0001-gate-unix-socket-and-require-root-peercred.patch)
 sha256sums=('eb2b9cbc692aefe67272ace1ff78d0c448b514f3785248b1a81655aa5f3c9a35'
-            '049d450a8f53f351d153d3ae893ee108d97bf7f3d8367886f44b0b9006e9bd24'
+            '07cb01286536442d01e9f1e5bd0db8ea30c8c293746119fc4a6bf7e0f88aca03'
             '1d8afb1ad799443afe0bfd65e6706a859d79f5dec61846b9b714447cb592e785')
 
 prepare() {

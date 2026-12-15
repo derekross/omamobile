@@ -74,6 +74,7 @@ for directive in \
   'ProtectKernelLogs=yes' \
   'ProtectControlGroups=yes' \
   'ProtectClock=yes' \
+  'DeviceAllow=char-rpmsg_char rw' \
   'ProtectHostname=yes' \
   'LockPersonality=yes' \
   'MemoryDenyWriteExecute=yes' \
