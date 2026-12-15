@@ -150,7 +150,7 @@ new file mode 100644
 +    }
 +  }
 +  onWakeSerialChanged: refresh()
-+  Component.onCompleted: refresh()
++  Component.onCompleted: if (lit) refresh()
 +
 +  Timer {
 +    interval: 15000
