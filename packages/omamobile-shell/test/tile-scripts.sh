@@ -12,7 +12,7 @@ pass() { printf 'ok - %s\n' "$1"; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fake=$tmp/bin; basic=$tmp/basic; log=$tmp/log
 mkdir -p "$fake" "$basic" "$tmp/home/.local/state/omarchy/current" "$tmp/state"
-for tool in sh awk sort cat head grep mkdir rm timeout printf; do
+for tool in sh awk sort cat head grep mkdir mktemp rm timeout printf; do
   ln -s "$(command -v "$tool")" "$basic/$tool"
 done
 : >"$log"
@@ -213,3 +213,12 @@ stub busctl 'exit 1'
 out=$(env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" OMAMOBILE_RFKILL_SYSFS="$tmp/rfkill-sysfs" PATH="$fake:$basic" sh "$dir/tile-state.sh")
 expect "$out" "powerprofile=balanced" "tile-state.sh falls back to powerprofilesctl when busctl fails"
 pass "tile-state.sh reads rfkill via sysfs and powerprofile via busctl with fallback"
+
+# Without mktemp the probes still get a private scratch directory (mkdir -m 700,
+# no -p) in the runtime directory, and nothing is left behind.
+nomk=$tmp/nomktemp; mkdir -p "$nomk" "$tmp/run-nomk"
+for tool in "$basic"/*; do [ "${tool##*/}" = mktemp ] || ln -s "$(readlink "$tool")" "$nomk/${tool##*/}"; done
+out=$(env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run-nomk" OMAMOBILE_RFKILL_SYSFS="$tmp/rfkill-sysfs" PATH="$fake:$nomk" sh "$dir/tile-state.sh")
+expect "$out" "powerprofile=balanced" "tile-state.sh works without mktemp"
+[ -z "$(ls -A "$tmp/run-nomk")" ] || fail "tile-state.sh leaves its scratch directory behind without mktemp"
+pass "tile-state.sh falls back to a private mkdir when mktemp is missing"

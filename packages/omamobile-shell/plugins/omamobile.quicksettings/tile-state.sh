@@ -36,7 +36,13 @@
 t() { timeout 3 "$@" 2>/dev/null; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-tmp=$(mktemp -d 2>/dev/null) || { tmp="${TMPDIR:-/tmp}/omamobile-tile-state.$$"; mkdir -p "$tmp"; }
+# A private scratch directory for the concurrent probes. mktemp -d first, then
+# mktemp in the user's runtime directory; as a last resort a mkdir -m 700 with
+# no -p, which fails instead of accepting a directory someone else made first.
+rtd=${XDG_RUNTIME_DIR:-/tmp}
+tmp=$(mktemp -d 2>/dev/null) || tmp=$(mktemp -d -p "$rtd" 2>/dev/null) ||
+  { tmp="$rtd/omamobile-tile-state.$$"; mkdir -m 700 "$tmp" 2>/dev/null; } || {
+    echo "tile-state.sh: no private scratch directory" >&2; exit 1; }
 trap 'rm -rf "$tmp"' EXIT
 
 # airplane: read /sys/class/rfkill directly (zero fork) when present, falling
