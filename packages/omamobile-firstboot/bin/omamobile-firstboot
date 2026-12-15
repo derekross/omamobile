@@ -327,7 +327,7 @@ s_ssh() {
     add_keys "$ROOT/root/.ssh" root:root
     add_keys "$home/.ssh" "$U:$U"
   fi
-  systemctl enable sshd.service
+  systemctl enable --no-reload sshd.service
 }
 
 # Omarchy's setup leaves, in Omarchy's order, as Omarchy's own runner runs them
