@@ -450,3 +450,130 @@ class EarpieceUnitTests(unittest.TestCase):
             self.assertEqual(audio.earpiece_argv(False), ['systemctl', 'start', 'omamobile-earpiece@off.service'])
         with patch.object(voice_audio.os.path, 'exists', return_value=False):
             self.assertEqual(audio.earpiece_argv(True), [audio.earpiece_cmd, 'earpiece', 'on'])
+
+
+class SpeakerphoneTests(AudioCleanupTests):
+    def setup_earpiece_audio(self, *, speaker_status='ok: stage media, protection firmware\n',
+                             speaker_levels=None, fail_on=None):
+        events = []
+        current_levels = {
+            'Top Analog PCM Volume': '6', 'Bottom Analog PCM Volume': '10',
+            'Top Digital PCM Volume': '657', 'Bottom Digital PCM Volume': '0',
+        }
+        sp_levels = {
+            'Top Analog PCM Volume': '10', 'Bottom Analog PCM Volume': '10',
+            'Top Digital PCM Volume': '737', 'Bottom Digital PCM Volume': '737',
+        }
+        if speaker_levels:
+            sp_levels.update(speaker_levels)
+
+        def run(args, **kwargs):
+            mode = args[-1].replace('omamobile-earpiece@', '').replace('.service', '')
+            events.append(('earpiece', mode))
+            if fail_on == mode:
+                class R:
+                    returncode = 1
+                    stdout = f'omamobile-speaker: refused {mode}\n'
+                    stderr = ''
+                return R()
+            if mode == 'on':
+                current_levels.update({
+                    'Top Analog PCM Volume': '6', 'Bottom Analog PCM Volume': '10',
+                    'Top Digital PCM Volume': '657', 'Bottom Digital PCM Volume': '0',
+                })
+                with open(STATUS, 'w') as f:
+                    f.write('ok: stage media, mode earpiece: Top 657/6; Bottom muted (Digital PCM Volume 0); x\n')
+            else:
+                current_levels.update(sp_levels)
+                with open(STATUS, 'w') as f:
+                    f.write(speaker_status)
+            class R:
+                returncode = 0
+                stdout = stderr = ''
+            return R()
+
+        audio, _ = self.fixture()
+        audio.earpiece_cmd = '/usr/bin/omamobile-speaker-protection'
+        orig_mixer = audio.mixer
+        def mixer(action, name, value=None):
+            if action == 'cget' and name in current_levels:
+                return f'  : values={current_levels[name]}\n'
+            if action == 'cset' and name == 'Incall Sink Mute':
+                events.append(('sink_mute', value))
+            return orig_mixer(action, name, value)
+        audio.mixer = mixer
+        return audio, events, run
+
+    def test_speakerphone_switch_mutes_sink_and_verifies_ceilings(self):
+        audio, events, run = self.setup_earpiece_audio()
+        self.assertTrue(audio.speaker_available)
+        with patch.object(voice_audio.subprocess, 'run', run):
+            with audio:
+                self.assertFalse(audio.speaker)
+                events.clear()
+                audio.set_speaker(True)
+                self.assertTrue(audio.speaker)
+                self.assertEqual(events, [('sink_mute', '1'), ('earpiece', 'off'), ('sink_mute', '0')])
+                # Idempotent when already in speakerphone mode.
+                events.clear()
+                audio.set_speaker(True)
+                self.assertEqual(events, [])
+                audio.set_speaker(False)
+                self.assertFalse(audio.speaker)
+                self.assertEqual(events, [('sink_mute', '1'), ('earpiece', 'on'), ('sink_mute', '0')])
+
+    def test_speakerphone_accepts_verified_c9_everyday_levels(self):
+        audio, events, run = self.setup_earpiece_audio(
+            speaker_status='ok: stage c9, protection firmware with factory calibration\n',
+            speaker_levels={'Top Analog PCM Volume': '11', 'Bottom Analog PCM Volume': '14',
+                            'Top Digital PCM Volume': '817', 'Bottom Digital PCM Volume': '817'})
+        with patch.object(voice_audio.subprocess, 'run', run):
+            with audio:
+                events.clear()
+                audio.set_speaker(True)
+                self.assertTrue(audio.speaker)
+                self.assertEqual(events, [('sink_mute', '1'), ('earpiece', 'off'), ('sink_mute', '0')])
+
+    def test_speakerphone_refused_above_c9_everyday_ceilings_rolls_back_to_earpiece(self):
+        audio, events, run = self.setup_earpiece_audio(
+            speaker_status='ok: stage c9, protection firmware\n',
+            speaker_levels={'Top Analog PCM Volume': '17', 'Bottom Analog PCM Volume': '17',
+                            'Top Digital PCM Volume': '817', 'Bottom Digital PCM Volume': '817'})
+        with patch.object(voice_audio.subprocess, 'run', run):
+            with audio:
+                events.clear()
+                with self.assertRaisesRegex(RuntimeError, 'speakerphone refused: Top Analog PCM Volume is above 11'):
+                    audio.set_speaker(True)
+                self.assertFalse(audio.speaker)
+                self.assertEqual(events, [
+                    ('sink_mute', '1'), ('earpiece', 'off'),
+                    ('earpiece', 'on'), ('sink_mute', '0'),
+                ])
+
+    def test_speakerphone_to_earpiece_failure_stays_muted(self):
+        audio, events, run = self.setup_earpiece_audio()
+        with patch.object(voice_audio.subprocess, 'run', run):
+            with audio:
+                audio.set_speaker(True)
+                events.clear()
+                # Simulate earpiece@on failing: call sink must stay muted.
+                def fail_on(args, **kwargs):
+                    mode = args[-1].replace('omamobile-earpiece@', '').replace('.service', '')
+                    events.append(('earpiece', mode))
+                    class R:
+                        returncode = 1
+                        stdout = 'omamobile-speaker: refused on\n'
+                        stderr = ''
+                    return R()
+                with patch.object(voice_audio.subprocess, 'run', fail_on):
+                    with self.assertRaisesRegex(RuntimeError, 'earpiece mode on failed'):
+                        audio.set_speaker(False)
+                self.assertTrue(audio.speaker)
+                self.assertEqual(events, [('sink_mute', '1'), ('earpiece', 'on')])
+
+    def test_speakerphone_refused_without_earpiece_cmd(self):
+        audio, _ = self.fixture()
+        audio.earpiece_cmd = None
+        self.assertFalse(audio.speaker_available)
+        with self.assertRaisesRegex(RuntimeError, 'Speakerphone routing is not configured yet'):
+            audio.set_speaker(True)

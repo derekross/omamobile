@@ -101,6 +101,24 @@ class ServiceTests(unittest.TestCase):
         self.service.audio.tegu = False
         self.assertFalse(self.service.status()['audio']['speaker'])
 
+    def test_speaker_command_switches_audio_and_reports_status(self):
+        audio = MagicMock(tegu=False, speaker=False, speaker_available=True)
+        def set_speaker(on):
+            audio.speaker = on
+        audio.set_speaker.side_effect = set_speaker
+        self.service.audio = audio
+        res = self.service.dispatch(dict(action='audio', what='speaker', value='on'))
+        audio.set_speaker.assert_called_once_with(True)
+        self.assertTrue(res['speaker'])
+        self.assertTrue(res['speaker_available'])
+        res = self.service.dispatch(dict(action='audio', what='speaker', value='off'))
+        self.assertFalse(res['speaker'])
+        with self.assertRaises(ValueError):
+            self.service.dispatch(dict(action='audio', what='speaker', value='loud'))
+        self.service.audio = None
+        with self.assertRaisesRegex(RuntimeError, 'No call audio is running'):
+            self.service.dispatch(dict(action='audio', what='speaker', value='on'))
+
     def test_failed_radio_off_still_requires_reboot_without_claiming_release(self):
         self.client.request.side_effect = TimeoutError()
         with patch.object(app_service, 'radio', side_effect=OSError()), \

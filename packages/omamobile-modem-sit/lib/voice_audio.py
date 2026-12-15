@@ -33,6 +33,14 @@ STAGES = ('media', 'c8')
 # stage's for both (AUDIO-PLAN.md section 4, AGENTS.md "Speakers").
 CEILINGS = (('Top Analog PCM Volume', 6), ('Bottom Analog PCM Volume', 10),
             ('Top Digital PCM Volume', 737), ('Bottom Digital PCM Volume', 737))
+# Speakerphone runs both amplifiers through their protection DSPs under
+# omamobile-speaker-protection (TELEPHONY-APPS-PLAN.md T4): stage media/c8 at
+# 737/10, or stage c9 at the verified everyday levels (Top 817/11, Bottom
+# 817/14; never stock's unverified 817/17).
+SPEAKER_CEILINGS = (('Top Analog PCM Volume', 10), ('Bottom Analog PCM Volume', 10),
+                    ('Top Digital PCM Volume', 737), ('Bottom Digital PCM Volume', 737))
+C9_SPEAKER_CEILINGS = (('Top Analog PCM Volume', 11), ('Bottom Analog PCM Volume', 14),
+                       ('Top Digital PCM Volume', 817), ('Bottom Digital PCM Volume', 817))
 # In the protection service's earpiece mode (omamobile-speaker-protection
 # earpiece on, AOC-PLAN.md C9k: the top amplifier alone at 657/6 through
 # ASP, the bottom muted at Digital PCM Volume 0) the stage no longer
@@ -105,6 +113,8 @@ class VoiceAudio:
     # the protection service's earpiece command, None when the route runs
     # without earpiece mode (no service installed, or [audio] earpiece = no)
     earpiece_cmd = None
+    tegu = False
+    speaker = False
 
     def __init__(self, *, mic_boost_db=6, card=None, earpiece=True):
         if mic_boost_db not in (0, 6):
@@ -118,6 +128,7 @@ class VoiceAudio:
             # The protection service's earpiece mode is the 7 Pro's CS35L41
             # route; the 9a's TAS2572 route sets its own gains.
             self.earpiece_cmd = None
+        self.speaker = bool(self.tegu)
         self.saved = []
         self.pcms = []
         self.alsa = C.CDLL('libasound.so.2')
@@ -169,7 +180,11 @@ class VoiceAudio:
                                if (result.stdout + result.stderr).strip() else
                                'earpiece mode ' + ('on' if on else 'off') + ' failed')
 
-    def check_levels(self):
+    @property
+    def speaker_available(self):
+        return bool(self.earpiece_cmd) and not self.tegu
+
+    def check_levels(self, *, require_earpiece=False):
         """Refuse call audio unless the amplifiers are under protection and
         within the earpiece and media ceilings: in the service's earpiece
         mode (any stage) the top at the earpiece level and the bottom
@@ -179,6 +194,8 @@ class VoiceAudio:
         except OSError:
             status = ''
         earpiece = status.startswith('ok: stage ') and ', mode earpiece:' in status
+        if require_earpiece and not earpiece:
+            raise RuntimeError('call audio refused: speaker protection is not in earpiece mode')
         if not earpiece and not any(status.startswith(f'ok: stage {stage},') for stage in STAGES):
             raise RuntimeError('call audio refused: speaker protection is not running at stage media or c8')
         for name, ceiling in (EARPIECE_CEILINGS if earpiece else CEILINGS):
@@ -188,6 +205,61 @@ class VoiceAudio:
             if max(int(v) for v in match[1].split(',')) > ceiling:
                 raise RuntimeError(f'call audio refused: {name} is above {ceiling} '
                                    '(the earpiece ceiling needs the top amplifier at analog 6 or less)')
+
+    def check_speaker_levels(self):
+        """Refuse speakerphone unless both amplifiers are in speaker mode
+        under protection at stage media/c8 (within SPEAKER_CEILINGS) or
+        verified stage c9 (within C9_SPEAKER_CEILINGS)."""
+        try:
+            status = PROTECTION.read_text().strip()
+        except OSError:
+            status = ''
+        if ', mode earpiece:' in status:
+            raise RuntimeError('speakerphone refused: speaker protection is still in earpiece mode')
+        if any(status.startswith(f'ok: stage {stage},') for stage in STAGES):
+            ceilings = SPEAKER_CEILINGS
+        elif status.startswith('ok: stage c9,'):
+            ceilings = C9_SPEAKER_CEILINGS
+        else:
+            raise RuntimeError('speakerphone refused: speaker protection is not running at stage media, c8 or c9')
+        for name, ceiling in ceilings:
+            match = re.search(r'^\s*: values=([0-9,]+)$', self.mixer('cget', name), re.M)
+            if match is None:
+                raise RuntimeError('speakerphone refused: cannot read ' + name)
+            if max(int(v) for v in match[1].split(',')) > ceiling:
+                raise RuntimeError(f'speakerphone refused: {name} is above {ceiling}')
+
+    def set_speaker(self, on):
+        """Switch an active CS35L41 call between earpiece mode and protected
+        speakerphone (stage media/c8), keeping Incall Sink Mute closed across
+        the amplifier mode transition."""
+        if not self.speaker_available:
+            raise RuntimeError('Speakerphone routing is not configured yet')
+        want = bool(on)
+        if want == self.speaker:
+            return
+        self.mixer('cset', 'Incall Sink Mute', '1')
+        try:
+            if want:
+                self.earpiece(False)
+                self.check_speaker_levels()
+            else:
+                self.earpiece(True)
+                self.check_levels(require_earpiece=True)
+        except BaseException:
+            if want:
+                # Switching to speakerphone was refused; try to return to
+                # earpiece mode so the call stays audible, otherwise stay muted.
+                try:
+                    self.earpiece(True)
+                    self.check_levels(require_earpiece=True)
+                    self.mixer('cset', 'Incall Sink Mute', '0')
+                except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                    pass
+            raise
+        self.speaker = want
+        self.mixer('cset', 'Incall Sink Mute', '0')
+        print('AoC call audio switched to', 'speakerphone' if want else 'earpiece', flush=True)
 
     def __enter__(self):
         if getattr(self, 'tegu', False):

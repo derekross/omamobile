@@ -798,9 +798,12 @@ class Service:
             unread = self.db.execute('SELECT COUNT(*) FROM received WHERE consumed=0').fetchone()[0]
             return dict(modem=modem, calls=calls, sms=dict(unread=unread), updated=int(time.time()))
         received = [r[0] for r in self.db.execute('SELECT id FROM received WHERE consumed=0 ORDER BY rowid')]
+        speaker = (getattr(self.audio, 'speaker', False) is True
+                   or getattr(self.audio, 'tegu', False) is True)
+        speaker_available = getattr(self.audio, 'speaker_available', False) is True
         return dict(modem=modem, calls=calls, sms=dict(received=['sit:' + i for i in received]),
                     audio=dict(available=True, running=self.audio is not None, mute=self.muted,
-                               speaker=getattr(self.audio, 'tegu', False) is True, speaker_available=False, error=self.audio_error))
+                               speaker=speaker, speaker_available=speaker_available, error=self.audio_error))
 
     def subscribe(self, connection):
         """Keep an authorised connection for status events; refuse beyond
@@ -1028,12 +1031,16 @@ class Service:
         if action == 'audio':
             if self.audio is None:
                 raise RuntimeError('No call audio is running')
-            if request.get('what') == 'speaker':
-                raise RuntimeError('Speakerphone routing is not configured yet')
-            if request.get('what') != 'mute' or request.get('value') not in ('on', 'off'):
+            what = request.get('what')
+            value = request.get('value')
+            if what not in ('mute', 'speaker') or value not in ('on', 'off'):
                 raise ValueError('Invalid audio command')
-            self.muted = request['value'] == 'on'
-            self.audio.mixer('cset', 'Incall Mic Mute', '1' if self.muted else '0')
+            if what == 'speaker':
+                self.audio.set_speaker(value == 'on')
+            else:
+                self.muted = value == 'on'
+                self.audio.mixer('cset', 'Incall Mic Mute', '1' if self.muted else '0')
+            self.publish()
             return self.status()['audio']
         if action == 'dtmf':
             call = self.calls.get(str(request.get('id')))
