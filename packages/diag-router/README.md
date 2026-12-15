@@ -15,19 +15,44 @@ MPSS heartbeat watchdog (`dog_hb`) triggers `Task starvation: diag` after
 ~120 seconds and crashes/restarts the modem, dropping `wlan0` in a repeating
 2-minute crash loop (observed on the ASUS Zenfone 5 `x00qd` / SDM636).
 
-None of the other four Qualcomm userspace helpers (`qrtr`, `rmtfs`,
-`tqftpserv`, `pd-mapper`) implement QRTR service `4097`:
+Each Qualcomm userspace helper in this repository implements a distinct QRTR
+role; the other four packages do not cover QRTR service `4097`:
 
 - `qrtr`: QRTR IPC library and lookup tools (name service stays in the kernel);
 - `rmtfs`: QRTR service `14` (read-only RAM-shadow EFS storage);
 - `pd-mapper`: QRTR service `64` (protection-domain map queries);
-- `tqftpserv`: QRTR service `4096` (TFTP firmware serving);
-- `diag-router`: QRTR service `4097` (Qualcomm DIAG protocol routing).
+- `tqftpserv`: QRTR service `4096` (TFTP firmware serving).
+
+`diag-router` supplies QRTR service `4097` (Qualcomm DIAG protocol routing).
+
+## Security model
+
+On Qualcomm modems, DIAG is the privileged service port: it can read and write
+NV items and EFS files, issue offline/reset commands, and stream modem logs
+that may contain subscriber identities and location data.
+
+Upstream `diag-router` unconditionally binds the abstract Unix socket `\0diag`
+(which has no filesystem permissions) and accepts any local peer without
+authentication. Any unprivileged process — including the session user or a
+sandboxed app with network access — could either talk to the modem's DIAG port
+or squat on `\0diag` first to prevent `diag-router` from starting.
+
+`0001-gate-unix-socket-and-require-root-peercred.patch` closes both paths:
+
+1. **Disabled by default:** `diag-router` does **not** open `\0diag` unless
+   explicitly started with `-U`. The shipped `diag-router.service` runs
+   without `-U`, so it handles only the modem side (QRTR `4097` / RPMSG),
+   exposes no local client socket, and cannot be blocked by `\0diag` squatting.
+2. **Root-only when opted in (`-U`):** `unix_listen()` checks `SO_PEERCRED` on
+   every accepted client and immediately closes any peer whose `uid != 0`.
+   Only `root` can reach DIAG if `-U` is enabled.
 
 ## Service behavior
 
 The `diag-router.service` unit is shipped **unenabled** by default; device
 packages that require it start it explicitly when bringing up MPSS. The unit
-runs hardened (`ProtectSystem=strict`, `ProtectHome=yes`,
-`NoNewPrivileges=yes`) and writes nothing to persistent storage. Built only
-when named (`tools/build-packages` `NAMED_ONLY`).
+is start-limited (`StartLimitIntervalSec=60`, `StartLimitBurst=5`), restricts
+address families to `AF_UNIX AF_QIPCRTR AF_NETLINK`, enables systemd `Protect*`
+/ `PrivateTmp` / `LockPersonality` / `MemoryDenyWriteExecute` /
+`NoNewPrivileges` hardening, and writes nothing to persistent storage. Built
+only when named (`tools/build-packages` `NAMED_ONLY`).
