@@ -74,14 +74,22 @@ grep -q '^ExecStart=/usr/bin/rmtfs -r -v -P -o /var/lib/rmtfs$' "$tmp/usr/lib/sy
 grep -q '^Address=172.16.42.1/24$' "$tmp/usr/lib/systemd/network/20-usb-gadget.network"
 grep -q '^unmanaged-devices=interface-name:usb0$' "$tmp/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
 grep -q '^wifi.powersave=2$' "$tmp/usr/lib/NetworkManager/conf.d/20-x00qd-wifi.conf"
-! grep -q 'scan-rand-mac-address' "$tmp/usr/lib/NetworkManager/conf.d/20-x00qd-wifi.conf"
+if grep -q 'scan-rand-mac-address' "$tmp/usr/lib/NetworkManager/conf.d/20-x00qd-wifi.conf"; then
+  echo "FAIL: 20-x00qd-wifi.conf must not override scan-rand-mac-address" >&2; exit 1
+fi
 grep -q '/run/environment.d' "$tmp/usr/bin/x00qd-display-init"
-! grep -q '/etc/environment.d' "$tmp/usr/bin/x00qd-display-init"
-! grep -q 'iw reg set' "$tmp/usr/bin/x00qd-wifi-init"
+if grep -q '/etc/environment.d' "$tmp/usr/bin/x00qd-display-init"; then
+  echo "FAIL: x00qd-display-init must write under /run/environment.d, not /etc/environment.d" >&2; exit 1
+fi
+if grep -q 'iw reg set' "$tmp/usr/bin/x00qd-wifi-init"; then
+  echo "FAIL: x00qd-wifi-init must not hardcode a regulatory domain" >&2; exit 1
+fi
 grep -q 'systemctl start rmtfs.service' "$tmp/usr/bin/x00qd-wifi-init"
 grep -q '^blacklist msm$' "$tmp/usr/lib/modprobe.d/omamobile-x00qd.conf"
 grep -q '^blacklist ath10k_snoc$' "$tmp/usr/lib/modprobe.d/omamobile-x00qd.conf"
-! grep -q 'LIBGL_ALWAYS_SOFTWARE' "$tmp/usr/lib/environment.d/20-omamobile-x00qd.conf"
+if grep -q 'LIBGL_ALWAYS_SOFTWARE' "$tmp/usr/lib/environment.d/20-omamobile-x00qd.conf"; then
+  echo "FAIL: 20-omamobile-x00qd.conf must not force LIBGL_ALWAYS_SOFTWARE" >&2; exit 1
+fi
 grep -q 'blur = { enabled = false }' "$tmp/usr/share/omamobile/hypr/device.lua"
 grep -q '^BOOT_METHOD=ram-only$' "$tmp/usr/share/omamobile/device.conf"
 grep -q '^PACKAGE=omamobile-device-x00qd$' "$tmp/usr/share/omamobile/device.conf"
