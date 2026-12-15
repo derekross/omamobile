@@ -29,7 +29,7 @@ key gave a press and a release, and Power turned the screen off and on.
 stock's `lsn-pack-b-3k` model, and the MAX77759 PMIC at 0x66 (gpa9-4) with its
 charger at 0x69. The bootloader leaves the charger's float at 4350 mV. The battery
 node's `constant-charge-voltage-max-microvolt` (4450000, stock's top level) raises
-it to 4450 mV. With `omamobile-device-lynx` 0.2.7's input limit of 500 mA
+it to 4450 mV. With `omamobile-device-lynx` 0.2.8's input limit of 500 mA
 (#1364), charging from a laptop port nets about +200 mA with the screen on (54 % to
 57 % in 53 minutes). On 12-13 the phone charged to 100 %. The charger tapered and
 reported Full at 16:21 with the battery at about 4.41 V. It never stopped near
