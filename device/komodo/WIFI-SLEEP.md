@@ -4,9 +4,10 @@
 On a Komodo development build, a low-battery suspend entered s2idle while
 brcmfmac was aborting a scan. The device acknowledged D3. The driver took
 its hot resume path and timed out on the first query two seconds later.
-The interface still existed. After 63 query timeouts the common ring ran
-out of space. Scans returned -5 until reboot. This single incident leaves
-the cause of the firmware stall open.
+The interface still existed. The log after that resume contains 63 query
+timeouts and 2,264 failures to reserve space on the common ring. Of the
+brcmf_cfg80211_scan errors, the first 10 returned -5 and the next 1,032
+returned -12. This single incident leaves the cause of the stall open.
 
 [komodo-wifi-sleep](bringup/komodo-wifi-sleep) is an opt-in workaround.
 Before systemd suspend it detaches the dedicated Wi-Fi PCIe host. After
