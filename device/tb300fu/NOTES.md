@@ -54,21 +54,22 @@ All writes below were performed by hand on the author's own tablet (`<serial>`) 
 | `2026-12-15` | `boot_a`, `vbmeta_a` | `dd if=/tmp/boot_a.img of=/dev/disk/by-partlabel/boot_a bs=4M conv=fsync`; `dd if=/tmp/vbmeta_a.img of=/dev/disk/by-partlabel/vbmeta_a bs=4M conv=fsync` | **After** both backups (restoring untouched `2026-12-13` stock backup to `slot_a`) |
 | `2026-12-15` | `para` (`0x800`, 32 bytes) | Python update of Android A/B `BCAB` `bootloader_control` (`_a` → `_b`, IEEE CRC-32 verified) | **After** `2026-12-15` full backup (switching active slot to `_b`) |
 | `2026-12-15` | `boot_b` | `dd if=/tmp/boot-b-quiet.img of=/dev/disk/by-partlabel/boot_b bs=4M conv=fsync` | **After** `2026-12-15` full backup (adding `quiet loglevel=1` to cmdline, prior to review freeze) |
+| `2026-12-16` | `para` (slot switch), `userdata` (Android FBE factory reset) | `reboot bootloader`; `fastboot set_active a && fastboot reboot`; Stock Android Recovery → Factory data reset | **After** `2026-12-15` full backup + verified `rootfs-backup-2026-12-16.tar.zst` (end-to-end proof that stock Android 13 on `slot_a` boots cleanly via Fastboot without BROM) |
+| `2026-12-16` | `para` (slot switch), `userdata` (clean `ext4` from-scratch install) | `adb reboot bootloader`; `fastboot set_active b && fastboot reboot`; `mkfs.ext4 -L omamobile-root` on `userdata` (`mmcblk0p47`) + fresh `ArchLinuxARM-aarch64-latest.tar.gz` + `[omamobile]` / `[omarchy]` + `omamobile-device-tb300fu/install.sh` | **After** stock Android verification (verified clean from-scratch `slot_b` install: `14.9 s` cold boot, `22/22 PASS`, `48/49` `mmcblk0p*` `ro=1`) |
 
 - **Way back by the physical buttons:**
   1. **MediaTek BROM (actually run and verified on this tablet during bring-up):** Power off, hold **Volume Up** while plugging in USB, and restore any backed-up partition (`boot_a`, `boot_b`, `vbmeta_a`, `vbmeta_b`, `para`) using `mtkclient` (`mtk w boot_a backup/boot_a.img`). This was actively used on `2026-12-13` and `2026-12-14` to recover from unbootable bring-up kernels.
-  2. **Fastboot (written down from stock LK behaviour, not yet exercised for a full stock restore on this unit):** Power off completely, hold **Volume Down + Power** until Fastboot appears, then restore stock via USB:
+  2. **Fastboot (actually run and verified end-to-end on `2026-12-16`):** Enter Fastboot (`reboot bootloader` or power off and hold **Volume Down + Power**; enumerates as `0e8d:201c`), switch active slot back to `a`, and reboot:
      ```sh
-     fastboot -s <serial> flash boot_a boot_a.img
-     fastboot -s <serial> flash vbmeta_a vbmeta_a.img
      fastboot -s <serial> set_active a
      fastboot -s <serial> reboot
      ```
+     Because `userdata` holds Linux `ext4` rather than Android FBE, stock Android Recovery appears automatically; confirming **Factory data reset** formats `userdata` and boots stock Android 13 cleanly to the setup wizard (verified via ADB on `2026-12-16`: `ro.boot.slot_suffix=_a`, `Lenovo/TB300FU_S_EEA/TB300FU:13/TP1A.220624.014/S101116_251224_ROW:user/release-keys`, `Linux 4.19.191`). Switching back (`fastboot -s <serial> set_active b && fastboot -s <serial> reboot`) boots `slot_b` straight into the Linux `7.3.5` USB RNDIS rescue shell without touching `slot_a`. If `boot_a` or `vbmeta_a` ever needed re-flashing as well, `fastboot -s <serial> flash boot_a boot_a.img` and `flash vbmeta_a vbmeta_a.img` apply before `set_active a`.
 - **Firmware & blobs:** WMT/CONSYS Wi-Fi/BT/GNSS firmware comes from each owner's own `vendor` partition and is never committed. PowerVR blobs are not committed.
 
-## Live Verification (`2026-12-15`, `slot_b`, Linux `7.3.5 #35`)
+## Live Verification (`2026-12-16`, `slot_b` Clean From-Scratch Install, Linux `7.3.5 #35`)
 
-Verified on one `TB300FU` (`androidboot.slot_suffix=_b`, Arch Linux ARM `aarch64` + Omarchy + Omamobile, `tb300fu-selftest --all`: **22 passed, 0 failed**):
+Verified on one `TB300FU` after a full `slot_a` stock Android 13 round-trip and clean from-scratch `userdata` reinstall (`androidboot.slot_suffix=_b`, fresh `ArchLinuxARM-aarch64-latest.tar.gz` + `[omamobile]` `development` + `[omarchy]` `4.5.0-3` with all 38 Omamobile patches applied + `omamobile-device-tb300fu/install.sh`; cold boot `14.94 s` to `graphical.target`; `48 / 49` non-`userdata` `mmcblk0p*` partitions locked `ro=1`; `tb300fu-selftest --all`: **22 passed, 0 failed**):
 
 - **Display & backlight:** `mediatek-drm` 800×1280 @ 60 Hz, `SGM37604A` backlight (`0..4095`), DPMS off/on (`bl_power=4` powerdown verified).
 - **Touch & buttons:** FocalTech `edt-ft5406` multi-touch on `i2c-0`, Power (`mtk-pmic-keys`) and Vol+/Vol- (`mt6779-keypad`).
