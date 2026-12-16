@@ -48,6 +48,8 @@ install -Dm755 bin/omamobile-lynx-display-start \
   "$destination/usr/bin/omamobile-lynx-display-start"
 install -Dm644 vendor/systemd/system/omamobile-lynx-display.service \
   "$destination/usr/lib/systemd/system/omamobile-lynx-display.service"
+install -Dm644 vendor/systemd/system/systemd-backlight@.service.d/10-omamobile-lynx.conf \
+  "$destination/usr/lib/systemd/system/systemd-backlight@.service.d/10-omamobile-lynx.conf"
 ln -sfn ../omamobile-lynx-display.service \
   "$destination/usr/lib/systemd/system/multi-user.target.wants/omamobile-lynx-display.service"
 install -Dm644 vendor/shell-env.d/70-lynx.conf \

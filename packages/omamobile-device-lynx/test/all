@@ -225,6 +225,11 @@ grep -qx 'ConditionPathExists=/sys/bus/platform/devices/1c240000.display-control
   || fail "the display unit names the DECON node"
 [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-lynx-display.service") == ../omamobile-lynx-display.service ]] \
   || fail "the display service is enabled"
+backlight="$tmp/root/usr/lib/systemd/system/systemd-backlight@.service.d/10-omamobile-lynx.conf"
+grep -qx 'After=omamobile-lynx-display.service' "$backlight" \
+  || fail "backlight restore is ordered after the display gate"
+grep -qx 'Wants=omamobile-lynx-display.service' "$backlight" \
+  || fail "backlight restore pulls in the display gate"
 # The panel gate: allow only the S6E3FC5 names, create the parameter
 # through modprobe first, and load gs_decon after the write.
 gate=$tmp/panel-gate
