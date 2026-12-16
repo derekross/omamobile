@@ -9,8 +9,8 @@ Kernel tree and patch series (external repository): [`layolayo/omarchy-lenovo-tb
 
 Although `MT8166B` / `MT6761` shares most IP blocks with `MT6765` (used by `achilles6` and `gta7litewifi`), several physical register bases, IRQ mappings, and clock gates differ:
 
-- **GICv3 Redistributor (`GICR`) base:** `0x0c080000` (stride `0x20000`, 4 CPUs) rather than `MT6765`'s `0x0c080000` / 8-CPU layout.
-- **`apmixedsys` & `mcucfg` clock/PLL offsets:** `MT6761` omits the second CPU cluster (`CCI`/`ARMPLL_L` offsets differ from 8-core `MT6765`); `mt6761` clock tables and single-cluster OPP table (`900 MHz` – `1.962 GHz`) are required.
+- **GICv3 Redistributor (`GICR`) base & SPI IRQ map:** `MT6761` places `GICR` at `0x0c080000` (4 CPUs, stride `0x20000`) rather than `MT6765`'s `0x0c100000` (8 CPUs), and shifts peripheral `GIC_SPI` IRQ numbers by `-56` across `systimer`, `pio`, `pwrap`, `keypad`, `iommu`, `gce`, `auxadc`, `uart0`, `i2c0..6`, `usb2`, `mmc0/1`, `afe`, `btif`, `consys`, `wifi`, `mmsys`, `disp_mutex`, `ovl`, `rdma`, and `dsi`.
+- **`apmixedsys` & `mcucfg` clock/PLL offsets:** `MT6761` omits the second CPU cluster; `apmixedsys` uses distinct PLL register offsets (`armpll=0x030C`, `mainpll=0x0228`, `mmpll=0x0330`, `msdcpll=0x0350`) and `mcucfg` uses a single-cluster CPU clock mux at `0x7c0` (`CKDIV1_LL_CFG`) with `cluster0_opp` capped at `1.962 GHz @ 1.025 V`.
 - **SPI controller offsets & pinmux:** `spi4` is unused for the accelerometer on `TB300FU`; the physical accelerometer (`MC3416`) sits on `i2c-1 @ 0x4c`, not SPI.
 - **MIPI CSI-2 shared clock gate (`phy-mtk-mipi-csi-0-5`):** On `MT6761`, `CSI0A WRAPPER80 CSR_CSI_EN` (`0x11c10080` bit 1) acts as a shared parent clock gate for `CSI2` (`0x11c14000`) as well. Clearing bit 1 when powering off `CSI0` (front camera) kills `CSI2` (rear camera) until reboot; the PHY driver must leave bit 1 set on power-off.
 - **CAMSYS `CAMSV1` address, IRQ, M4U & SENINF routing:** `CAMSV0` is at `0x15050000` (IRQ `186`, M4U `(2,5)`, `SENINF_TOP_CAM_MUX_CTRL` nibble `2`), and `CAMSV1` is at `0x15051000` (IRQ `184`, M4U `(2,6)`, `TOP_CAM_MUX` nibble `4`, bits `[19:16]`). Clean 2-route swapping in `seninf_set_fmt()` allows `libcamera`'s `SimplePipeline` to switch seamlessly between front (`CSI0`) and rear (`CSI2`) on `/dev/video0`.
@@ -32,19 +32,38 @@ Although `MT8166B` / `MT6761` shares most IP blocks with `MT6765` (used by `achi
 - **Image format:** Android boot image header v2 (`pagesize=2048`, `base=0x40078000`, `kernel_offset=0x00008000`, `ramdisk_offset=0x11a88000`, `tags_offset=0x07808000`, `dtb_offset=0x07808000`, `second_offset=0x0`) with the DTB wrapped in a MediaTek `mkdtboimg` (`d7b7ab1e`) table.
 - **Command line:** `bootopt=64S3,32S1,64S1 clk_ignore_unused rdinit=/init console=tty0 loglevel=7`.
 - **Current slot state (verified 2026-12-15):**
-  - **`slot_a`:** Untouched stock Android `boot_a` (`buildvariant=user`) and stock `vbmeta_a` (`flags=0x00000000`).
+  - **`slot_a`:** Restored to stock Android `boot_a` (`buildvariant=user`) and stock `vbmeta_a` (`flags=0x00000000`) from the original `2026-12-13` BROM read-only backup (see write ledger below).
   - **`slot_b`:** Omamobile Linux `7.3.5` `boot_b` and AVB-disabled `vbmeta_b` (`flags=0x00000003`); active slot set to `_b` (`androidboot.slot_suffix=_b`, `androidboot.slot=b`).
   - No tool or package in this repository writes `boot_a` from Linux.
-- **Read-only backup (`§3.3`, completed 2026-12-15):** All 47 non-`userdata` / non-`super` partitions backed up read-only with SHA-256 checksums (`SHA256SUMS.raw` & `SHA256SUMS.gz`) and kept outside git.
+- **Read-only eMMC guard (active now):** Until the shared eMMC storage guard (`#1072`) lands, a udev rule (`ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="mmcblk0p*", ENV{ID_PART_ENTRY_NAME}!="userdata", RUN+="/usr/bin/blockdev --setro $devnode"`) is active on the running tablet, keeping all 48 non-`userdata` GPT partitions (`nvram`, `nvdata`, `nvcfg`, `protect1`, `protect2`, `proinfo`, `persist`, `seccfg`, `boot_a/b`, `vbmeta_a/b`, `para`, etc.) plus `mmcblk0boot0`/`boot1` read-only (`ro=1`). Calibration partitions are listed in `NV_PARTS` in `device.conf`.
+- **Read-only backups (`§3.3`, kept outside git):**
+  - `2026-12-13`: Initial BROM read-only backup (`mtkclient`) of untouched stock `boot_a`, `boot_b`, `vbmeta_a`, `dtbo_a`, `lk_a`, `nvram`, `seccfg`, `vendor_boot_a`, `expdb`, and `tee_a` prior to any partition writes.
+  - `2026-12-15`: Full read-only backup of all 47 non-`userdata` / non-`super` partitions (`dd if=/dev/disk/by-partlabel/<name> bs=4M | gzip -1`) with SHA-256 checksums (`SHA256SUMS.raw` & `SHA256SUMS.gz`).
+
+### Partition Write Ledger (Author's Bring-up Device)
+
+All writes below were performed by hand on the author's own tablet (`<serial>`) during bring-up and the `slot_b` migration requested on `#1436`. No further partition writes are planned while this PR is under review.
+
+| Date | Partition(s) | Tool & Command | Relation to Read-Only Backup |
+| :--- | :--- | :--- | :--- |
+| `2026-12-13` | *(read-only)* `boot_a`, `boot_b`, `vbmeta_a`, `dtbo_a`, `lk_a`, `nvram`, `seccfg`, `vendor_boot_a`, `expdb`, `tee_a` | MediaTek BROM: `mtk r <part> backup/<part>.img` | Initial stock backup (taken **before** any writes) |
+| `2026-12-13` | `vbmeta_a`, `boot_a`, `userdata` | MediaTek BROM (`mtk w vbmeta_a`, `mtk w boot_a`) + `mkfs.ext4` on `userdata` (`mmcblk0p47`) | **After** `2026-12-13` stock backup; **before** `2026-12-15` full 47-partition backup |
+| `2026-12-13` – `2026-12-14` | `boot_a` | Bring-up kernel iterations via `dd if=/tmp/boot.img of=/dev/disk/by-partlabel/boot_a bs=4M conv=fsync` and BROM `mtk w boot_a` | **After** `2026-12-13` stock backup; **before** `2026-12-15` full 47-partition backup |
+| `2026-12-15` | *(read-only)* all 47 non-`userdata` / non-`super` partitions | SSH: `dd if=/dev/disk/by-partlabel/<name> bs=4M \| gzip -1` + `sha256sum` | Full `§3.3` read-only backup |
+| `2026-12-15` | `vbmeta_b`, `boot_b` | `dd if=/dev/disk/by-partlabel/vbmeta_a of=/dev/disk/by-partlabel/vbmeta_b bs=4M conv=fsync`; `dd if=/tmp/linux-7.3-boot.img of=/dev/disk/by-partlabel/boot_b bs=4M conv=fsync` | **After** `2026-12-15` full backup (migrating Linux to `slot_b`) |
+| `2026-12-15` | `boot_a`, `vbmeta_a` | `dd if=/tmp/boot_a.img of=/dev/disk/by-partlabel/boot_a bs=4M conv=fsync`; `dd if=/tmp/vbmeta_a.img of=/dev/disk/by-partlabel/vbmeta_a bs=4M conv=fsync` | **After** both backups (restoring untouched `2026-12-13` stock backup to `slot_a`) |
+| `2026-12-15` | `para` (`0x800`, 32 bytes) | Python update of Android A/B `BCAB` `bootloader_control` (`_a` → `_b`, IEEE CRC-32 verified) | **After** `2026-12-15` full backup (switching active slot to `_b`) |
+| `2026-12-15` | `boot_b` | `dd if=/tmp/boot-b-quiet.img of=/dev/disk/by-partlabel/boot_b bs=4M conv=fsync` | **After** `2026-12-15` full backup (adding `quiet loglevel=1` to cmdline, prior to review freeze) |
+
 - **Way back by the physical buttons:**
-  1. **Fastboot:** Power off completely, hold **Volume Down + Power** until Fastboot appears, then restore stock via USB:
+  1. **MediaTek BROM (actually run and verified on this tablet during bring-up):** Power off, hold **Volume Up** while plugging in USB, and restore any backed-up partition (`boot_a`, `boot_b`, `vbmeta_a`, `vbmeta_b`, `para`) using `mtkclient` (`mtk w boot_a backup/boot_a.img`). This was actively used on `2026-12-13` and `2026-12-14` to recover from unbootable bring-up kernels.
+  2. **Fastboot (written down from stock LK behaviour, not yet exercised for a full stock restore on this unit):** Power off completely, hold **Volume Down + Power** until Fastboot appears, then restore stock via USB:
      ```sh
-     fastboot flash boot_a boot_a.img
-     fastboot flash vbmeta_a vbmeta_a.img
-     fastboot set_active a
-     fastboot reboot
+     fastboot -s <serial> flash boot_a boot_a.img
+     fastboot -s <serial> flash vbmeta_a vbmeta_a.img
+     fastboot -s <serial> set_active a
+     fastboot -s <serial> reboot
      ```
-  2. **MediaTek BROM (unbrick fallback):** Power off, hold **Volume Up** while plugging in USB, and restore any backed-up partition (`boot_a`, `boot_b`, `vbmeta_a`, `vbmeta_b`, `para`) using `mtkclient` (`mtk w boot_a boot_a.img`).
 - **Firmware & blobs:** WMT/CONSYS Wi-Fi/BT/GNSS firmware comes from each owner's own `vendor` partition and is never committed. PowerVR blobs are not committed.
 
 ## Live Verification (`2026-12-15`, `slot_b`, Linux `7.3.5 #35`)
