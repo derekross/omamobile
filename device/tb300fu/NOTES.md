@@ -39,10 +39,11 @@ Although `MT8166B` / `MT6761` shares most IP blocks with `MT6765` (used by `achi
 - **Read-only backups (`§3.3`, kept outside git):**
   - `2026-12-13`: Initial BROM read-only backup (`mtkclient`) of untouched stock `boot_a`, `boot_b`, `vbmeta_a`, `dtbo_a`, `lk_a`, `nvram`, `seccfg`, `vendor_boot_a`, `expdb`, and `tee_a` prior to any partition writes.
   - `2026-12-15`: Full read-only backup of all 47 non-`userdata` / non-`super` partitions (`dd if=/dev/disk/by-partlabel/<name> bs=4M | gzip -1`) with SHA-256 checksums (`SHA256SUMS.raw` & `SHA256SUMS.gz`).
+  - `2026-12-16`: Post-stock-boot read-only backup (`emmc-2026-12-16-post-stock/`, kept alongside `2026-12-15`) of the 5 `NV_PARTS` ext4 partitions updated when stock Android 13 booted on `slot_a` (`nvdata`, `nvcfg`, `protect1`, `protect2`, `persist`), with verified `SHA256SUMS.raw` & `SHA256SUMS.gz`. Current reference for `NV_PARTS` is `2026-12-15` for `nvram`, `proinfo`, `seccfg` (unchanged) and `2026-12-16` for `nvdata`, `nvcfg`, `protect1`, `protect2`, `persist`.
 
 ### Partition Write Ledger (Author's Bring-up Device)
 
-All writes below were performed by hand on the author's own tablet (`<serial>`) during bring-up and the `slot_b` migration requested on `#1436`. No further partition writes are planned while this PR is under review.
+All writes below were performed by hand on the author's own tablet (`<serial>`) during bring-up, the `slot_b` migration requested on `#1436`, and the `2026-12-16` stock-recovery round-trip verification. No further partition writes (`userdata` and slot switches included) will be made while this PR is under review.
 
 | Date | Partition(s) | Tool & Command | Relation to Read-Only Backup |
 | :--- | :--- | :--- | :--- |
@@ -56,6 +57,7 @@ All writes below were performed by hand on the author's own tablet (`<serial>`) 
 | `2026-12-15` | `boot_b` | `dd if=/tmp/boot-b-quiet.img of=/dev/disk/by-partlabel/boot_b bs=4M conv=fsync` | **After** `2026-12-15` full backup (adding `quiet loglevel=1` to cmdline, prior to review freeze) |
 | `2026-12-16` | `para` (slot switch), `userdata` (Android FBE factory reset) | `reboot bootloader`; `fastboot set_active a && fastboot reboot`; Stock Android Recovery → Factory data reset | **After** `2026-12-15` full backup + verified `rootfs-backup-2026-12-16.tar.zst` (end-to-end proof that stock Android 13 on `slot_a` boots cleanly via Fastboot without BROM) |
 | `2026-12-16` | `para` (slot switch), `userdata` (clean `ext4` from-scratch install) | `adb reboot bootloader`; `fastboot set_active b && fastboot reboot`; `mkfs.ext4 -L omamobile-root` on `userdata` (`mmcblk0p47`) + fresh `ArchLinuxARM-aarch64-latest.tar.gz` + `[omamobile]` / `[omarchy]` + `omamobile-device-tb300fu/install.sh` | **After** stock Android verification (verified clean from-scratch `slot_b` install: `14.9 s` cold boot, `22/22 PASS`, `48/49` `mmcblk0p*` `ro=1`) |
+| `2026-12-16` | `para` (slot restore to `_b`) | `mtk w para para_slot_b.img && mtk reset` (MediaTek BROM) | **After** `fastboot boot` RAM-boot test caused LK to fall back to `slot_a` (`boot_b` and `userdata` untouched; confirms `fastboot boot` is unsupported by stock LK on `TB300FU`) |
 
 - **Way back by the physical buttons:**
   1. **MediaTek BROM (actually run and verified on this tablet during bring-up):** Power off, hold **Volume Up** while plugging in USB, and restore any backed-up partition (`boot_a`, `boot_b`, `vbmeta_a`, `vbmeta_b`, `para`) using `mtkclient` (`mtk w boot_a backup/boot_a.img`). This was actively used on `2026-12-13` and `2026-12-14` to recover from unbootable bring-up kernels.
