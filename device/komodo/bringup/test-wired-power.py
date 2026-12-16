@@ -72,6 +72,24 @@ class Meter(unittest.TestCase):
         (wired.SUPPLIES / "tcpm-source-psy-extra").mkdir()
         self.assertEqual(wired.sample()["mode"], "ambiguous")
 
+    def test_unreported_default_limit(self):
+        populate(self.source, online=1, voltage_now=5000000, current_now=0)
+        first = wired.sample()
+        self.assertEqual(first["mode"], "5V-limit-unreported")
+        self.assertEqual(first["tcpm_uv"], 5000000)
+        self.assertIsNone(first["tcpm_limit_ua"])
+        result = wired.analyze([(0, first), (5, first)])
+        self.assertEqual(result["quality"], "battery-only")
+        self.assertEqual(result["mean_battery_w"], 4.8)
+        populate(self.source, current_now=500000)
+        self.assertIsNone(wired.analyze([(0, first), (5, wired.sample())])["mean_battery_w"])
+        (self.source / "current_now").unlink()
+        self.assertEqual(wired.sample()["mode"], "unknown")
+        for online, uv, ua in [(1, 9000000, 0), (2, 5000000, 0), (3, 5000000, 0),
+                               (1, 5000000, -1), (1, 5000000, "bad")]:
+            populate(self.source, online=online, voltage_now=uv, current_now=ua)
+            self.assertEqual(wired.sample()["mode"], "unknown")
+
     def test_battery_only(self):
         populate(self.source, online=1, voltage_now=9000000, current_now=2200000)
         frame = wired.sample()

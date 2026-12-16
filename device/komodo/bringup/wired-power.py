@@ -47,6 +47,9 @@ def port():
     voltage = number(source / "voltage_now")
     # tcpm_psy_get_current_now() reports current_limit, in microamps.
     limit = number(source / "current_now")
+    # Default Rp can leave current_limit at zero without a TCPC callback.
+    if online == 1 and voltage == 5000000 and limit == 0:
+        return "5V-limit-unreported", voltage, None
     if not voltage or voltage < 0 or not limit or limit < 0:
         return "unknown", None, None
     if online == 1:

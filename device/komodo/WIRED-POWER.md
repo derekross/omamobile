@@ -27,6 +27,10 @@ carrying power also has a working data path.
   These are the selected voltage and current limit. The charger's
   `input_limit_ua` and `charge_setting_ua` are also settings. Measuring
   power at the port requires an external meter.
+- `5V-limit-unreported` means TCPM reports online at 5 V with a zero limit.
+  This can happen at default USB current without a controller callback.
+  The tool leaves `tcpm_limit_ua` null and can still estimate battery power.
+  A missing limit file or a zero limit in another mode invalidates the window.
 - `udc` reports the USB device controller state when unambiguous. It can be
   stale after a replug. Check enumeration on the host separately.
 
