@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Omamobile, Pixel 10a: double tap to wake from suspend-to-idle, as on the
+# 9a. With the panel off, the FocalTech FT3683U (focaltech_ft3658, SPI
+# driver "ft3658") watches for taps only, and its driver can wake the phone
+# on one (linux-omamobile#431); the kernel leaves that off, so turn it on
+# here. omamobile-doubletap then sees both taps, and the shell's sleepd
+# puts a dark phone back to sleep 5 s after a wake that lit nothing. On a
+# kernel without it there is no power/wakeup and this does nothing.
+ACTION=="add|bind", SUBSYSTEM=="spi", DRIVER=="ft3658", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"

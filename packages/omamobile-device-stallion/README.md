@@ -47,6 +47,7 @@ register write. Their comments say so.
 | `vendor/systemd/system/linux-modules-cleanup.service.d/10-omamobile-stallion.conf` | `/usr/lib/systemd/system` | Holds off Arch's old-module cleanup, as on the 9a |
 | `vendor/systemd/system.conf.d/10-omamobile-reboot-watchdog.conf`, `sleep.conf.d/10-omamobile.conf` | `/usr/lib/systemd` | A hung shutdown resets the phone after a minute; suspend is s2idle, one state |
 | `vendor/udev/rules.d/10-omamobile-storage.rules`, `20-omamobile-torch.rules`, `70-omamobile-dma-heap.rules`, `70-omamobile-stallion-gpu-floor.rules`, `72-omamobile-feedbackd.rules` | `/usr/lib/udev/rules.d` | The storage guard continued, the torch tile, the DMA-BUF heaps for libcamera, the GPU's 419 MHz floor (the 9a's), feedbackd's haptics |
+| `vendor/udev/rules.d/70-omamobile-touch-wake.rules` | `/usr/lib/udev/rules.d` | Lets a double tap wake the phone from suspend-to-idle (with omamobile-shell's `omamobile-doubletap`): turns on the touchscreen's `power/wakeup`. The FocalTech FT3683U's driver (`focaltech_ft3658`, SPI driver `ft3658`) offers it once the kernel has tap to wake (with the panel off, the chip reports taps only, and one wakes the phone), and leaves it off. The 9a's rule line with the 10a's driver; does nothing on a kernel without it |
 | `vendor/systemd/network/20-usb-gadget.network`, `vendor/NetworkManager/conf.d/10-omamobile-usb.conf`, `etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf` | `/usr/lib/systemd/network`, `/usr/lib/NetworkManager/conf.d`, `/etc/NetworkManager/conf.d` | USB networking to a host, NetworkManager off that link, Wi-Fi power save on |
 | `src/reboot-to.c` | `/usr/bin/reboot-to` | Reboot with a reason the bootloader understands. One source with the cheetah package |
 | `device.conf`, `etc/omamobile-mirrorlist` | `/usr/share/omamobile`, `/etc/pacman.d` | The descriptor (`device/stallion/device.conf` without M1's RAM-only root lines, so the phone's boot update builds images for the Arch root) and the `[omamobile]` repository |
@@ -70,9 +71,6 @@ no phone and no hardware.
 - **Fingerprint's own service**: `omamobile-fingerprint` ships and enables
   `omamobile-fp.service`; this package only loads Trusty's drivers for it
   and keeps the sensor's driver from autoloading.
-- **Touch wake**: the 9a's rule is for synaptics-tcm; the FocalTech
-  FT3683U's driver (`focaltech_ft3658`, autoloaded, not blacklisted) has no
-  wakeup support.
 - Marking the boot slot successful.
 
 ## Firmware the phone needs

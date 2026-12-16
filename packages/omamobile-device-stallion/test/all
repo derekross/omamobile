@@ -147,7 +147,7 @@ staged=(usr/lib/omamobile/shell-env.d/40-stallion-screen.conf usr/bin/reboot-to 
         usr/lib/systemd/sleep.conf.d/10-omamobile.conf
         usr/lib/udev/rules.d/10-omamobile-storage.rules usr/lib/udev/rules.d/20-omamobile-torch.rules
         usr/lib/udev/rules.d/70-omamobile-dma-heap.rules usr/lib/udev/rules.d/72-omamobile-feedbackd.rules
-        usr/lib/udev/rules.d/70-omamobile-stallion-gpu-floor.rules
+        usr/lib/udev/rules.d/70-omamobile-stallion-gpu-floor.rules usr/lib/udev/rules.d/70-omamobile-touch-wake.rules
         usr/lib/systemd/network/20-usb-gadget.network
         usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf
         usr/share/uwsm/env.d/omamobile-stallion-graphics
@@ -173,10 +173,12 @@ wd=$tmp/root/usr/lib/systemd/system/service.d/10-omamobile-stallion-sleep-watchd
   || fail "the service drop-in turns the watchdogs off and does nothing else"
 [[ $(find "$tmp/root/usr/lib/systemd/system/service.d" -type f | wc -l) == 1 ]] || fail "one drop-in for all services, no more"
 ! grep -rl '^WatchdogSec=' vendor/systemd/system --include='*.service' || fail "a unit of this package sets a watchdog the sleep would trip"
-# No touch wake: the 9a's rule is for synaptics-tcm, and the 10a's FocalTech
-# driver (focaltech_ft3658) has no wakeup support
-[[ ! -e $tmp/root/usr/lib/udev/rules.d/70-omamobile-touch-wake.rules ]] || fail "no touch-wake rule on the 10a"
-! grep -rq 'power/wakeup' vendor || fail "nothing turns on a wakeup the touch driver doesn't have"
+# Touch wake: the touchscreen's power/wakeup on, and nothing else; the only
+# power/wakeup the package touches
+tw=vendor/udev/rules.d/70-omamobile-touch-wake.rules
+[[ $(grep -v '^#' "$tw") == 'ACTION=="add|bind", SUBSYSTEM=="spi", DRIVER=="ft3658", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"' ]] \
+  || fail "the touch-wake rule turns on the ft3658 touchscreen's power/wakeup and nothing else"
+[[ $(grep -rl 'power/wakeup' vendor) == "$tw" ]] || fail "only the touch-wake rule turns on a wakeup"
 # The touch driver autoloads: it is not blacklisted
 ! grep -rqE '^blacklist focaltech' vendor/modprobe.d || fail "the FocalTech touch driver must autoload"
 # Wi-Fi power save on, over Omarchy's laptop setting: in /etc, after "omarchy-wifi-powersave.conf" by name
