@@ -390,6 +390,15 @@ grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$uout"
 grep -qx 'GALLIUM_DRIVER=zink' <<< "$uout"
 grep -qx 'QSG_RHI_BACKEND=opengl' <<< "$uout"
 grep -qx "AQ_DRM_DEVICES=$tmp/dev/dri/card0" <<< "$uout"
+cflags=$(env -i PATH="$PATH" HOME="$tmp/user-home" XDG_STATE_HOME="$tmp/user-state" \
+  OMAMOBILE_LAGUNA_GRAPHICS_ENV="$tmp/missing-env" \
+  OMAMOBILE_LAGUNA_SYSTEM_FALLBACK="$tmp/no-sys-fallback" \
+  CHROMIUM_USER_FLAGS="--enable-wayland-ime --use-gl=angle" \
+  sh -eu -c '. "$1"; printf "%s\n" "$CHROMIUM_USER_FLAGS"' _ "$uwsm_env")
+for flag in --enable-wayland-ime --use-gl=angle --use-angle=gles '--disable-features=Vulkan,UseSkiaGraphite' --disable-gpu-rasterization --ignore-gpu-blocklist; do
+  [[ " $cflags " == *" $flag "* ]]
+done
+[[ $(grep -o -- '--use-gl=angle' <<< "$cflags" | wc -l) -eq 1 ]]
 
 # Missing pre-DM env file or user GPU fallback stamp drops safely to llvmpipe.
 ufail=$(env -i PATH="$PATH" HOME="$tmp/user-home" XDG_STATE_HOME="$tmp/user-state" \

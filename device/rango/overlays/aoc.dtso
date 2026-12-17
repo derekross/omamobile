@@ -20,6 +20,18 @@
 	status = "okay";
 };
 
+&gsa_mba_syscon {
+	status = "okay";
+};
+
+&gsa_ap_0_mba {
+	status = "okay";
+};
+
+&gsa {
+	status = "okay";
+};
+
 &aoc_mba_syscon {
 	status = "okay";
 };

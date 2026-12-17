@@ -42,4 +42,21 @@ if [ "${LAGUNA_RENDER_MODE:-}" != "llvmpipe" ] && { [ -e "$laguna_fallback_file"
   export QT_QUICK_BACKEND=software
   unset PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD QSG_RHI_BACKEND
 fi
-unset laguna_env_file laguna_fallback_file laguna_sys_fallback
+
+# Export Pixel 10 Chromium ANGLE/GLES flags via CHROMIUM_USER_FLAGS because
+# Arch's Chromium launcher reads per-user ~/.config/chromium-flags.conf and
+# $CHROMIUM_USER_FLAGS rather than /etc/chromium-flags.conf.
+for laguna_chromium_flag in \
+  --use-gl=angle \
+  --use-angle=gles \
+  --disable-features=Vulkan,UseSkiaGraphite \
+  --disable-gpu-rasterization \
+  --ignore-gpu-blocklist; do
+  case " ${CHROMIUM_USER_FLAGS:-} " in
+    *" $laguna_chromium_flag "*) ;;
+    *) CHROMIUM_USER_FLAGS="${CHROMIUM_USER_FLAGS:+${CHROMIUM_USER_FLAGS} }$laguna_chromium_flag" ;;
+  esac
+done
+export CHROMIUM_USER_FLAGS
+
+unset laguna_env_file laguna_fallback_file laguna_sys_fallback laguna_chromium_flag
