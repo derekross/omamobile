@@ -9,14 +9,6 @@ Conventions match `CONTRIBUTING.md` §5.1 / §5.3 and `device/mustang/NOTES.md`:
 
 ---
 
-## Upstream Wave 1 & Wave 2 Submission Status (2026-12-15)
-
-- **Kernel (`derekross/linux-omamobile`, target `omamobile`):** [kernel #416](https://github.com/derekross/linux-omamobile/pull/416) (PowerVR Volcanic), [kernel #417](https://github.com/derekross/linux-omamobile/pull/417) (Laguna base SoC, `lga.dtsi`, `lga-mustang.dts`, `lga-rango.dts`), [kernel #418](https://github.com/derekross/linux-omamobile/pull/418) (UFS/PCIe/Wi-Fi), [kernel #419](https://github.com/derekross/linux-omamobile/pull/419) (SmartDV SPMI/MAX77779 safety/thermal), [kernel #420](https://github.com/derekross/linux-omamobile/pull/420) (dual-panel DC9x00/DSI2H/CD-PHY display & touch), [kernel #421](https://github.com/derekross/linux-omamobile/pull/421) (DVFS/idle/RTC/s2idle), [kernel #422](https://github.com/derekross/linux-omamobile/pull/422) (GPU PFSM/DTS), [kernel #423](https://github.com/derekross/linux-omamobile/pull/423) (GSA/AoC/BT), and [kernel #424](https://github.com/derekross/linux-omamobile/pull/424) (S5400i modem).
-- **Userspace (`derekross/omamobile`, target `main`):** [#1461](https://github.com/derekross/omamobile/pull/1461) (descriptors, overlays, `omamobile-device-rango` with dual-panel Hyprland setup & MAX77779 thermal/bypass guard), [#1459](https://github.com/derekross/omamobile/pull/1459) (foldable shell & Hyprland monitor handoff), [#1455](https://github.com/derekross/omamobile/pull/1455) (`mesa-freepvr`), and [#1456](https://github.com/derekross/omamobile/pull/1456) (`omamobile-modem-sit`).
-- **Verification scope:** Wave 1 kernel PRs passed offline `tools/kernel-pr-check` (`checkpatch.pl --strict`, `W=1`, `dt_binding_check`, `dtbs_check`, zero new warnings); Wave 2 userspace PRs passed offline `tools/pr-check`, `tests/packages` for touched testable packages, and offline `tests/all` suites (standard missing-fixture skips only where built rootfs/mkbootimg/locale fixtures are absent in container); fresh `tools/phone-smoke` against the rebased upstream PR commits remains pending review/boot testing.
-
----
-
 ## 1. Identity, Build, and Silicon State
 
 - **Board & SoC** `[V]`:
@@ -42,8 +34,8 @@ Conventions match `CONTRIBUTING.md` §5.1 / §5.3 and `device/mustang/NOTES.md`:
 
 - **Dual Displays (`DSI1` Inner + `DSI0` Cover)** `[V]`:
   - Both `dsi2host` controllers are active on `rango` under `/sswrp_dpu@ec00000` (`verisilicon,dc9x00` `0xee00000`):
-    - **Inner foldable panel (`panel@0` on `dsi2host@3f8000` / `0xeff8000`)**: `panel-gs-rgea` (`google,gs-rgea`, `panel_id = 0x48c09009`, `/chosen` `"2152x2076@60:60"`, live `2076x2152` @ `120 Hz` ARR, `ROTATION_90`).
-    - **Outer cover panel (`panel@1` on `dsi2host@3d8000` / `0xefd8000`)**: `panel-gs-rgeb` (`google,gs-rgeb`, `panel_id = 0x46a0a00a`, `1080x2364` @ `120/60 Hz`).
+    - **Inner foldable panel (`panel@0` on `dsi2host@3f8000` / `0xeff8000`)**: `panel-gs-rgea` (`google,gs-rgea`, panel model/revision ID `0x48c09009` from the bootloader DT/cmdline panel descriptor rather than a unit serial, `/chosen` `"2152x2076@60:60"`, live `2076x2152` @ `120 Hz` ARR, `ROTATION_90`).
+    - **Outer cover panel (`panel@1` on `dsi2host@3d8000` / `0xefd8000`)**: `panel-gs-rgeb` (`google,gs-rgeb`, panel model/revision ID `0x46a0a00a`, `1080x2364` @ `120/60 Hz`).
   - No `simple-framebuffer` or splash node exists in stock `/chosen` or `/reserved-memory` (`SIMPLEFB_TRIG_CON` stays unset).
 - **Dual SPI Touch Controllers** `[V]`:
   - Inner: `/spi@db21000/touchscreen@0` (`0xdb23000`, `st,fst2`, `fst2.ko`, `2076x2152`, `st_fts_c13.ubin`).
@@ -58,4 +50,4 @@ Conventions match `CONTRIBUTING.md` §5.1 / §5.3 and `device/mustang/NOTES.md`:
 ## 4. Storage Layout & Slot A Recovery Gate (`rango` 1 TB Zoned UFS)
 
 - **UFS LUNs (`sda`–`sde`)** `[V]`: Adds LUN 4 (`/dev/block/sde` -> `zoned_device`, `host-managed`, ~903.1 GiB) alongside `sda` (~49.9 GiB main + `userdata` ~32.4 GiB), `sdb`/`sdc` (64 MiB Slot A/B early firmware), and `sdd` (4 MiB `devinfo`, `pinfo`, `blenv`, `mfg_data`, `rdbl`). `device/rango/device.conf` keeps `UFS_RW_LUNS` unset so `sdb`/`sdc`/`sdd`/`sde` remain read-only at the block layer (`UFS_RW="boot_b init_boot_b vendor_boot_b vendor_kernel_boot_b dtbo_b userdata"`).
-- **CRITICAL SLOT A WARNING** `[V]`: Captured `bootctl` reports Slot A (`_a`) `is-slot-bootable = 0` (`UNBOOTABLE`) and `abl_a` (`deepspace-17.4-16025385`) is older than `abl_b` (`deepspace-17.4-16119390`), with `_a != _b` across all early bootloader/firmware partitions. Per `CONTRIBUTING.md` §3.1 and `docs/RELEASES.md` §3, sync Slot A to `16119390` via full OTA and back up NV/calibration partitions before any Slot B flash.
+- **CRITICAL SLOT A WARNING** `[V]`: Captured `bootctl` reports Slot A (`_a`) `is-slot-bootable = 0` (`UNBOOTABLE`) and `abl_a` (`deepspace-17.4-16025385`) is older than `abl_b` (`deepspace-17.4-16119390`), with `_a != _b` across all early bootloader/firmware partitions. On the test device, Stage 2 bring-up ran live on active Slot B as-is without touching Slot A (subsequent stock Android OTAs updated active Slot B to `CP4A.261205.008.B3` / bootloader `deepspace-17.4-16433848` while keeping Slot B active). Per `CONTRIBUTING.md` §3.1 and `docs/RELEASES.md` §3, users doing a clean install must sideload the full OTA twice from stock Android before the first flash so both slots carry matching bootloaders; on a phone whose Slot A stays unbootable/older, never run `fastboot --set-active=a` — returning to stock means flashing matching-or-newer stock factory images to Slot B (`_b`).
