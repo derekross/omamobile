@@ -8,7 +8,11 @@ arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT Apache-2.0)
 depends=(bash systemd util-linux omamobile-keyring i2c-tools
-         python)  # omamobile-charger-mode
+         python  # omamobile-charger-mode
+         linux-firmware-realtek)  # rtl_nic/rtl8153a-3.fw for RTL8153 Ethernet on USB-C docks
+# Without the patch r8152 logs "unable to load firmware patch" and runs the
+# chip unpatched (HP USB-C Dock G5, 2026-12-13). The kernel has
+# FW_LOADER_COMPRESS off; Arch Linux ARM ships rtl_nic uncompressed.
 # Keep CPIF and its link driver behind the modem's guarded startup.
 provides=(omamobile-modem-policy omamobile-sitd-policy)
 # The suspend-verified declaration holds only with sitd's internet bearer

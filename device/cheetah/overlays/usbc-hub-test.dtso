@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT
+/*
+ * Bring-up only (USB-C-PLAN.md section 10, B5), applied after usbc-tcpm-test
+ * and usbc-role-test: one 5 V / 3 A sink PDO, so a USB PD source (a powered
+ * USB-C hub, a laptop) can only offer a 5 V contract while PD is tested.
+ * Data swap and dual role stay advertised, so a powered hub can ask for the
+ * data-role swap that makes the phone the USB host. PD itself is turned on
+ * by deleting the connector's pd-disable (fdtput -d after the overlays: an
+ * overlay cannot delete a property).
+ */
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/usi@10d600c0/i2c@10d60000/usb-typec@25/connector} {
+	sink-pdos = <0x3601912c>;	/* PDO_FIXED(5000, 3000, DUAL_ROLE | HIGHER_CAP | USB_COMM | DATA_SWAP) */
+	op-sink-microwatt = <2600000>;
+};

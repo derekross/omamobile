@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT
+/*
+ * B5 S4 bring-up: SuperSpeed on dwc3. The USB 3 PHY (PIPE3, the USBDP
+ * combo PHY's USB lanes, chosen by the Type-C orientation the TCPC already
+ * reports to the PHY) joins the USB 2 PHY, as on gs101's Pixels upstream.
+ */
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/usb@11210000} {
+	phys = <&usbdrd31_phy 0>, <&usbdrd31_phy 1>;
+	phy-names = "usb2-phy", "usb3-phy";
+	maximum-speed = "super-speed-plus";
+};
