@@ -508,6 +508,7 @@ done
 grep -qx 'brcmfmac' "$tmp/stage/usr/lib/modules-load.d/laguna-mustang.conf"
 assert_absent '^hci_lga_aoc$' "$tmp/stage/usr/lib/modules-load.d/laguna-mustang.conf"
 grep -q 'DRIVERS=="google-lga-aoc"' "$tmp/stage/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
+grep -c '^ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci\[0-9\]\*", ENV{DEVTYPE}=="host", .*omamobile-bt-addr@%k\.service"$' "$tmp/stage/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules" >/dev/null
 grep -q 'KERNEL=="sda", MODE="0000"' "$tmp/stage/usr/lib/udev/rules.d/10-omamobile-storage.rules"
 grep -q 'KERNEL=="sd\[a-d\]\[0-9\]\*"' "$tmp/stage/usr/lib/udev/rules.d/10-omamobile-storage.rules"
 grep -qE '^Before=.*\bomamobile-laguna-graphics\.service\b' "$tmp/stage/usr/lib/systemd/system/powervr-bind.service"
