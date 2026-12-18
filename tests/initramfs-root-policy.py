@@ -89,15 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert ('handover' in result.stdout) == calls_arch, (value, result)
     print('ok - absent mode preserves boot; rescue and malformed modes cannot hand over')
 
-    block = p / 'block/sda27'
-    block.mkdir(parents=True)
-    (block / 'uevent').write_text('PARTNAME=userdata\n')
-    (block / 'ro').write_text('0\n')
     (p / 'cmdline').write_text('console=null\n')
-    script = function('boot_arch').replace('/sys/block/sda', str(p / 'block'))
-    script = script.replace('/proc/cmdline', str(p / 'cmdline'))
-    script = script.replace('/etc/omamobile-root-label', str(p / 'absent-label'))
-    script = script.replace('/etc/omamobile-root-mode', str(p / 'absent-mode'))
     # A legacy unlabelled root retains repair/growth/mount ordering, even if
     # repair returns 4. Tightening that policy requires the descriptor opt-in.
     spies = '''
@@ -108,9 +100,53 @@ e2fsck() { echo fsck >> "$LOG"; return 4; }
 grow_root() { echo grow >> "$LOG"; }
 mount() { echo mount >> "$LOG"; return 1; }
 '''
-    log = p / 'calls'
-    result = subprocess.run(['/bin/sh', '-c', spies + script + 'boot_arch'],
-                            env={**os.environ, 'LOG': str(log)}, capture_output=True, text=True)
+
+    # boot_arch takes userdata from LUN 0, found by its SCSI address
+    # (ufs_lun_name), whatever name the kernel gave the disk.
+    def disk(root, name, lun, parts):
+        d = root / 'sys/block' / name
+        d.mkdir(parents=True)
+        (d / 'device').symlink_to('../../../0:0:0:%d' % lun)
+        for n, part in parts:
+            s = d / ('%s%d' % (name, n))
+            s.mkdir()
+            (s / 'uevent').write_text('PARTNAME=%s\n' % part)
+            (s / 'ro').write_text('0\n')
+
+    def run_arch(root):
+        script = function('ufs_lun_name') + function('boot_arch')
+        script = script.replace('/sys/block/', str(root / 'sys/block') + '/')
+        script = script.replace('/proc/cmdline', str(p / 'cmdline'))
+        script = script.replace('/etc/omamobile-root-label', str(p / 'absent-label'))
+        script = script.replace('/etc/omamobile-root-mode', str(p / 'absent-mode'))
+        log = root / 'calls'
+        result = subprocess.run(['/bin/sh', '-c', spies + script + 'boot_arch'],
+                                env={**os.environ, 'LOG': str(log)}, capture_output=True, text=True)
+        return result, (log.read_text().splitlines() if log.exists() else [])
+
+    in_order = p / 'in-order'
+    disk(in_order, 'sda', 0, [(27, 'userdata')])
+    disk(in_order, 'sdb', 1, [(1, 'bl1_a')])
+    result, calls = run_arch(in_order)
     assert result.returncode == 1 and not result.stdout
-    assert log.read_text().splitlines() == ['fsck', 'grow', 'mount']
+    assert calls == ['fsck', 'grow', 'mount'], calls
     print('ok - unlabelled legacy roots retain their existing handover path')
+
+    # enchilada, 2026-12-12: LUN 0 came up as sdb and LUN 1 as sda
+    swapped = p / 'swapped'
+    disk(swapped, 'sdb', 0, [(17, 'userdata')])
+    disk(swapped, 'sda', 1, [(1, 'bl1_a')])
+    result, calls = run_arch(swapped)
+    assert result.returncode == 1 and not result.stdout
+    assert calls == ['fsck', 'grow', 'mount'], calls
+    print('ok - with the disks out of LUN order, userdata is found on LUN 0 under the name sdb')
+
+    # A partition named userdata on another LUN is never the root, even when
+    # that LUN has the name sda
+    elsewhere = p / 'elsewhere'
+    disk(elsewhere, 'sda', 1, [(27, 'userdata')])
+    disk(elsewhere, 'sdb', 0, [(1, 'persist')])
+    result, calls = run_arch(elsewhere)
+    assert result.returncode == 1 and not result.stdout
+    assert calls == [], calls
+    print('ok - userdata on a LUN other than LUN 0 is not handed over to, whatever its name')

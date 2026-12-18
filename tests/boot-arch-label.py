@@ -6,16 +6,17 @@ import subprocess,tempfile,os,json
 
 repo=Path(__file__).resolve().parent.parent
 source=(repo/'initramfs/init').read_text()
-body='boot_arch() {'+source.split('boot_arch() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+fn=lambda n:n+'() {'+source.split(n+'() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+body=fn('ufs_lun_name')+fn('boot_arch')  # userdata is found on LUN 0 by its SCSI address
 cases=[('f2fs',0,1,False),('android_ext4',0,0,False),('no_label',0,0,False),
        ('our_root',0,0,True),('corrected',1,0,True),('needs_reboot',2,0,False),
        ('uncorrected',4,0,False),('operational_error',8,0,False)]
 for name,fsck,header_error,can_mount in cases:
  with tempfile.TemporaryDirectory() as tmp:
-  p=Path(tmp);(p/'block/sda48').mkdir(parents=True)
-  (p/'block/sda48/uevent').write_text('PARTNAME=userdata\n')
-  (p/'block/sda48/ro').write_text('0\n');(p/'cmdline').write_text('rdinit=/init\n');(p/'policy').write_text('omamobile-root\n')
-  script=body.replace('/etc/omamobile-root-label',str(p/'policy')).replace('/sys/block/sda',str(p/'block')).replace('/proc/cmdline',str(p/'cmdline'))
+  p=Path(tmp);(p/'sys/block/sda/sda48').mkdir(parents=True);(p/'sys/block/sda/device').symlink_to('../../../0:0:0:0')
+  (p/'sys/block/sda/sda48/uevent').write_text('PARTNAME=userdata\n')
+  (p/'sys/block/sda/sda48/ro').write_text('0\n');(p/'cmdline').write_text('rdinit=/init\n');(p/'policy').write_text('omamobile-root\n')
+  script=body.replace('/etc/omamobile-root-label',str(p/'policy')).replace('/sys/block/',str(p/'sys/block')+'/').replace('/proc/cmdline',str(p/'cmdline'))
   label='userdata' if name=='android_ext4' else '' if name=='no_label' else 'omamobile-root'
   spies=f'''
 say() {{ printf 'say %s\n' "$*" >> "$LOG"; }}
