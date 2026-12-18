@@ -72,7 +72,7 @@ def check_candidate(profiles, code, model, params):
 
 
 def pack_report(data):
-    # Only accept the shape produced by a successful pack_id.py --read-id.
+    # Only accept the shape produced by a successful read by a pack reader.
     # A file can be edited. The caller checks its origin and freshness.
     def unique(items):
         require(len(items) == len(dict(items)))
