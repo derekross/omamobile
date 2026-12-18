@@ -42,27 +42,6 @@ fastboot getvar <name>          # only the variables named in part 3; never getv
 
 **The live-versus-factory comparison** (part 5): `fdtoverlay -i 01.dtb -o merged_01.dtb entry.30` merges the B0 base tree with the MP board overlay, `fdtget -l merged_01.dtb /` lists its top-level nodes, and `comm` against the phone's node names (sorted) shows what is only live (`-13`) and what is only in the factory tree (`-23`). Repeat with `00.dtb` for A0.
 
-## 2026-12-15: upstream Wave 1 & Wave 2 submission status
-
-Stacked clean-room kernel and userspace series submitted upstream against [#18](https://github.com/derekross/omamobile/issues/18):
-
-- **Kernel (`derekross/linux-omamobile`, target `omamobile`):**
-  - PowerVR Volcanic GPU core (`drm/imagination`): [kernel #416](https://github.com/derekross/linux-omamobile/pull/416)
-  - Base SoC, CPM mailboxes/clocks/resets/pinctrl/power, GIA, and `lga-mustang.dts` / `lga-rango.dts`: [kernel #417](https://github.com/derekross/linux-omamobile/pull/417)
-  - UFS, PCIe, and Wi-Fi (`brcmfmac`): [kernel #418](https://github.com/derekross/linux-omamobile/pull/418)
-  - SmartDV SPMI, MAX77779 fuel gauge/charger/JEITA safety, and CPM thermal: [kernel #419](https://github.com/derekross/linux-omamobile/pull/419)
-  - DC9x00/DSI2H/CD-PHY display (reconciled with Malibu `#402`/`#403`, adding DSC & dual-panel handoff) and touch: [kernel #420](https://github.com/derekross/linux-omamobile/pull/420)
-  - CPU/fabric DVFS, PSCI idle, RTC, and s2idle blockers: [kernel #421](https://github.com/derekross/linux-omamobile/pull/421)
-  - GPU PFSM clock & GPU DTS nodes: [kernel #422](https://github.com/derekross/linux-omamobile/pull/422)
-  - GSA mailbox, AoC DSP/audio, and Bluetooth (`hci_lga_aoc`): [kernel #423](https://github.com/derekross/linux-omamobile/pull/423)
-  - S5400i (`s5400`) modem IPC/PCIe/PMIC SPMI stack: [kernel #424](https://github.com/derekross/linux-omamobile/pull/424)
-- **Userspace (`derekross/omamobile`, target `main`):**
-  - Device descriptors, bring-up `.dtso` overlays, and `omamobile-device-{mustang,rango}` (thermal/JEITA/80%-bypass guard, coex, session wrappers): [#1461](https://github.com/derekross/omamobile/pull/1461)
-  - Foldable shell & Hyprland monitor handoff: [#1459](https://github.com/derekross/omamobile/pull/1459)
-  - FreePVR Volcanic Vulkan ICD (`mesa-freepvr`): [#1455](https://github.com/derekross/omamobile/pull/1455)
-  - `omamobile-modem-sit` Google Fi MVNO + `S5400i` plan: [#1456](https://github.com/derekross/omamobile/pull/1456)
-- **Verification scope:** Wave 1 kernel PRs passed offline `tools/kernel-pr-check` (`checkpatch.pl --strict`, `W=1`, `dt_binding_check`, `dtbs_check`, zero new warnings); Wave 2 userspace PRs passed offline `tools/pr-check`, `tests/packages` for touched testable packages, and offline `tests/all` suites (standard missing-fixture skips only where built rootfs/mkbootimg/locale fixtures are absent in container); fresh `tools/phone-smoke` against the rebased upstream PR commits remains pending review/boot testing.
-
 ## 2026-11-24: stage 0, rooted stock Android 17 captures (resolving I1–I21)
 
 Read-only captures from an unlocked, Magisk-rooted **Pixel 10 Pro XL (`mustang`)** running stock Android 17 (`CP3A.261005.005`, bootloader `deepspace-17.4-16119390`, kernel `6.6.127-android15-8-g91d825611104-ab16252310-4k`, active `slot=_b`) resolve open questions `I1`–`I21` and "Still needs a phone" `#1`–`#6` without flashing or rebooting (`AI-assisted analysis`, raw captures kept strictly offline outside git):

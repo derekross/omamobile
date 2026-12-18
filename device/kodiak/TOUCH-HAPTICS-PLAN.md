@@ -152,3 +152,8 @@ Evidence labels: `[V]` = measured on the phone, `[C]` = compiled or tested offli
 - `[V]` **Fix:** `spi-dw-core.c` recomputes the sample delay whenever `max_freq` changes, and `spi-dw-mmio.c` re-reads the clock rate on runtime and system resume while holding a runtime PM reference across system sleep. With it, three consecutive `s2idle` cycles (before AoC, after AoC, and under a full desktop) leave `BAUDR=0x0a`, `RX_SAMPLE_DLY=0x05`, `0` TouchComm timeouts and no manual SPI rebinds. Draft PR: `derekross/linux-omamobile#391` (`kodiak-spi-dw-clk-sync`, author sign-off pending).
 - `[U]` Real finger taps after wake were confirmed on one pre-sleep tap only; a repeated post-wake finger test by a person is still open. Synthetic input (`uinput`) was not used as evidence.
 - `[V]` **Haptics:** `cs40l26` binds the CS40L27B (`ID 0x40a270`, rev `0xb2`); `FF_RUMBLE` works through `event2` (`cs40l26_input`). Draft PR: `derekross/linux-omamobile#384` (CS40L27B `0xb2` DSP map and wake `-EAGAIN` `DEVID` retry).
+
+### Mainline 7.3 follow-up (2026-12-15)
+
+- `[V]` **`spi-dw` 192 MHz sync, `gpio-keys`, and `feedbackd` haptics (M/):** `dw_spi_mmio` (`da2c000.spi`) + `synaptics-tcm` (`spi0.0`, `/dev/input/event1`) tracked `malibu-aoss-spi2` from `38.4 MHz` pre-AoC to `192 MHz` post-AoC and kept `0` SPI errors across a detached `s2idle` cycle alongside Waydroid (`irq 57`: `56 -> 78`, `irq 58`: `9 -> 14`). `gpio-keys` (`/dev/input/event0`, keys `114/115/116`, IRQs `54/55/56`) and `cs40l26_vibra` (`/dev/input/event2`, `feedbackd` `full` profile, `fbcli -E button-pressed` rc `0`) passed on Slot B.
+- `[U]` Post-wake multi-tap human finger verification and hardware fingerprint (`trusty:virtio` / `qbt`) remain `[U]`.

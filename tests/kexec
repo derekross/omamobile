@@ -25,7 +25,9 @@ cat > "$t/out/initramfs/lib/ld-musl-aarch64.so.1" <<'SH'
 #!/bin/bash
 echo "loader $*" >> "$CALLS"
 [[ $* == *' -l '* && ${LOAD_FAIL:-0} == 1 ]] && { echo 'fixture: cannot load' >&2; exit 1; }
-[[ $* == *' -e'* ]] && echo "$RANDOM-after" > "$BOOT"
+# Write the new boot id atomically: a plain "> $BOOT" truncates first, and a
+# poll landing in that gap reads an empty id and calls it a new boot.
+[[ $* == *' -e'* ]] && { echo "$RANDOM-after" > "$BOOT.tmp.$$" && mv -f "$BOOT.tmp.$$" "$BOOT"; }
 exit 0
 SH
 chmod +x "$t/out/initramfs/lib/ld-musl-aarch64.so.1"
