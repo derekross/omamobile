@@ -3,6 +3,60 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-945. A merge that waits for "X is in a published package" is checked
+  against the published index, not against X's merge.** Kernel #259 waits for
+  device-panther 0.1.17 to be published; #827 merged at 02:06Z, and 13 hours
+  later the development index was still the one from the morning before, with
+  0.1.16. *Check:* fetch `<channel>/aarch64/omamobile.db` into an empty
+  scratch folder, `bsdtar -tf` it for the package, and read the
+  `Last-Modified` header; say the date in the review. Extends L-259 and L-590.
+  *From:* #788 with #827 and kernel #259, round 61, 2026-11-18.
+- **L-943. A firmware map "following the DTS" is checked against
+  `firmware-name` on the published branch and through the driver that builds
+  the request.** #714's `extract-vendor-firmware -d dipper` staged into
+  `qcom/sdm845/dipper/` while `github/omamobile` asks for
+  `qcom/sdm845/Xiaomi/dipper/`, and the README repeated the tool's paths as
+  the DTS's. On #917, btqca prefixes `qca/` to the DT's name and takes the
+  rampatch from its own table unless a second name is given, so two files
+  staged at the DT's literal path would never be opened; two more had no
+  `firmware-name` at all. *Check:* `git grep -n firmware-name github/omamobile
+  -- arch/arm64/boot/dts/<vendor>/<board>*` next to the tool's `MAP`, then
+  read the driver's `snprintf`/`request_firmware` for that property and its
+  default when the property is absent. Extends L-149, L-187 and L-242. *From:*
+  #714, round 61; #917, round 63, 2026-11-20.
+- **L-941. A draft kernel PR that says "nothing was built from this commit"
+  is checked against the device's notes on omamobile's main, and a commit
+  they pin is compared with the head by blob.** Kernel #249's body disclaims
+  any test, while `device/dipper/NOTES.md` records two RAM boots of the same
+  node and pins the PR at an older head; the dtsi blob was identical, so the
+  evidence carries and the message can cite it. *Check:* `git grep -n
+  '#<N>\|<file>' origin/main -- device/<codename>` in omamobile, then
+  `git rev-parse <pinned>:<file> <head>:<file>`. Extends L-106, L-373 and
+  L-131. *From:* kernel #249, round 61, 2026-11-18.
+- **L-939. An Omarchy patch tested on a phone that has not yet updated is
+  evidence for the legacy family, and a copy in `legacy-4.0.6/` is the sign.**
+  #879's run was on Omarchy 4.0.6-1 six days after stable moved to 4.5; the
+  4.5 patch that reaches release phones had not run anywhere. *Check:* read
+  `pacman -Q omarchy` in the PR's evidence against `rootfs/packages.pinned`;
+  any new file under `legacy-4.0.6/` is checked against AGENTS' rule for that
+  directory, and the 4.5 copy gets its own run. Extends L-555 and L-361.
+  *From:* #879, round 61, 2026-11-18.
+- **L-929. A data file's licence is read at the commit the PKGBUILD pins, not
+  on the default branch, and again when the pin moves.** #888's word list came
+  from a repository whose README said CC-BY-SA-3.0 at the pinned 2019 commit
+  and 4.0 from 2020; the PR cited 4.0. The pin then moved to the first commit
+  that states 4.0, and the unchanged sha256 was the proof that only the
+  provenance changed. *Check:* fetch the README or LICENSE and the file at
+  `<pinned commit>` into an empty scratch folder, grep the licence sentence
+  and compare the sum with the PKGBUILD's; when the cited licence appears only
+  later and the bytes are equal, ask for a pin at a commit that states it.
+  Extends L-221. *From:* #888, rounds 61 and 62, 2026-11-18.
+- **L-928. A patch that rewrites an upstream file is grepped for removed
+  copyright and author lines.** #888's patch 0005 replaced most of a GPL file
+  and dropped its three notices while 238 lines of the original remained.
+  *Check:* `grep -n '^-.*\(Copyright\|Author\|SPDX\|based on\)'
+  patches/*.patch`; any hit is a request to keep the notice and add to it.
+  Extends L-62 and L-221. *From:* #888, round 61, 2026-11-18.
 - **L-918. A contributor's incident log is read for what it says about a
   claim we published.** #881's log shows the network ending the IMS bearer
   with the internet one; the 2026.11.15 release notes say calls and texts "use
@@ -318,64 +372,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   0` on arm64, because the memless layer adds the periodic, waveform and gain
   bits; any other value means the driver changed its capabilities. *From:*
   kernel #96, round 28.
-- **L-315. A boot report is read against the DTB's bootargs for blacklists and
-  masks of the drivers under test.** #96's test overlay blacklisted `gs_decon`
-  and `panthor` and masked the display and GPU units, so those rows couldn't
-  pass the way they will for users. *Check:* diff the booted command line
-  against the head DTB's `/chosen/bootargs` (decompiled with the build's own
-  dtc) for `modprobe.blacklist`, `systemd.mask` and `systemd.unit`, and ask
-  for the default path. Extends L-276. *From:* kernel #96, round 28.
-- **L-314. "The driver isn't in this stack" is checked against the base the
-  stack sits on.** #96's boot report blamed missing #84 and #89, which had
-  merged before the rebase; a build that reuses another tree's config through
-  `olddefconfig` leaves a new symbol with no default off. *Check:* `git
-  merge-base --is-ancestor <driver commit> <head>`, the symbol's `default` in
-  Kconfig, and `/proc/config.gz` and `lsmod` from the boot. A gap in our own
-  build goes in `device/<codename>/kernel.config`, not the shared fragment
-  (tegu's arrives with #74). Extends L-182 and L-61. *From:* kernel #96, round
-  28.
-- **L-313. A rewrite that answers "what did that boot run?" is re-read for
-  every sentence that pointed back at the old text.** #125's answer replaced
-  the 10-26 kernel line, which left the 10-28 paragraph's "the same kernel"
-  pointing at Google's kernel on the day that carries the rule. *Check:* `git
-  diff <old head> <new head>` on the record, and for each removed noun (a
-  release, a tool, an image) grep the rest of the section for "the same",
-  "that kernel" and "it". *From:* #125, round 27.
-- **L-290. A "stop the radio" change is verified at the controller, not only
-  through the daemon's property.** On the 9a, neard's `Polling` and the kernel
-  disagreed after a neard restart (EBUSY). *Check:* compare the controller's
-  `/proc/interrupts` total across main's code and the PR's with the screen
-  dark (a one-variable A/B), and record `nfctool -l`; where the chip doesn't
-  interrupt while idle, a tag tap is the functional proof. Extends L-85 and
-  C-12. *From:* #99, round 26.
-- **L-286. A cause attributed to stock is checked against what the failing
-  boot itself ran.** #125's 10-26 loss came after a "Google-kernel" boot on
-  slot B that no notes describe; stock's own ramdisk on B could explain the
-  overwrite as well as stock on A. *Check:* ask for the failing boot's kernel,
-  its ramdisk and whether the storage guard was present before accepting
-  "stock on slot A did it". Extends L-186 and C-12. *From:* #125, round 26.
-- **L-283. A board merged without the boot argument we suggested moves the
-  guard into the device package.** The merged `gs201-panther.dts` has no
-  `mem_sleep_default=s2idle`, so panther's `sleep.conf.d` drop-in, an
-  "optional, later" request on #79, is now its only guard against `deep`.
-  *Check:* after a board PR merges, re-read its bootargs against L-207 and
-  update the device PR's request. Extends L-219. *From:* #79 with kernel #108,
-  round 26.
-- **L-276. Evidence we ask for must exist in the tool we name.** Our #80
-  comment asked for `tools/phone-smoke`'s haptics section; phone-smoke never
-  vibrates or lights the torch and has none. *Check:* `grep -n -i
-  '<subsystem>' tools/phone-smoke`; where it has no section, name a read-only
-  check (probe lines, input or LED class entries). Extends L-31; see C-17.
-  *From:* kernel #80 and #96, round 25.
-- **L-272. A device's notes are checked against what our DT calls a block.**
-  lynx's NOTES and WIFI-PLAN called `0x10840000` "PERIC1, not described", but
-  `gs201.dtsi` has `pinctrl_peric0` there with `gpp16`. *Check:* `git grep
-  '@<addr>'` and the bank label in `<soc>-pinctrl.dtsi` for any controller a
-  plan names. *From:* #98, round 25.
-- **L-266. A plan PR merged mid-thread is checked afterwards for the results
-  that came later.** #88 merged with lynx's WIFI-PLAN as of the 27th, so the
-  `fs_ready` stall reported that night never reached it, and main still calls
-  that boot "next". *Check:* for every thread result after the PR's last push,
-  `git grep` its key strings on main's plan and ask for a follow-up PR for any
-  that are missing. Extends L-34 and L-201. *From:* issue #36 with #88, round
-  25.

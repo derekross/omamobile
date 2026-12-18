@@ -3,6 +3,45 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-480. A promise in our own comment ("I'll approve CI", "still needs X")
+  is re-checked at the next round and before posting.** Kernel #192's run
+  was still `action_required` a day after we said we'd approve it, and our
+  #374 comment, drafted a day before posting, asked for a #378 rebase that
+  had already happened. *Check:* `gh run list --branch <head>` for each PR
+  whose last comment promised an approval, and re-read each "still needs"
+  against the head at posting time. Extends L-59, L-124 and L-281. *From:*
+  kernel #192 and #378, rounds 40-41.
+- **L-481. A hand-written squash body keeps the PR's attribution trailers.**
+  Three of round 41's four squashes (#396, #395, #410) dropped their
+  commits' `Co-Authored-By:` lines, which CONTRIBUTING §6.3 asks for.
+  *Check:* `git log --format='%(trailers:only)' base..head` on the PR, and
+  carry each distinct trailer into `--body-file`. Extends L-432. *From:* the
+  2026-11-04 merges, round 41, 2026-11-05.
+- **L-519. A request or merge order that rests on another decision is
+  re-derived when that decision changes.** Round 41 asked #431 to move to the
+  4.5 port, then phones were pinned to 4.0.6; #371 was ordered after #403 only
+  for a restage, and #403 went on hold. *Check:* write down why for each "redo
+  for" or "after X", and re-check it when a pin, hold or channel lands.
+  Extends L-250 and L-427. *From:* #431 and #371, round 42, 2026-11-07.
+- **L-520. A general call to affected users is checked against the thread
+  above it.** Our pin announcement on #434 asked owners to speak up three
+  hours after one had, and his report went unanswered. *Check:* read the
+  comments since our last post and answer them first. Extends L-124. *From:*
+  issue #434, round 42, 2026-11-07.
+- **L-521. A hand-written squash subject is checked against the PR's own
+  files.** #231 was merged as "the Pixel 8 Pro's sibling"; kodiak is the Pixel
+  11 Pro XL. *Check:* read the device descriptor or plan the PR touches before
+  typing a device name. *From:* #231, round 42, 2026-11-07.
+- **L-522. A GitHub comment draft is reflowed, never inside code fences.** A
+  draft wrapped at 120 columns renders its hard line breaks. *Check:* join
+  each paragraph's lines before posting, leaving fenced and indented code
+  blocks as written. *From:* round 42's posts, round 42, 2026-11-07.
+- **L-523. When a series selector accepts exact versions, removing a pin moves
+  the hold rather than lifting it.** #471's `default_series` refuses anything
+  but 4.0.6 or 4.5.0, so dropping the pin would hand phones whatever 4.5.x
+  shipped that day. *Check:* read what the selector accepts, and plan to
+  replace the pinned files with the rehearsed version. *From:* #471, round 42,
+  2026-11-07.
 - **L-550. A series split, or any rename of a directory, moves every open PR's
   new file under the old path into the new meaning of that path.** #471 makes
   `patches/` the Omarchy 4.5 family and moves 4.0.6's to `legacy-4.0.6/`;

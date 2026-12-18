@@ -3,6 +3,58 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-977. Notes for a release that didn't ship are closed with their PR and
+  removed from main when the respin's notes land.** #479 sat open for eleven
+  days after 2026.11.08 shipped, and main still carried `2026.11.03.md` with a
+  download address that answers 404. *Check:* when a release-notes PR merges,
+  `git ls-tree origin/main docs/release-notes/` against `git ls-remote --tags
+  origin 'release-*'`, and `gh pr list --search "release notes"` for open
+  notes PRs of versions that have no tag; each extra file or PR is closed or
+  marked "never published". Extends L-653 and L-774. *From:* #479, round 62,
+  2026-11-18.
+- **L-972. A docs line we ask a contributor to change is merge-tested against
+  the maintainer's own open docs PRs.** The requested edit to INSTALL.md's
+  programs line sat directly under a line #843 rewrites, and the two conflict;
+  the same information one paragraph down merges cleanly. *Check:* `gh pr list
+  --json number,files` for the doc, then `git merge-tree` of the PR with the
+  requested change applied against each. Extends L-104 and L-184. *From:* #877
+  with #843, round 62, 2026-11-18.
+- **L-971. A request from an earlier round is checked against what main
+  merged since, before it is repeated or pushed.** Round 61 asked #877 for a
+  program guard in `tests/install-slot-descriptor`; #893 merged the same
+  afternoon with exactly that, so repeating the request (or pushing it) would
+  have conflicted with main for nothing. *Check:* `git log <last round's
+  main>..origin/main -- <each file a request names>` at the start of the
+  round. Extends L-147 and L-423. *From:* #877 with #893, round 62,
+  2026-11-18.
+- **L-969. A "your branch conflicts with #N" example in a posted review is
+  re-derived the next round; the example can go stale while the point
+  stands.** Round 61 cited #652 for the `tests/all` loop-line conflict; hours
+  later #652 conflicted with main by itself, and the live example was a PR
+  opened since. *Check:* `gh pr list --json number,files` filtered to the hot
+  file, then `git merge-tree` of the head with each, with and without the
+  requested change. Extends L-549 and L-430. *From:* #875, round 62,
+  2026-11-18.
+- **L-967. A version commit pushed to a branch whose base predates main's own
+  bump conflicts with main; merge main first.** #204's base had the shell at
+  0.2.133, main moved to 0.2.134 and the branch needed 0.2.135: a `version`
+  commit straight on the branch gives three different lines and a conflict,
+  where the branch as it stood (equal to main) merged silently with no bump at
+  all. *Check:* before writing a "push version X" step, simulate it (`git
+  hash-object -w`, `update-index --cacheinfo`, `commit-tree`, then `git
+  merge-tree --write-tree origin/main <commit>`); when it conflicts, make the
+  step "merge main, then set the version", with `git diff --stat origin/main`
+  listing the `version` file as the proof. Extends L-745 and L-426. *From:*
+  #204 with #890, round 62, 2026-11-18.
+- **L-959. A new package directory is published by default; "opt-in" in a
+  PKGBUILD's comment is about phones, not about the build machine.** #888 came
+  back with every request met and would still have been fetched, built, tested
+  and signed by the next nightly, because `tools/build-packages` iterates
+  `packages/*/` and leaves out only `NAMED_ONLY`. *Check:* for a PR that adds
+  `packages/<new>/`, read `NAMED_ONLY` and the nightly's command at the same
+  head, list the hosts its `source=` adds, and put "named only until the first
+  watched build" into the merge plan as an explicit step when the maintainer
+  asked for it. Extends L-554 and L-420. *From:* #888, round 62, 2026-11-18.
 - **L-940. Open PRs that each add "the next patch number" merge with no
   conflict and leave several files with one number.** #879, #610 and #924 each
   add `patches/0032-...` under different names: git sees new files, all apply,
@@ -356,52 +408,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   --jq .squash_merge_commit_message`, then read each commit body on a safety
   PR; any body the final text contradicts means writing the squash body by
   hand. Extends L-279. *From:* #125, round 27.
-- **L-292. Merge only after every check has finished, not on the first
-  green.** #126 was merged with the policy job passed and the tests job still
-  pending; the tests passed afterwards, but the merge didn't know that.
-  *Check:* `gh pr checks N` shows no pending job (or `gh run watch
-  --exit-status`) before `gh pr merge`. Extends C-15. *From:* #126,
-  2026-10-28.
-- **L-291. When the bottom of a squash-merged stack moves after we've posted a
-  cherry-pick plan, re-simulate the plan.** #115 and #117 still carry #99's
-  old head, and #117's list grew from two commits to three. *Check:* squash
-  the new bottom onto main, cherry-pick the listed commits, and diff the
-  result against the top head, expecting only the bottom's new change. Extends
-  L-195 and L-214. *From:* #99, #115, #117, round 26.
-- **L-287. A silent re-push is diffed per PR before any reply.** The tegu
-  stack's 20:38Z push looked like an answer to everything but carried only the
-  Makefile resolution; #106's and #122's points were untouched. *Check:* `git
-  range-diff` against the last round's refs, then one status line per open
-  point rather than a re-post. Extends L-183 and L-248. *From:* kernel #80 to
-  #122, round 26.
-- **L-279. A PR that carries a merged fix PR's commits is diffed against main,
-  and its squash body written by hand.** #101 still carried #107's audio
-  commits; `git diff origin/main <head> -- packages/omamobile-audio` was
-  empty, but GitHub's default squash body would still list "omamobile-audio
-  0.5.5" under the fingerprint title. *Check:* after the fix PR merges, diff
-  each rider against main for the fix's package. Extends L-255. *From:* #101,
-  round 26.
-- **L-278. A re-pushed stack with identical sources is proved once.** Where
-  every PR's tree id equals the old head's, the review is tree ids plus a
-  range-diff per PR, then one gate on a scratch rebase of the top; DTB hashes
-  of old head and rebased head carry the earlier content review over. *From:*
-  the tegu stack, round 25 (12 heads, one message change).
-- **L-277. A promised userspace guard is checked in every open package for
-  that device, other owners' included.** Kernel #90 was accepted on W4HO's
-  promise that `allow_tx` is set only for `google-tg4c`; h4rkl's #74 sets
-  `allow_tx=1` for every panel, and our #74 review missed it (C-18). *Check:*
-  `git grep -n '<option>'` across the open omamobile PR heads for
-  `packages/omamobile-device-<codename>`. Extends L-219. *From:* kernel #90
-  with #74, round 25.
-- **L-275. Squash-merged stacks always conflict on the package `version` file,
-  and a PR carrying a merged fix's commits can't simply be rebased.** #115
-  carried #107's three commits, which main has as one squash. *Check:*
-  simulate the chain with `git merge-tree --write-tree` and `commit-tree`, one
-  squash after another, then hand over a cherry-pick of only the PR's own
-  commits, verified to reproduce the head's package tree. Extends L-39, L-214
-  and L-255. *From:* #115 and #117, round 25.
-- **L-274. A PR we marked "nothing more needed" is checked push by push from
-  the head our comment named.** Kernel #82 was pushed at 21:43Z without a
-  comment and again at 01:04Z; comparing only the last two heads would skip
-  the one we reviewed. *Check:* list every force-push event since our comment
-  and range-diff each. Extends L-34 and L-166. *From:* kernel #82, round 25.

@@ -3,6 +3,63 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1277. A user-facing line that a decision asks for goes where the
+  affected owner would look, and a request for it posted in another PR's
+  thread is repeated, as the exact edit, in the owning PR's own thread in the
+  next round.** #1147's decision asked for a line in "the README and the DNS
+  page"; the reply put it in a unit comment and a developer table, because the
+  package has no README and #1148 owns the page. Round 72 then asked for the
+  page's line on #1147, "in #1148"; #1148's author had pushed three hours
+  earlier and never saw it, and a "hold for #1147" verdict there would have
+  waited on a change nobody had asked of him. *Check:* for each "say it in a
+  line" in a decision, name the surface the owner sees when it goes wrong (a
+  page, a notification, the release notes) and `gh pr list --search '<that
+  file>'` for the PR that owns it; then, for each open PR, grep our posted
+  comments on the round's other PRs (`r<N>/post/*.md`) for `#<this PR>`, and
+  carry each request into this PR's draft. Extends L-1182, L-1176 and L-1175.
+  *From:* #1147 with #1148, rounds 72 and 73, 2026-11-29.
+- **L-1276. When a contributor asks for a PR to be closed after a decision
+  goes against it, the review checks which of the author's open PRs stack on
+  it and says in each what follows.** #1109's author declined the data-only
+  switch and said #1149 stops with it, while #1158, stacked on both, carries
+  #1109's commit too, so a squash of #1158 as it stood would have landed the
+  declined radio switch under a title about symbols. *Check:* `git merge-base
+  --is-ancestor <declined head> <each open head>` over `gh pr list --author
+  <login>`, and for each hit name the commits it carries and whether a rebase
+  onto main leaves its own change whole (`git merge-tree --merge-base=<parent>
+  origin/main <its commit>`). Extends L-1231 and L-844. *From:* #1109 with
+  #1149 and #1158, round 72, 2026-11-29.
+- **L-1275. A patch that waits behind other open patches for the same package
+  is applied, in review, on top of each one ahead of it in the decided order,
+  not only on the release tarball.** #989's patch applied at `--fuzz=0` to
+  Hyprland 0.57.0 and on main's 0001 to 0003, and failed once #786's 0004,
+  ahead of it in the agreed order, added a line in its hunk's context in
+  `Touch.cpp`; `merge-tree` can't see this, since the two are different new
+  files. *Check:* for each open PR ahead in the order, list the source files
+  its patches touch (`grep '^+++ ' <patch>`), and for any overlap fetch those
+  files at the packaged tag (`gh api
+  repos/<upstream>/contents/<f>?ref=<tag>`), apply the earlier patch, then
+  this one with `--fuzz=0`; hand over the resolved hunk. Extends L-512, L-940
+  and L-104. *From:* #989 with #786, round 71, 2026-11-28.
+- **L-1274. When a contributor declines a requested gate and offers a
+  packaging floor instead, the floor is checked against the sibling PR's
+  published state, not only against the precedent.** #1109's `conflicts=`
+  against an older modem-sit is enough only because #995's sitd publishes
+  `radio` from its own radio off, which is the field the card reads; a floor
+  on a sitd that published only `radio_choice` would have kept the original
+  bug. *Check:* for each field the consumer reads, `git grep -n '<field>'
+  <provider's head>`, and confirm that the provider's versions below the floor
+  are the ones that lack it. Extends L-911 and L-1134. *From:* #1109 with
+  #995, round 71, 2026-11-28.
+- **L-1273. Twin PRs are compared by merging each with the third PR they both
+  have to live with, and running the suite on the clean combination.** #919
+  merged with #1072's head without a conflict, and the combined
+  `tests/storage-guard` passed 65 cases, while #1074 conflicted with it; that,
+  more than either diff alone, said which twin rebases for free. *Check:* `git
+  merge-tree --write-tree <twin> <third>` for each twin, `commit-tree` the
+  clean ones into a scratch ref, run the suite in a worktree of it, and put
+  the result in both twins' reviews. Extends L-1191, L-1104 and L-478. *From:*
+  #1074 with #919 and #1072, round 71, 2026-11-28.
 - **L-1236. A notes entry added by a fix-up push is read in the rendered file,
   not only in the diff.** #829's new section sat between two rows of an
   existing table, so the diff read as a clean addition and the render cut the
@@ -359,55 +416,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   one author's PRs for the feature, lay the limits and timeouts side by side,
   and put the question of one helper to the maintainer in both reviews.
   Extends L-709 and L-720. *From:* #954 with #630, round 63, 2026-11-20.
-- **L-977. Notes for a release that didn't ship are closed with their PR and
-  removed from main when the respin's notes land.** #479 sat open for eleven
-  days after 2026.11.08 shipped, and main still carried `2026.11.03.md` with a
-  download address that answers 404. *Check:* when a release-notes PR merges,
-  `git ls-tree origin/main docs/release-notes/` against `git ls-remote --tags
-  origin 'release-*'`, and `gh pr list --search "release notes"` for open
-  notes PRs of versions that have no tag; each extra file or PR is closed or
-  marked "never published". Extends L-653 and L-774. *From:* #479, round 62,
-  2026-11-18.
-- **L-972. A docs line we ask a contributor to change is merge-tested against
-  the maintainer's own open docs PRs.** The requested edit to INSTALL.md's
-  programs line sat directly under a line #843 rewrites, and the two conflict;
-  the same information one paragraph down merges cleanly. *Check:* `gh pr list
-  --json number,files` for the doc, then `git merge-tree` of the PR with the
-  requested change applied against each. Extends L-104 and L-184. *From:* #877
-  with #843, round 62, 2026-11-18.
-- **L-971. A request from an earlier round is checked against what main
-  merged since, before it is repeated or pushed.** Round 61 asked #877 for a
-  program guard in `tests/install-slot-descriptor`; #893 merged the same
-  afternoon with exactly that, so repeating the request (or pushing it) would
-  have conflicted with main for nothing. *Check:* `git log <last round's
-  main>..origin/main -- <each file a request names>` at the start of the
-  round. Extends L-147 and L-423. *From:* #877 with #893, round 62,
-  2026-11-18.
-- **L-969. A "your branch conflicts with #N" example in a posted review is
-  re-derived the next round; the example can go stale while the point
-  stands.** Round 61 cited #652 for the `tests/all` loop-line conflict; hours
-  later #652 conflicted with main by itself, and the live example was a PR
-  opened since. *Check:* `gh pr list --json number,files` filtered to the hot
-  file, then `git merge-tree` of the head with each, with and without the
-  requested change. Extends L-549 and L-430. *From:* #875, round 62,
-  2026-11-18.
-- **L-967. A version commit pushed to a branch whose base predates main's own
-  bump conflicts with main; merge main first.** #204's base had the shell at
-  0.2.133, main moved to 0.2.134 and the branch needed 0.2.135: a `version`
-  commit straight on the branch gives three different lines and a conflict,
-  where the branch as it stood (equal to main) merged silently with no bump at
-  all. *Check:* before writing a "push version X" step, simulate it (`git
-  hash-object -w`, `update-index --cacheinfo`, `commit-tree`, then `git
-  merge-tree --write-tree origin/main <commit>`); when it conflicts, make the
-  step "merge main, then set the version", with `git diff --stat origin/main`
-  listing the `version` file as the proof. Extends L-745 and L-426. *From:*
-  #204 with #890, round 62, 2026-11-18.
-- **L-959. A new package directory is published by default; "opt-in" in a
-  PKGBUILD's comment is about phones, not about the build machine.** #888 came
-  back with every request met and would still have been fetched, built, tested
-  and signed by the next nightly, because `tools/build-packages` iterates
-  `packages/*/` and leaves out only `NAMED_ONLY`. *Check:* for a PR that adds
-  `packages/<new>/`, read `NAMED_ONLY` and the nightly's command at the same
-  head, list the hosts its `source=` adds, and put "named only until the first
-  watched build" into the merge plan as an explicit step when the maintainer
-  asked for it. Extends L-554 and L-420. *From:* #888, round 62, 2026-11-18.

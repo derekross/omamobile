@@ -107,10 +107,12 @@ python3 -c 'import json; assert {"id": "omamobile.back"} in json.load(open("prof
   || fail "the phone profile enables the back gesture"
 grep -c 'add_plugin omamobile.back' bin/omamobile-setup-user >/dev/null || fail "existing users get the back gesture"
 grep -c "google,zumapro-tegu' >/dev/null && scale='8 \\\\/ 3'" bin/omamobile-setup-user >/dev/null || fail "the 9a's scale is 8/3"
-# the seeded line stays valid Lua for both scales
-for sc in 3 '8 \/ 3'; do
+grep -cF "samsung,gta7litewifi' >/dev/null && { scale=1.25; tablet=1; }" bin/omamobile-setup-user >/dev/null || fail "the Galaxy Tab A7 Lite's scale is 1.25"
+grep -cF 's/^local omarchy_gdk_scale = 2$/local omarchy_gdk_scale = 1/' bin/omamobile-setup-user >/dev/null || fail "the Galaxy Tab A7 Lite's GDK scale is 1"
+# the seeded line stays valid Lua for every scale
+for sc in 3 '8 \/ 3' 1.25; do
   t=$(printf 'local omarchy_monitor_scale = 2\n' | sed "s/^local omarchy_monitor_scale = .*/local omarchy_monitor_scale = $sc/")
-  [[ $t == 'local omarchy_monitor_scale = 3' || $t == 'local omarchy_monitor_scale = 8 / 3' ]] || fail "the seeded scale line ($t)"
+  [[ $t == 'local omarchy_monitor_scale = 3' || $t == 'local omarchy_monitor_scale = 8 / 3' || $t == 'local omarchy_monitor_scale = 1.25' ]] || fail "the seeded scale line ($t)"
 done
 grep -c 'Quickshell.execDetached(BackModel.ESCAPE_ARGV)' "$b" >/dev/null || fail "back sends Escape through BackModel"
 grep -c 'WlrLayershell.namespace: "omamobile-back"' "$b" >/dev/null || fail "back strips' namespace"
@@ -150,6 +152,9 @@ for panel in WifiPanel BluetoothPanel; do
   grep -c 'else root.backRequested()' "plugins/omamobile.quicksettings/$panel.qml" >/dev/null || fail "$panel: Escape goes back to quick settings"
 done
 grep -c 'Keys.onEscapePressed: root.backRequested()' plugins/omamobile.quicksettings/RecordPanel.qml >/dev/null || fail "RecordPanel: Escape goes back to quick settings"
+# The Wi-Fi page says whether its list shows its last row
+# (tools/phone-gesture-test skips 03 and 04 when it does).
+grep -c 'listAtEnd: list.visible && list.atYEnd' plugins/omamobile.quicksettings/WifiPanel.qml >/dev/null || fail "WifiPanel: wifiPanel says whether the list shows its last row"
 grep -c 'if (root.actionsOpen && root.actionPage === "pick") root.actionPage = "menu"' plugins/omamobile.switcher/Switcher.qml >/dev/null || fail "recent apps: Escape on Show with… goes back to the menu"
 hs=plugins/omamobile.home/HomeSheets.qml
 grep -c 'onPatchChanged: sheets.settingsUnsaved = HomeModel.settingsChanged(patch, config)' "$hs" >/dev/null || fail "the settings sheet knows its unsaved edits"
@@ -261,12 +266,13 @@ PY3
 grep -c 'readonly property int dockInset:' plugins/omamobile.home/Home.qml >/dev/null || fail "the home screen keeps the dock's height free"
 grep -c 'swipe.drawer.gesturePrepare()' plugins/omamobile.home/DrawerSwipe.qml >/dev/null || fail "a press on the home screen wakes the drawer"
 grep -c 'if (!same) apps = entries' "$l" >/dev/null || fail "an unchanged app list keeps the grid's model"
-python3 - "$l" <<'PY2' || fail "the drawer's window stays mapped"
+python3 - "$l" <<'PY2' || fail "the drawer's window unmaps while closed and idle only under software rendering"
 import sys
 src = open(sys.argv[1]).read()
+assert 'readonly property bool softwareRender: Quickshell.env("QT_QUICK_BACKEND") === "software"' in src
 i = src.index('WlrLayershell.namespace: "omamobile-launcher"')
 w = src[src.rindex("PanelWindow {", 0, i):i]
-assert "\n    visible: true\n" in w, w
+assert "\n    visible: !root.softwareRender || needed\n" in w, w
 PY2
 grep -cE '^\s*scale:' plugins/omamobile.home/Home.qml >/dev/null && fail "the home screen doesn't scale under the drawer"
 grep -c 'objectName: "collapse"' "$l" >/dev/null && fail "the drawer's chevron is gone"
@@ -302,22 +308,19 @@ grep -c 'anchors.bottom: createFooter.top' $h/HomeSheets.qml >/dev/null || fail 
 pass "touch navigation: back, home pill, drawer pull, undo, fields in view"
 
 # The bar's cards: a tap on an item opens its card as a click does in Omarchy's
-# bar (Omarchy's own power and network panels, loaded unchanged; quick
-# settings' Bluetooth panel; the time and mobile network cards built from
-# Omarchy's panel parts), every
+# bar (Omarchy's own power, network and Bluetooth panels, loaded unchanged;
+# the time and mobile network cards built from Omarchy's panel parts), every
 # item is a click target so an open card hands a tap on another item to it,
 # and only a pull opens quick settings.
 b=plugins/omamobile.bar/Bar.qml
-for panel in power network; do
+for panel in power network bluetooth; do
   grep -cF "\"/shell/plugins/panels/$panel/Panel.qml\"" "$b" >/dev/null || fail "the bar loads Omarchy's own $panel panel"
 done
 [[ $(grep -c 'Component.onCompleted: root.clickTargets = root.clickTargets.concat(\[this\])' "$b") == 5 ]] || fail "all five items are click targets of an open card"
 [[ $(grep -c 'function triggerPress(button)' "$b") == 5 ]] || fail "a tap an open card hands on opens that item's card"
 awk '/id: touch$/,/^      }$/' "$b" | grep -cF 'onClicked: if (!pulled && !root.cardsOnTap) root.toggleQuickSettings()' >/dev/null || fail "a tap on the strip toggles quick settings only with bar.cardsOnTap off"
 grep -cF 'readonly property bool cardsOnTap: setting("cardsOnTap", false) === true' "$b" >/dev/null || fail "the cards are behind bar.cardsOnTap, off by default"
-[[ $(grep -c 'enabled: root.cardsOnTap' "$b") == 5 && $(grep -c 'active: root.cardsOnTap' "$b") == 4 ]] || fail "with bar.cardsOnTap off no item takes a tap and no card is loaded"
-grep -cF "panels/bluetooth/Panel.qml" "$b" >/dev/null && fail "the Bluetooth item opens quick settings' panel, not Omarchy's card"
-grep -cF 'shell.summon(quickSettingsId, JSON.stringify({ source: "bar", page: "bluetooth" }))' "$b" >/dev/null || fail "the Bluetooth item opens quick settings' Bluetooth panel"
+[[ $(grep -c 'enabled: root.cardsOnTap' "$b") == 5 && $(grep -c 'active: root.cardsOnTap' "$b") == 5 ]] || fail "with bar.cardsOnTap off no item takes a tap and no card is loaded"
 awk '/id: touch$/,/^      }$/' "$b" | grep -c 'root.openQuickSettings()' >/dev/null || fail "a pull on the bar opens quick settings"
 grep -cF 'sourceComponent: CellularPanel {' "$b" >/dev/null || fail "the signal opens the mobile network card"
 grep -cF 'sourceComponent: TimePanel {' "$b" >/dev/null || fail "the clock opens the time card"
@@ -345,6 +348,8 @@ qs=plugins/omamobile.quicksettings/QuickSettings.qml
 grep -cF '"else qs ipc -p \"$1\" call notifications dismissAll; qs ipc -p \"$1\" call notifications clear; fi; exit 0"' "$qs" >/dev/null || fail "Clear all dismisses the toasts, then clears the history"
 grep -cF 'Quickshell.execDetached(["omarchy-menu", "summon", "root"])' "$qs" >/dev/null || fail "the gear opens Omarchy's root menu"
 grep -cF '"/.local/state/omarchy/notifications"' "$qs" >/dev/null || fail "the shade reads Omarchy's notification files"
+grep -cF 'anchors.leftMargin: root.insetLeft' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the clock keeps clear of a corner camera hole (bar.cutoutLeft, bar-cutout.json)"
+grep -cF 'return Math.max(Style.spacing.huge, isFinite(value) ? value : 0)' plugins/omamobile.bar/Bar.qml >/dev/null || fail "a cutout inset never goes below the stock inset"
 grep -cF '"/.local/state/omarchy/notifications/history"' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the bar counts Omarchy's notification history"
 # The count sits beside the clock, not in the right-hand row: that row grows
 # leftwards with every glyph and its first item ended under the camera cutout.
@@ -413,6 +418,33 @@ if [[ -n $qmlformat ]]; then
 else
   pass "plugin QML parses # SKIP no qmlformat"
 fi
+
+# Panel, tile, switcher, notification and drawer transitions route through
+# Style.duration(...) so Style.reduceMotion collapses them under software rendering.
+for qml in \
+  plugins/omamobile.access/Access.qml \
+  plugins/omamobile.mobilenetwork/MobileNetwork.qml \
+  plugins/omamobile.quicksettings/BluetoothPanel.qml \
+  plugins/omamobile.quicksettings/QuickSettings.qml \
+  plugins/omamobile.quicksettings/RecordPanel.qml \
+  plugins/omamobile.quicksettings/WifiPanel.qml \
+  plugins/omamobile.update/Update.qml \
+  plugins/omamobile.voice/Voice.qml; do
+  grep -c 'Behavior on reveal.*Style\.duration(' "$qml" >/dev/null || fail "$qml reveal routes through Style.duration"
+done
+grep -c 'Style\.duration(LauncherModel\.settleMs(' plugins/omamobile.launcher/Launcher.qml >/dev/null \
+  || fail "Launcher.qml settleTo routes through Style.duration"
+grep -c 'Behavior on scale.*Style\.duration(' plugins/omamobile.quicksettings/EditTile.qml >/dev/null \
+  || fail "EditTile.qml scale routes through Style.duration"
+grep -c 'Behavior on color.*Style\.duration(' plugins/omamobile.quicksettings/Tile.qml >/dev/null \
+  || fail "Tile.qml color routes through Style.duration"
+grep -c 'duration: Style\.duration(160)' plugins/omamobile.quicksettings/NotificationRow.qml >/dev/null \
+  || fail "NotificationRow.qml fold routes through Style.duration"
+[[ $(grep -c 'Style\.duration(140)' plugins/omamobile.quicksettings/QuickSettings.qml) == 3 ]] \
+  || fail "QuickSettings.qml editGrid transitions route through Style.duration"
+[[ $(grep -c 'Style\.duration(160)' plugins/omamobile.switcher/Switcher.qml) == 2 ]] \
+  || fail "Switcher.qml springBack and closeOut route through Style.duration"
+pass "panel and tile transitions route through Style.duration"
 
 # Pure-JS models, under Node when it's there.
 if command -v node >/dev/null; then
@@ -494,6 +526,13 @@ python3 -c 'import json; assert {"id": "omamobile.fingerprint"} in json.load(ope
   || fail "the phone profile enables the fingerprint target"
 grep -c 'omamobile.fingerprint' plugins/omamobile.quicksettings/QuickSettings.qml >/dev/null \
   || fail "quick settings opens fingerprint setup"
+# Claim() does not prompt polkit; EnrollStart() and DeleteEnrolledFingers2()
+# right after do. Clearing authPending on "claimed" maps the overlay early
+# and covers squeekboard during the polkit PIN prompt.
+if sed -n '/if (ev\.event === "claimed")/,/} else if/p' plugins/omamobile.fingerprint/Fingerprint.qml \
+    | grep -c 'authPending = false' >/dev/null; then
+  fail "fingerprint overlay must stay hidden across claimed until polkit finishes"
+fi
 pass "fingerprint target wiring"
 
 # The on-screen keyboard watcher (squeekboard's sm.puri.OSK0 Visible).
@@ -661,7 +700,11 @@ keeper=0
 # (the fake passwd now also waits for the test, so the scan can't outlast it)
 for p in $(pgrep -u "$(id -u)" -x cat); do
   d=/proc/$p
-  if [[ $(readlink "$d/cwd" 2>/dev/null) == "$fake/run" && $(readlink "$d/fd/0" 2>/dev/null) == */ptmx && $(tr '\0' ' ' <"$d/cmdline" 2>/dev/null) == "cat " ]]; then keeper=1; fi
+  # under qemu-user (arm64 builds on x86) the cmdline is
+  # "/usr/bin/qemu-aarch64-static /usr/sbin/cat cat ": allow that prefix, still only cat
+  cl=$(tr '\0' ' ' 2>/dev/null <"$d/cmdline") || continue
+  if [[ $(readlink "$d/cwd" 2>/dev/null) == "$fake/run" && $(readlink "$d/fd/0" 2>/dev/null) == */ptmx ]] &&
+     [[ $cl == "cat " || $cl =~ ^/[^\ ]*/qemu-aarch64(-static)?\ /[^\ ]*/cat\ cat\ $ ]]; then keeper=1; fi
 done
 (( keeper )) || fail "the keeper is a plain cat on the pty, not the python that held the PINs"
 touch "$fake/release"
@@ -778,7 +821,10 @@ grep -c 'if ("shown" in item) item.shown = Qt.binding(function() { return cell.s
 grep -c 'readonly property bool homeShown: HomeModel.homeShown(owlPanelOff, appOnScreen, coveringLayers)' "$home" >/dev/null || fail "the home screen knows when it is covered"
 grep -c 'root.coveringLayers = HomeModel.layersAfter(root.coveringLayers, event.name, event.data)' "$home" >/dev/null || fail "the drawer and recent apps cover the home screen"
 grep -c 'readonly property bool pagesMoving: !!pager && pager.swiping' "$home" >/dev/null || fail "neighbour pages show while swiping"
-grep -c 'Owl.OwlScheduler { id: owlSchedulerObject; paused: root.owlPaused }' "$home" >/dev/null || fail "the OWL clock pauses with the home screen"
+grep -c 'readonly property bool softwareRender: Quickshell.env("QT_QUICK_BACKEND") === "software"' "$home" >/dev/null || fail "Home.qml detects QT_QUICK_BACKEND=software"
+grep -c 'Owl.OwlScheduler { id: owlSchedulerObject; paused: root.owlPaused; stopped: root.softwareRender && root.owlPanelOff }' "$home" >/dev/null || fail "the OWL clock pauses with the home screen (stopped gated on software backend)"
+grep -c 'color: root.softwareRender ? Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 1) : "transparent"' "$home" >/dev/null || fail "Home.qml opaque surface gated on software backend"
+grep -c 'visible: root.softwareRender' "$home" >/dev/null || fail "Home.qml wallpaper draw gated on software backend"
 if grep -nE 'Math\.abs\(found\.page - currentPage\) <= 1' "$home"; then fail "a neighbour page's widgets stop while it isn't swiped to"; fi
 grep -c 'active: owlCell.running && owlCell.shown' plugins/omamobile.home/OwlCell.qml >/dev/null || fail "an OWL widget runs only while shown"
 grep -c 'owlCell.home.owlScheduler.touched()' plugins/omamobile.home/OwlCell.qml >/dev/null || fail "a touch raises the frame rate"
@@ -1004,6 +1050,22 @@ eq(H.urlLaunchArgv("https://x"), ["omamobile-launch", "url", "https://x"])
 ' || fail "launch argv"
 fi
 pass "one app per screen"
+if command -v node >/dev/null; then
+  node -e '
+const L = require("./plugins/omamobile.launcher/LauncherModel.js")
+const eq = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(JSON.stringify(a) + " != " + JSON.stringify(b)) }
+// Rounded glass (OMAMOBILE_SCREEN_CORNER_RADIUS): the Pixel 10a at scale 3;
+// nothing said, nothing changes.
+eq(Math.round(L.cornerRadius("145", "1080", 360)), 48)
+eq(L.cornerClearance(L.cornerRadius("145", "1080", 360), 12, 12, 6), 23)
+eq(L.cornerRadius(undefined, "1080", 360), 0)
+eq(L.cornerRadius("145", "", 360), 0)
+eq(L.cornerRadius("900", "1080", 360), 0)
+eq(L.cornerClearance(0, 12, 12, 6), 12)
+eq(L.cornerClearance(48, 60, 12, 6), 12)
+' || fail "the dock clears rounded corners"
+  pass "the dock clears a phone's rounded corners, and is as before on a phone that says nothing"
+fi
 
 # The update sheet (omamobile.update): enabled for new and existing users,
 # Omarchy's Update > Omarchy opens it, its model works, its QML lints, and
@@ -1385,7 +1447,7 @@ fi
 [[ -x $tmp/root/usr/bin/omamobile-launch ]] || fail "install stages omamobile-launch"
 [[ -x $tmp/root/usr/bin/omamobile-screenshot-open && -x $tmp/root/usr/bin/omamobile-screenshot-edit && -f $tmp/root/usr/lib/environment.d/30-omamobile-screenshot.conf ]] \
   || fail "install stages the screenshot editor and its session variable"
-for layout in terminal/us.yaml terminal/us_wide.yaml terminal/gr.yaml terminal/gr_wide.yaml us.yaml us_wide.yaml; do
+for layout in terminal/us.yaml terminal/us_wide.yaml terminal/gr.yaml terminal/gr_wide.yaml terminal/ru.yaml terminal/ru_wide.yaml us.yaml us_wide.yaml; do
   [[ -f $tmp/root/usr/share/omamobile/squeekboard/keyboards/$layout ]] || fail "install stages the $layout layout"
 done
 [[ -x $tmp/root/usr/bin/omamobile-keyboard-theme && -x $tmp/root/usr/share/omamobile/shell/hooks/theme-set-keyboard ]] \
@@ -1455,6 +1517,8 @@ grep -B3 'touch ~/.local/state/omarchy/toggles/omamobile-sleep$' bin/omamobile-s
    && -f $tmp/root/usr/lib/systemd/user/omamobile-portal-access.service \
    && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.access/AccessSheet.qml ]] \
   || fail "install stages the permission sheet and its portal files"
+[[ -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.quicksettings/screenshot.sh ]] \
+  || fail "install stages the Quick Settings screenshot helper"
 [[ -x $tmp/root/usr/bin/omamobile-widget && -f $tmp/root/usr/share/omamobile/shell/WIDGETS.md \
    && -f $tmp/root/usr/share/omamobile/shell/widget-template/manifest.json \
    && -f $tmp/root/usr/share/omamobile/shell/widget-examples/countdown/Widget.qml ]] \
@@ -1469,6 +1533,7 @@ OMAMOBILE_POWER_KEY_ANDROID=1 test/keys.sh || fail "omamobile-keys, with the pow
 test/home-command.sh || fail "omamobile-home"
 test/reboot-command.sh || fail "omamobile-reboot"
 bash test/dnd-state.sh || fail "the Do Not Disturb read on Omarchy 4.5 and 4.0"
+bash test/screenshot-tile.sh || fail "Quick Settings screenshot refuses dark panels"
 
 # Every surface on Back's list, and the order, in Qt.
 rc=0; out=$(python3 -B test/back-surfaces.py 2>&1) || rc=$?

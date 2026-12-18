@@ -3,6 +3,90 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1255. A setting a shared package leaves to Omarchy (DNS, a monitor's
+  mode) is walked through every Omarchy script that writes or re-sends it, at
+  the pinned version, and through what those scripts leave untouched.** #1147
+  keys on `resolvectl dns`'s `Global:` line; `omarchy-dns` in 4.5.0-3 writes
+  `DNS=` for three choices and nothing for DHCP, and changes only Wi-Fi and
+  Ethernet connections in NetworkManager, which is why the leak was cellular's
+  alone. On #1115 the author found that `omarchy-hyprland-monitor-clamshell`'s
+  `sync_internal_scale` re-sends the panel with `mode = "preferred"` whenever
+  the live scale differs from the configured one, which on husky undoes a 60
+  Hz choice at every lock wake. *Check:* `bsdtar -xf` the signed omarchy
+  package into scratch and grep its `usr/bin/omarchy-*` for every writer of
+  the setting (resolved.conf, NetworkManager drop-ins, `nmcli connection
+  modify`, `hl.monitor`, `keyword monitor`, `mode =`); for each, name the
+  condition it runs on, what it keeps and which link types or devices it never
+  reaches, and test that condition on the PR's device. Extends L-1234, L-1184
+  and L-948. *From:* #1147, round 71, 2026-11-28, and #1115, round 73,
+  2026-11-29.
+- **L-1254. A shell PR for one phone that adds the shell's first import of a
+  QML module is checked for whether every phone loads that file, because a
+  module that fails to load takes the whole plugin down there.** #932's
+  `LightDisc.qml` is the shell's first `import QtQuick.Shapes`, and
+  `Fingerprint.qml` creates it unconditionally, so a 7T Pro feature changes
+  what the 7 Pro's lock screen loads. *Check:* `git diff origin/main...<head>
+  | grep '^+import '`; for each module, `git grep -n '<module>' origin/main --
+  packages` (empty means new), then the package that owns the module's
+  directory (`pacman -Qo`, or `pacman -Fl qt6-declarative | grep <module>`)
+  against the shell's `depends`, and put the plugin's load into the reference
+  phone's run. Extends L-491 and L-608. *From:* #932, round 72, 2026-11-29.
+- **L-1253. A `manifest.json` field a PR reinterprets is checked in every
+  reader of the manifest, the external installer first, because RELEASES §6
+  makes one manifest serve the shell installer, the desktop app and the web
+  page.** #1139 changed `install.product` to the bootloader's product name and
+  `tools/install-phone` followed, while omamobile-installer's `manifest.rs`
+  still requires `product == codename`. *Check:* `git diff <base> <head> --
+  tools/bundle-manifest | grep '^[-+].*"'` for changed keys or values, then
+  `gh api repos/derekross/omamobile-installer/contents/core/src/manifest.rs
+  --jq .content | base64 -d | grep -n '<key>'`, and put "a new key, or a
+  change on both sides" to the maintainer. Extends L-791 and L-424. *From:*
+  #1139, round 71, 2026-11-28.
+- **L-1252. A package taken over from an upstream repository is checked for
+  that repository's rebuild triggers, not only its sources.** #1113 copied
+  Omarchy's quickshell PKGBUILD faithfully, but Omarchy's
+  `.omarchy/package.json` rebuilds it on every Qt change (`rebuild_on`, 14
+  rebuilds in five weeks) because it uses Qt's private API, while
+  `tools/build-packages` rebuilds only on a version change; with `[omamobile]`
+  first, the first Qt update would leave every phone on a stale build.
+  *Check:* for a PR that adds `packages/<p>/` "derived from" another
+  repository, read the upstream package's metadata (`gh api
+  repos/<r>/contents/<dir>/.omarchy`, an Arch `.SRCINFO` or `.nvchecker`, a
+  `rebuild_on`) and its recent `git log` for rebuild commits, and name what in
+  our build replaces each trigger; `vercmp` our version against upstream's
+  current one too. Extends L-1220 and L-959. *From:* #1113, round 71,
+  2026-11-28.
+- **L-1251. A comment or README line in a shared package that names a person's
+  rule as the authority for a default is a finding, whoever the person is.**
+  #1149's `StatusModel.js` called the cellular symbols one owner's rule, for
+  which "any new one needs his explicit say-so", in a file every phone ships.
+  *Check:* `git diff <base> <head> | grep -n -i "^+.*\(owner's
+  rule\|say-so\|his \(choice\|rule\)\|her \(choice\|rule\)\|my rule\)"` over
+  packages and docs; ask for the design and its reason instead, and put the
+  decision to the maintainer. Extends L-224 and L-31. *From:* #1149, round 71,
+  2026-11-28.
+- **L-1250. A patch that starts setting a standard desktop signal (logind's
+  `LockedHint` or `IdleHint`, the ScreenSaver interface) is grepped for its
+  readers in the app repositories, not only this one.** #1145's patch 0038
+  said nothing reads the hint without the new package; `omatel-agent` in the
+  omatel repository already reads it and hides SMS text while locked by
+  default, so the patch changes every phone with the phone apps. *Check:* `gh
+  repo list derekross` for the app repositories, a shallow clone of each into
+  the review folder and `grep -rn '<signal or property>'` (GitHub's code
+  search found nothing); name each reader's default in the review. Extends
+  L-1088 and L-1128. *From:* #1145, round 71, 2026-11-28.
+- **L-1249. A Mesa build that adds a driver can change the other drivers'
+  Vulkan binaries through the shared runtime, and the review names what
+  changes.** #1140's Turnip sets `with_bvh`, which links the
+  acceleration-structure and BVH code into the Vulkan runtime that every Mesa
+  Vulkan driver uses, so `vulkan-panfrost` on the Pixels changes although no
+  Mali source or option did; the GL side stays neutral because kmsro picks its
+  driver by the render node's name. *Check:* for each driver a Mesa PR adds,
+  `grep -n 'with_<driver>\|_drivers.contains' meson.build` in the pinned
+  tarball for switches it sets that other drivers' code reads (`with_bvh`,
+  `with_any_vk`, tool and layer switches), and read
+  `src/gallium/winsys/kmsro/drm/kmsro_drm_winsys.c` for how the render driver
+  is chosen. Extends L-60 and L-512. *From:* #1140, round 71, 2026-11-28.
 - **L-1205. An empty flag file a device package ships for another open PR's
   unit is reviewed with that PR's `Condition*=` line, and the merge order is
   written both ways.** #946's `power-profile-off` is read only by #1045's
@@ -326,86 +410,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   closing, session end) and the state left; look for the call Omarchy's own
   writers use. Extends L-161, L-734 and L-705. *From:* #866, round 60,
   2026-11-17.
-- **L-816. A new row in the Settings catalog is opened on a phone without the
-  feature, and on a phone that has the feature another way.** #860's row would
-  show on every phone and open "not available on this phone", also on the 9a,
-  which has a file-based charge limit. *Check:* for each catalog row a PR
-  adds, list DEVICES.md's phones and what the page shows on each; `git grep -n
-  -i '<feature>' origin/main -- 'packages/omamobile-device-*'` for an existing
-  mechanism. Extends L-707 and L-667. *From:* #860, round 60, 2026-11-17.
-- **L-815. A page in a shared app that keys "available" on a sysfs attribute
-  is live on every phone whose driver gains that attribute, so the attribute's
-  kernel PR is read for which boards get it.** #860's Battery page was "for
-  husky", but only its boot path checked the device tree; kernel #266 adds
-  `charge_control_end_threshold` to `max77759-charger` on every board, so the
-  page would have gone live on the Pixel 7 Pro with the next kernel, with a
-  limit that doesn't survive a reboot. *Check:* for each `[[ -r /sys/... ]]`
-  availability test in a shared package, `git grep` the attribute's driver on
-  the base and the open kernel heads for a per-board condition; run every verb
-  of the helper in a scratch root with the reference phone's `compatible`;
-  prefer a declaration shipped by the device package. Extends L-608, L-730 and
-  L-612. *From:* #860 with kernel #266, round 60, 2026-11-17.
-- **L-813. A NetworkManager default shipped in
-  `/usr/lib/NetworkManager/conf.d` is checked against omarchy-settings' files
-  in `/etc/NetworkManager/conf.d`, which are read later and win.** #836 found
-  that only a file in `/etc` whose name sorts after
-  `omarchy-wifi-powersave.conf` changes `wifi.powersave`; a sibling device
-  package ships the same setting from `/usr/lib`, where it most likely does
-  not apply. *Check:* `bsdtar -tf` the pinned omarchy-settings package for
-  `NetworkManager`, then run `NetworkManager --print-config --config
-  <scratch>/NetworkManager.conf --config-dir <scratch>/etc --system-config-dir
-  <scratch>/lib` with both files in place (it needs no root), and `git grep -n
-  'NetworkManager/conf.d' origin/main -- 'packages/*/install'` for siblings
-  shipping the same key. Extends L-32, L-63 and L-492. *From:* #836, round 60,
-  2026-11-17.
-- **L-808. A test that makes the prebuilt know a new option turns the merge
-  into a rebuild and a reference-phone change.** #874's `opts="$opts
-  --sensor"` fails `check()` on the build machine until the maintainer
-  rebuilds the fingerprint bridge, and the rebuilt bridge ships to every
-  phone. *Check:* when a PR touches `fingerprint/bridge` or a bionic source,
-  grep its `test/all` for the prebuilt assertions, and put "rebuild the
-  prebuilt, boot it on the 7 Pro" in the merge plan before the merge. Extends
-  L-268, L-310 and L-590. *From:* #874, round 60, 2026-11-17.
-- **L-803. A fix to a file that names a process or a path is reviewed through
-  every reader of that file, in every package, because each of them has been
-  failing closed.** #864 corrected the vendor runner's `ns.pid`;
-  omamobile-modem's stop-time NV capture, its `nv-overlay diff|capture` and
-  the overlay timer read the same file and returned quietly on a dead PID, so
-  the fix turns a never-run, safety-gated feature on with a GNSS package
-  update. *Check:* `git grep -n '<file name>\|<its variable>' origin/main --
-  packages tools`; for each reader write down what it did with the broken
-  value and what it will do with the right one; anything a plan gates behind
-  an attended runbook goes to the maintainer before merge. Extends L-623 and
-  L-413. *From:* #864 with issue #862, round 60, 2026-11-17.
-- **L-795. A configuration key that a second package starts reading is checked
-  against how its owner documents the default.** `omamobile-boot-update` says
-  of `SLOT=` "Absent means b"; #850 made the modem read a present `SLOT=b` as
-  "a format-2 install on B". *Check:* `git grep -n '<KEY>=' --
-  'packages/*/etc' 'packages/*/README.md' tools docs` for the owner's wording
-  and for every writer, then walk the new reader with the default written out
-  explicitly, on a phone installed the old way. Extends L-450 and L-608.
-  *From:* #850, round 60, 2026-11-17.
-- **L-791. A check added for a new format is looked for in the old format's
-  path too.** #848 put the image and allowlist checks inside the manifest's
-  format 2 branch while every shipped bundle is format 1. *Check:* for each
-  `if <new mode>:` block a PR adds to a manifest or plan writer, list the
-  checks inside it and ask which also hold for the mode every device uses
-  today. Extends L-608. *From:* #848, found by #841, round 60, 2026-11-17.
-- **L-760. A new `syscon`-only node in a shared SoC dtsi is neutral on sibling
-  boards, because a syscon regmap is made on first lookup, not at boot; say
-  that rather than asking for `disabled`.** L-465's request is for nodes that
-  bind a driver and touch registers at probe; kernel #243's
-  `google,zuma-vgpio2ap-sysreg` binds none. *Check:* the compatible list ends
-  in `syscon` and `git grep '"<compatible>"' drivers/` is empty, nothing on
-  the sibling references the label, and `clk-<soc>.c` has no gate for the
-  block. Narrows L-465. *From:* kernel #243, round 52, 2026-11-11.
-- **L-759. When the image's package list follows upstream's, every package a
-  new upstream version adds is read for its licence and against our held
-  migrations.** Omarchy 4.5's composed list adds `superwhisper-bin`
-  (`LicenseRef-proprietary`), and `owe` and Fcitx add-ons whose migrations we
-  hold on updated phones, so a fresh image would differ from an updated phone.
-  *Check:* compose both versions' lists with `omarchy_packages`, `comm` them,
-  `pacman -Si` each addition for `Licenses`, and grep `omarchy-migrate`'s hold
-  list; additions go to `rootfs/packages.omarchy-skip` or get a line saying
-  why not. Extends L-233 and L-584. *From:* #665 with #670 (commit review),
-  round 52, 2026-11-11.

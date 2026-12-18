@@ -3,6 +3,27 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1264. A pin group's controller is read from the block that encloses it
+  in the pinctrl dtsi, not from the nearest `&pinctrl_x {` line above a grep
+  hit.** In kernel #318's review, `sed -n` over `zuma-pinctrl.dtsi` printed
+  the `&pinctrl_hsi1 {` header next to `bt_ble_dbo`, which read as a group on
+  a controller that is disabled on akita; the group is in `&pinctrl_peric1`,
+  opened 60 lines earlier, and the decompiled DTB settles it. *Check:* `awk
+  '/^&pinctrl_/{c=$1} /<group>: /{print c}' <pinctrl dtsi>` for each group a
+  board node uses, then the controller's `status` in the board's decompiled
+  DTB. Extends L-306 and L-847. *From:* kernel #318, round 72, 2026-11-29 (a
+  near miss).
+- **L-1263. A pending driver PR that removes compatibles has them re-grepped
+  on main at every round, because a device PR merged in between can add a
+  consumer.** #1005 put panther's copy of the old AoC card overlay into
+  panther's `DTB_OVERLAYS` minutes after round 70 posted, while kernel #193
+  drops those compatibles and its omamobile half (#1091) converts only
+  cheetah's file; round 69's grep had found panther's copy in an open PR and
+  left it to the merge plan. *Check:* each round, `git grep -n '<each removed
+  compatible>' origin/main -- 'device/*/overlays'` and `grep DTB_OVERLAYS
+  device/*/device.conf` for every file it finds; a new hit goes into both
+  reviews with the converted file. Extends L-1214 and L-730. *From:* kernel
+  #193 with #1091 and #1005, round 71, 2026-11-28.
 - **L-1214. A driver change that drops old compatibles, beside an overlay that
   moves a board to the new one, is checked against the omamobile overlays that
   use the old ones, applied to the published kernel's DTB to read which driver
@@ -389,25 +410,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   whose dtsi node lacks the property, compare with the report, and ask what
   the test kernel carries in that driver. Extends L-65, L-314 and L-345.
   *From:* kernel #273 with #275, round 63, 2026-11-20.
-- **L-1056. `status = "disabled"` on a Samsung pin bank node removes the bank
-  from the driver's view; it does not park its interrupts.** Kernel #273
-  disabled `&gpa8` "to hold the TCPC's interrupt inactive".
-  `samsung_banks_node_get()` iterates available children only, so the bank
-  logs "Missing node for bank gpa8 - invalid DTB" and registers its GPIO chip
-  without a node, and `dtbs_check` says nothing. *Check:* `grep -n -B10
-  'status = "disabled"' <board files> | grep '&gp[a-z][0-9]* {'`; compare with
-  the merged same-SoC sibling's bank, and ask for the dmesg line. Extends
-  L-306 and L-239. *From:* kernel #273, round 63, 2026-11-20.
-- **L-1022. `DTC_FLAGS_<board> += -@` is a size change on boards with a
-  bootloader limit.** Kernel #249's Makefile line grew one board's DTB by 37 %
-  (106 to 145 kB). *Check:* build the board's DTB with and without the flag
-  using the build's own `dtc`, and put the two sizes in the review when the
-  device's notes mention a kernel or image size limit. *From:* kernel #249,
-  round 63, 2026-11-20.
-- **L-1010. A userspace frequency floor is checked against the thermal cap in
-  the governor's range code.** For #922's devfreq `min_freq`,
-  `devfreq_get_freq_range()` clamps the minimum to the maximum, so the cooling
-  device wins. *Check:* read the range function on the published branch for
-  which of QoS min and max wins, and find the board's cooling map for the
-  device; for cpufreq the same question is `freq_qos`. *From:* #922, round 63,
-  2026-11-20.

@@ -335,6 +335,11 @@ say "Checking the files ($mode mode)"
 root_digest="" root_name=""
 if [[ $mode == bundle ]]; then
   [[ -f $here/SHA256SUMS ]] || die "the bundle has no SHA256SUMS"
+  # Every entry is a plain file or a folder (#941): sha256sum -c and the
+  # flashing read through a symlink, so a link would be checked and written
+  # with bytes from outside the bundle, and find -type f below wouldn't list it.
+  odd=$(cd "$here" && find . -mindepth 1 ! -type f ! -type d -printf '%P\n' -quit)
+  [[ -z $odd ]] || die "the bundle holds $odd, which is not a plain file (a symlink?)"
   if [[ -f $here/SHA256SUMS.sig ]]; then
     command -v gpg >/dev/null || die "gpg is needed to check the bundle's signature"
     gnupg=$(mktemp -d)
@@ -1131,9 +1136,12 @@ while true; do
 done
 tz_default=$(timedatectl show -p Timezone --value 2>/dev/null || true)
 [[ -n $tz_default ]] || tz_default=$(readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true)
+# The laptop's own zone list. Most distributions keep it in /usr/share/zoneinfo;
+# NixOS in /etc/zoneinfo, and TZDIR names it where it is set.
+zoneinfo_has() { local d; for d in ${TZDIR:-} /usr/share/zoneinfo /etc/zoneinfo; do [[ -f $d/$1 ]] && { echo "$d"; return; }; done; }
 while true; do
   timezone=$(ask "Time zone" "${tz_default:-UTC}")
-  [[ $timezone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -f /usr/share/zoneinfo/$timezone ]] && break
+  [[ $timezone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -n $(zoneinfo_has "$timezone") ]] && break
   echo "  not a time zone (like Europe/Paris or America/New_York)" >&2
 done
 full_name=$(ask "Full name for git (optional)")

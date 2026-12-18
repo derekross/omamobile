@@ -3,6 +3,55 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-292. Merge only after every check has finished, not on the first
+  green.** #126 was merged with the policy job passed and the tests job still
+  pending; the tests passed afterwards, but the merge didn't know that.
+  *Check:* `gh pr checks N` shows no pending job (or `gh run watch
+  --exit-status`) before `gh pr merge`. Extends C-15. *From:* #126,
+  2026-10-28.
+- **L-291. When the bottom of a squash-merged stack moves after we've posted a
+  cherry-pick plan, re-simulate the plan.** #115 and #117 still carry #99's
+  old head, and #117's list grew from two commits to three. *Check:* squash
+  the new bottom onto main, cherry-pick the listed commits, and diff the
+  result against the top head, expecting only the bottom's new change. Extends
+  L-195 and L-214. *From:* #99, #115, #117, round 26.
+- **L-287. A silent re-push is diffed per PR before any reply.** The tegu
+  stack's 20:38Z push looked like an answer to everything but carried only the
+  Makefile resolution; #106's and #122's points were untouched. *Check:* `git
+  range-diff` against the last round's refs, then one status line per open
+  point rather than a re-post. Extends L-183 and L-248. *From:* kernel #80 to
+  #122, round 26.
+- **L-279. A PR that carries a merged fix PR's commits is diffed against main,
+  and its squash body written by hand.** #101 still carried #107's audio
+  commits; `git diff origin/main <head> -- packages/omamobile-audio` was
+  empty, but GitHub's default squash body would still list "omamobile-audio
+  0.5.5" under the fingerprint title. *Check:* after the fix PR merges, diff
+  each rider against main for the fix's package. Extends L-255. *From:* #101,
+  round 26.
+- **L-278. A re-pushed stack with identical sources is proved once.** Where
+  every PR's tree id equals the old head's, the review is tree ids plus a
+  range-diff per PR, then one gate on a scratch rebase of the top; DTB hashes
+  of old head and rebased head carry the earlier content review over. *From:*
+  the tegu stack, round 25 (12 heads, one message change).
+- **L-277. A promised userspace guard is checked in every open package for
+  that device, other owners' included.** Kernel #90 was accepted on W4HO's
+  promise that `allow_tx` is set only for `google-tg4c`; h4rkl's #74 sets
+  `allow_tx=1` for every panel, and our #74 review missed it (C-18). *Check:*
+  `git grep -n '<option>'` across the open omamobile PR heads for
+  `packages/omamobile-device-<codename>`. Extends L-219. *From:* kernel #90
+  with #74, round 25.
+- **L-275. Squash-merged stacks always conflict on the package `version` file,
+  and a PR carrying a merged fix's commits can't simply be rebased.** #115
+  carried #107's three commits, which main has as one squash. *Check:*
+  simulate the chain with `git merge-tree --write-tree` and `commit-tree`, one
+  squash after another, then hand over a cherry-pick of only the PR's own
+  commits, verified to reproduce the head's package tree. Extends L-39, L-214
+  and L-255. *From:* #115 and #117, round 25.
+- **L-274. A PR we marked "nothing more needed" is checked push by push from
+  the head our comment named.** Kernel #82 was pushed at 21:43Z without a
+  comment and again at 01:04Z; comparing only the last two heads would skip
+  the one we reviewed. *Check:* list every force-push event since our comment
+  and range-diff each. Extends L-34 and L-166. *From:* kernel #82, round 25.
 - **L-270. An "or keep X and say so" we offer must pass the gates the same
   review names.** Round 24 on kernel #98 asked for the eight required
   supplies, which `dtbs_check` enforces, and also offered keeping the fixed
@@ -369,42 +418,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   include/dt-bindings/clock/<soc>.h | grep '^+#define'` per open PR, grouped
   by CMU block. Extends L-384. *From:* kernel #200 with #157, round 41,
   2026-11-05.
-- **L-480. A promise in our own comment ("I'll approve CI", "still needs X")
-  is re-checked at the next round and before posting.** Kernel #192's run
-  was still `action_required` a day after we said we'd approve it, and our
-  #374 comment, drafted a day before posting, asked for a #378 rebase that
-  had already happened. *Check:* `gh run list --branch <head>` for each PR
-  whose last comment promised an approval, and re-read each "still needs"
-  against the head at posting time. Extends L-59, L-124 and L-281. *From:*
-  kernel #192 and #378, rounds 40-41.
-- **L-481. A hand-written squash body keeps the PR's attribution trailers.**
-  Three of round 41's four squashes (#396, #395, #410) dropped their
-  commits' `Co-Authored-By:` lines, which CONTRIBUTING §6.3 asks for.
-  *Check:* `git log --format='%(trailers:only)' base..head` on the PR, and
-  carry each distinct trailer into `--body-file`. Extends L-432. *From:* the
-  2026-11-04 merges, round 41, 2026-11-05.
-- **L-519. A request or merge order that rests on another decision is
-  re-derived when that decision changes.** Round 41 asked #431 to move to the
-  4.5 port, then phones were pinned to 4.0.6; #371 was ordered after #403 only
-  for a restage, and #403 went on hold. *Check:* write down why for each "redo
-  for" or "after X", and re-check it when a pin, hold or channel lands.
-  Extends L-250 and L-427. *From:* #431 and #371, round 42, 2026-11-07.
-- **L-520. A general call to affected users is checked against the thread
-  above it.** Our pin announcement on #434 asked owners to speak up three
-  hours after one had, and his report went unanswered. *Check:* read the
-  comments since our last post and answer them first. Extends L-124. *From:*
-  issue #434, round 42, 2026-11-07.
-- **L-521. A hand-written squash subject is checked against the PR's own
-  files.** #231 was merged as "the Pixel 8 Pro's sibling"; kodiak is the Pixel
-  11 Pro XL. *Check:* read the device descriptor or plan the PR touches before
-  typing a device name. *From:* #231, round 42, 2026-11-07.
-- **L-522. A GitHub comment draft is reflowed, never inside code fences.** A
-  draft wrapped at 120 columns renders its hard line breaks. *Check:* join
-  each paragraph's lines before posting, leaving fenced and indented code
-  blocks as written. *From:* round 42's posts, round 42, 2026-11-07.
-- **L-523. When a series selector accepts exact versions, removing a pin moves
-  the hold rather than lifting it.** #471's `default_series` refuses anything
-  but 4.0.6 or 4.5.0, so dropping the pin would hand phones whatever 4.5.x
-  shipped that day. *Check:* read what the selector accepts, and plan to
-  replace the pinned files with the rehearsed version. *From:* #471, round 42,
-  2026-11-07.

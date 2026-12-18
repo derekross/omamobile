@@ -3,6 +3,89 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-816. A new row in the Settings catalog is opened on a phone without the
+  feature, and on a phone that has the feature another way.** #860's row would
+  show on every phone and open "not available on this phone", also on the 9a,
+  which has a file-based charge limit. *Check:* for each catalog row a PR
+  adds, list DEVICES.md's phones and what the page shows on each; `git grep -n
+  -i '<feature>' origin/main -- 'packages/omamobile-device-*'` for an existing
+  mechanism. Extends L-707 and L-667. *From:* #860, round 60, 2026-11-17.
+- **L-815. A page in a shared app that keys "available" on a sysfs attribute
+  is live on every phone whose driver gains that attribute, so the attribute's
+  kernel PR is read for which boards get it.** #860's Battery page was "for
+  husky", but only its boot path checked the device tree; kernel #266 adds
+  `charge_control_end_threshold` to `max77759-charger` on every board, so the
+  page would have gone live on the Pixel 7 Pro with the next kernel, with a
+  limit that doesn't survive a reboot. *Check:* for each `[[ -r /sys/... ]]`
+  availability test in a shared package, `git grep` the attribute's driver on
+  the base and the open kernel heads for a per-board condition; run every verb
+  of the helper in a scratch root with the reference phone's `compatible`;
+  prefer a declaration shipped by the device package. Extends L-608, L-730 and
+  L-612. *From:* #860 with kernel #266, round 60, 2026-11-17.
+- **L-813. A NetworkManager default shipped in
+  `/usr/lib/NetworkManager/conf.d` is checked against omarchy-settings' files
+  in `/etc/NetworkManager/conf.d`, which are read later and win.** #836 found
+  that only a file in `/etc` whose name sorts after
+  `omarchy-wifi-powersave.conf` changes `wifi.powersave`; a sibling device
+  package ships the same setting from `/usr/lib`, where it most likely does
+  not apply. *Check:* `bsdtar -tf` the pinned omarchy-settings package for
+  `NetworkManager`, then run `NetworkManager --print-config --config
+  <scratch>/NetworkManager.conf --config-dir <scratch>/etc --system-config-dir
+  <scratch>/lib` with both files in place (it needs no root), and `git grep -n
+  'NetworkManager/conf.d' origin/main -- 'packages/*/install'` for siblings
+  shipping the same key. Extends L-32, L-63 and L-492. *From:* #836, round 60,
+  2026-11-17.
+- **L-808. A test that makes the prebuilt know a new option turns the merge
+  into a rebuild and a reference-phone change.** #874's `opts="$opts
+  --sensor"` fails `check()` on the build machine until the maintainer
+  rebuilds the fingerprint bridge, and the rebuilt bridge ships to every
+  phone. *Check:* when a PR touches `fingerprint/bridge` or a bionic source,
+  grep its `test/all` for the prebuilt assertions, and put "rebuild the
+  prebuilt, boot it on the 7 Pro" in the merge plan before the merge. Extends
+  L-268, L-310 and L-590. *From:* #874, round 60, 2026-11-17.
+- **L-803. A fix to a file that names a process or a path is reviewed through
+  every reader of that file, in every package, because each of them has been
+  failing closed.** #864 corrected the vendor runner's `ns.pid`;
+  omamobile-modem's stop-time NV capture, its `nv-overlay diff|capture` and
+  the overlay timer read the same file and returned quietly on a dead PID, so
+  the fix turns a never-run, safety-gated feature on with a GNSS package
+  update. *Check:* `git grep -n '<file name>\|<its variable>' origin/main --
+  packages tools`; for each reader write down what it did with the broken
+  value and what it will do with the right one; anything a plan gates behind
+  an attended runbook goes to the maintainer before merge. Extends L-623 and
+  L-413. *From:* #864 with issue #862, round 60, 2026-11-17.
+- **L-795. A configuration key that a second package starts reading is checked
+  against how its owner documents the default.** `omamobile-boot-update` says
+  of `SLOT=` "Absent means b"; #850 made the modem read a present `SLOT=b` as
+  "a format-2 install on B". *Check:* `git grep -n '<KEY>=' --
+  'packages/*/etc' 'packages/*/README.md' tools docs` for the owner's wording
+  and for every writer, then walk the new reader with the default written out
+  explicitly, on a phone installed the old way. Extends L-450 and L-608.
+  *From:* #850, round 60, 2026-11-17.
+- **L-791. A check added for a new format is looked for in the old format's
+  path too.** #848 put the image and allowlist checks inside the manifest's
+  format 2 branch while every shipped bundle is format 1. *Check:* for each
+  `if <new mode>:` block a PR adds to a manifest or plan writer, list the
+  checks inside it and ask which also hold for the mode every device uses
+  today. Extends L-608. *From:* #848, found by #841, round 60, 2026-11-17.
+- **L-760. A new `syscon`-only node in a shared SoC dtsi is neutral on sibling
+  boards, because a syscon regmap is made on first lookup, not at boot; say
+  that rather than asking for `disabled`.** L-465's request is for nodes that
+  bind a driver and touch registers at probe; kernel #243's
+  `google,zuma-vgpio2ap-sysreg` binds none. *Check:* the compatible list ends
+  in `syscon` and `git grep '"<compatible>"' drivers/` is empty, nothing on
+  the sibling references the label, and `clk-<soc>.c` has no gate for the
+  block. Narrows L-465. *From:* kernel #243, round 52, 2026-11-11.
+- **L-759. When the image's package list follows upstream's, every package a
+  new upstream version adds is read for its licence and against our held
+  migrations.** Omarchy 4.5's composed list adds `superwhisper-bin`
+  (`LicenseRef-proprietary`), and `owe` and Fcitx add-ons whose migrations we
+  hold on updated phones, so a fresh image would differ from an updated phone.
+  *Check:* compose both versions' lists with `omarchy_packages`, `comm` them,
+  `pacman -Si` each addition for `Licenses`, and grep `omarchy-migrate`'s hold
+  list; additions go to `rootfs/packages.omarchy-skip` or get a line saying
+  why not. Extends L-233 and L-584. *From:* #665 with #670 (commit review),
+  round 52, 2026-11-11.
 - **L-758. A fix for a base-system requirement that a new upstream version
   enforces is checked for what delivers it to each phone before the pin
   moves.** #437 fixed `/run`'s mode in the initramfs, which reaches a phone
@@ -322,68 +405,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   find the package that owns the unit and read its install message and unit
   comments; turning a radio on by default is the maintainer's call. *From:*
   #41, round 12.
-- **L-160. Hiding a shell surface removes every gesture on it, and a new
-  edge surface is checked against the keyboard and fullscreen windows.** #43
-  hid the dock over apps, its swipe-up the switcher's only entry point; its
-  new full-width pill sat on the Overlay layer with no input mask. *Check:*
-  `git grep` the surface's handlers; for a new layer surface, its layer,
-  input region, the keyboard's layer and fullscreen apps. *From:* #43,
-  round 14.
-- **L-161. A lock-path check that fails open is a finding.** `jq -e
-  'all(.dpmsStatus)'` read a failed `hyprctl` query as "screen off", so Power
-  would stop locking. Test for the positive state, failing towards locking.
-  *From:* #43, round 14.
-- **L-162. A per-board audio file is only as safe as the shared fallback,
-  and node-name filters apply to every board with that name.** If tegu's card
-  name changed, alsa-ucm-conf would fall back to cheetah's profile, whose mic
-  list takes tegu's AoC down; cheetah's loudness filter matches any sink named
-  `sound-aoc`. "Stage ceilings" are cheetah's CS35L41 bound: a new amplifier
-  needs its own. *From:* #44, round 14.
-- **L-172. An NFC core change is a cheetah change: the Pixel 7 Pro polls
-  through neard at boot.** `omamobile-nfc-open` is enabled by
-  `omamobile-setup-system` and starts a poll loop, so every `net/nfc`
-  behaviour tied to polling (rfkill block, poll ownership, proprietary
-  notifications) runs on the reference phone at every boot; the NFC tile's
-  "Off" had been a no-op there too. *Check:* `git grep -n nfc-open
-  packages/omamobile-device-cheetah` before saying "cheetah unaffected" for
-  an NFC change. Extends L-51. *From:* kernel #71 with #78, round 20.
-- **L-173. A shared `initramfs/init` change is cheetah-neutral by its
-  gates, not by a byte comparison.** The init text changes for every device,
-  so the packed image differs by construction. *Check:* list each new path's
-  marker file, show that `bin/omamobile initramfs-config` packs none of them
-  for cheetah and felix (byte-identical `etc`), read each path's early
-  return, and let the next routine cheetah push be the boot. Extends L-8 and
-  L-134. *From:* #41, round 20.
-- **L-206. Shared drivers leave the Pixel 7 Pro unchanged by construction
-  (CONTRIBUTING §6.2).** New behaviour sits behind the contributor's own match
-  data; a deliberate cheetah change needs a reason that holds on cheetah and a
-  run on the maintainer's phone before merge. Where a flag is tested inside a
-  shared function (#57's `UNGATE_POST_CHANGE` in `exynos_ufs_setup_clocks()`),
-  the object can't be byte-identical: accept a per-function object diff plus a
-  flag table showing cheetah's path unchanged (L-111). Per-SoC data also
-  reaches every board that binds it through a fallback compatible (#83's
-  `zumapro_ufs_drvs` is zuma's too). *Check:* cheetah's objects before and
-  after, function by function where they differ; `git grep '"<compatible>"'
-  arch/` for every board listing the data's compatible, fallbacks included,
-  and those boards' plans for statements the change falsifies. Extends L-151.
-  *From:* kernel #57, #82, #83, #88, round 22.
-- **L-207. A gs101/gs201 device package carries the s2idle drop-in.** Cheetah
-  and raven ship `sleep.conf.d/10-omamobile.conf`; felix and lynx don't, so
-  Omarchy's Suspend enters `deep`, which never wakes on gs201. *Check:* `git
-  ls-tree -r origin/main packages/ | grep sleep.conf` for every such device
-  package, and `mem_sleep_default` in the board's bootargs. *From:* #88,
-  round 22.
-- **L-348. A shared driver's change is judged against every user of it on
-  `omamobile-int`, not only on `omamobile`.** Kernel #150 (spi-s3c64xx) has
-  one SPI user on the published base (touch) but three on the integration
-  line the 7 Pro runs (touch, both CS35L41 amplifiers, the BCM4775 GNSS).
-  *Check:* list the bus's consumers in the int tree's DT before writing the
-  7 Pro test, and exercise each one. *From:* kernel #150, 2026-10-31.
-- **L-349. A board pin group is checked against every stock user of those
-  pins.** Kernel #151 gave SPI21 the gpp22 pins, which Google's tegu tree uses
-  as SPI15 for the eSE. *Check:* grep the pin bank and number across Google's
-  device repository for the board (not only the SoC's), and confirm the
-  controller's USI block and the pin bank's block agree. *From:* kernel #151,
-  2026-10-31.
-- **L-413. "Booted" or "known good" is a fact about the partitions since this boot, not a tool's record, and a guard that reads a tool's own state is walked through every other writer.** #320 first read `current/RELEASE`, which `bin/omamobile flash` (the documented recovery) and `push` never update, so after the recovery preflight refused every update. Its `save_previous` also treated slot B as booted with no record, a stale record or a record naming the running release; each can hold a set written in this boot (the hook's own same-release write, a half push), so the only recovery copy became a never-booted set marked `BOOTED=yes`. *Check:* list every way the thing can change after boot (the tool itself at the same version, fastboot, push, rollback's no-op branch, partial writes), run each in the package's fake root and then call preflight; prefer the kernel's evidence (`/sys/block/*/<part>/stat` write counters) over a record. Extends L-284 and L-363. *From:* #320, rounds 38 and 38b, 2026-11-02.
-- **L-414. A counter that proves "nothing happened" needs the mechanism that counts to be on.** #320's partition write counters stay 0 when `queue/iostats` is off, which turned the fail-safe back into the original bug. *Check:* for any "zero means unchanged" signal, find the switch that disables it and ask that "off" counts as "changed"; ask for one read on the phone that the counter rises after a known write and is zero after a fresh boot (C-1). *From:* #320, round 38c, 2026-11-02.

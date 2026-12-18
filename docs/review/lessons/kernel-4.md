@@ -3,6 +3,33 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-211. A board that names one panel for a model shipped with several
+  needs the identification path.** Tegu's connector lists three panels chosen
+  by ABL's `panel_name`, with different rate-switch sequences. *Check:* the
+  device's `*-connector.dtsi` and `BUILD.bazel` panel list; ask owners for the
+  panel name, and gate commands in userspace where the kernel can't read the
+  ID. Extends L-117 and L-169. *From:* kernel #90, round 22.
+- **L-212. A panel backlight's range matches the vendor's brightness
+  capability.** #89 exposed 0-4095 with a 4095 default; Google's normal range
+  ends at 3628, and 0x0FFF is HBM2, pushed on the first wake. *Check:*
+  `brightness_capability` and `default_brightness` in the vendor panel file
+  against the driver's `max` and default. *From:* kernel #89, round 22.
+- **L-213. A driver that changes PMIC or charger state on userspace request
+  restores it at `.shutdown` and reads it back at probe.** #92's inhibit
+  survived reboot, and probe's "auto" default made `auto` a no-op. *Check:*
+  for every write path, what the next boot finds and how userspace undoes it.
+  *From:* kernel #92, round 22.
+- **L-350. A flag that hands off ownership is set under the lock its
+  consumer holds, after rechecking completion.** #152's first "abandon" flag
+  was set outside `rx_lock`, so an answer drained just before the timeout
+  still leaked the slot. *Check:* for any timed-out-request cleanup, find the
+  lock the completion path holds and the order of check and set. *From:*
+  kernel #152, 2026-10-31.
+- **L-351. A helper node under `/chosen` fails dtbs_check.** dtschema's
+  `chosen.yaml` allows only `framebuffer*` and `pinctrl-N` children (#154's
+  `panel`). *Check:* run dt-validate on the DTB for any node a PR adds under
+  `/chosen`; a node at the root validates, and fw_devlink still skips it.
+  *From:* kernel #154, 2026-10-31.
 - **L-352. A per-panel constant a contributor calls "approximate" may be in
   Google's panel driver.** The 8 Pro's 70 x 155 mm is `HK3_WIDTH_MM`/
   `HK3_HEIGHT_MM` in `panel-gs-hk3.c`. *Check:* `kernel/devices/google/
