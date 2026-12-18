@@ -234,7 +234,7 @@ case $DEVICE in
   cheetah) ;;
   raven) [[ $PROFILE == gnss || $PROFILE == modem ]] || die "raven: gnss and modem profiles only so far" ;;
   # The 7a (lynx): the modem profile only so far (device/lynx/NOTES.md).
-  lynx) [[ $PROFILE == modem ]] || die "lynx: the modem profile only so far" ;;
+  lynx) [[ $PROFILE == modem || $PROFILE == gnss ]] || die "lynx: the modem and gnss profiles only so far" ;;
   # The 8 Pro's vendor image (CP4A.261105.040.A1) has the lhd, gpsd,
   # SensorHub.patch and etc/gnss files the gnss profile copies (no
   # extraction run yet); its modem is not packaged yet.
