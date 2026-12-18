@@ -37,6 +37,7 @@ done
 
 env_bootstrap=${LAGUNA_ENV_BOOTSTRAP:-/usr/share/omarchy/default/bash/env-bootstrap}
 if [[ -r $env_bootstrap ]]; then
+    export HOME="${HOME:-/root}"
     # shellcheck source=/dev/null
     . "$env_bootstrap"
 fi
