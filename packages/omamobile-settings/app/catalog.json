@@ -18,6 +18,14 @@
         "requires": "charge"
       },
       {
+        "id": "gestures",
+        "title": "Gestures",
+        "detail": "Screen-edge swipe actions",
+        "icon": "gestures",
+        "page": "gestures",
+        "requires": "gestures"
+      },
+      {
         "id": "about",
         "title": "About this device",
         "detail": "System, software and storage",
@@ -36,6 +44,10 @@
   },
   "battery": {
     "title": "Battery",
+    "rows": []
+  },
+  "gestures": {
+    "title": "Gestures",
     "rows": []
   }
 }

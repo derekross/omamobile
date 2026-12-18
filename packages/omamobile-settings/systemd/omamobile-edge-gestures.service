@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Screen-edge swipe actions (user service): a swipe inward from the left or
+# right edge fires the action the Settings > Gestures page maps it to
+# (default left=Back, right=Forward). Enabled by default via a user wants link;
+# set both edges to "none" in Settings to disable without masking the unit.
+[Unit]
+Description=Screen-edge swipe gestures
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/omamobile-edge-gestures
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# omamobile-edge-gestures: remappable screen-edge swipe actions for touch.
+#
+# A short inward swipe that STARTS within a few mm of the left or right screen
+# edge fires a configurable action -- by default left=Back, right=Forward, which
+# are injected as the mouse Back/Forward buttons (BTN_SIDE/BTN_EXTRA, which
+# Brave/Chromium and most apps map to navigation) through a uinput pointer. The
+# mapping is read from a config file the Settings app writes, so each edge can be
+# remapped from the menu without touching this daemon.
+#
+# Runs as a user service (the user is in group 'input', so it can read the
+# touchscreen and create a uinput device without root). Passive: no EVIOCGRAB,
+# so ordinary taps/scrolls/pinch are untouched; only a deliberate inward swipe
+# from the very edge triggers.
+#
+# Config: $XDG_CONFIG_HOME/omamobile/edge-gestures.conf (default ~/.config/...),
+# simple key=value lines, re-read when the file's mtime changes:
+#     left=back
+#     right=forward
+# Actions: none | back | forward. (ACTIONS below is easily extended.)
+#
+# Env: OMG_EDGE_PX (edge zone width, default 55), OMG_TRAVEL (min inward px,
+#      default 240), OMG_DEVICE (default auto-detect), OMG_DEBUG=1.
+import os, sys, struct, select, time, glob, fcntl
+
+EDGE_PX  = int(os.environ.get('OMG_EDGE_PX', '55'))
+TRAVEL   = int(os.environ.get('OMG_TRAVEL', '240'))
+DEBUG    = os.environ.get('OMG_DEBUG') == '1'
+
+EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
+SYN_REPORT = 0
+BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
+BTN_SIDE, BTN_EXTRA = 0x113, 0x114
+ABS_X, ABS_Y = 0x00, 0x01
+ABS_MT_SLOT, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID = 0x2f, 0x35, 0x36, 0x39
+EVFMT = 'qqHHi'; EVSZ = struct.calcsize(EVFMT)
+
+# action name -> uinput button the compositor forwards as navigation
+ACTIONS = {'back': BTN_SIDE, 'forward': BTN_EXTRA}
+DEFAULTS = {'left': 'back', 'right': 'forward'}
+
+def log(*a):
+    if DEBUG: print('[omg]', *a, file=sys.stderr, flush=True)
+
+def config_path():
+    base = os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
+    return os.path.join(base, 'omamobile', 'edge-gestures.conf')
+
+class Config:
+    """Edge->action map, reloaded from disk whenever the file's mtime changes."""
+    def __init__(self):
+        self.map = dict(DEFAULTS); self.mtime = None; self.refresh()
+    def refresh(self):
+        try:
+            m = os.stat(config_path()).st_mtime
+        except OSError:
+            m = None
+        if m == self.mtime:
+            return
+        self.mtime = m
+        cfg = dict(DEFAULTS)
+        try:
+            with open(config_path()) as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith('#') or '=' not in line:
+                        continue
+                    k, _, v = line.partition('=')
+                    k = k.strip().lower(); v = v.strip().lower()
+                    if k in ('left', 'right') and (v in ACTIONS or v == 'none'):
+                        cfg[k] = v
+        except OSError:
+            pass
+        self.map = cfg
+        log('config', cfg)
+
+def _IOC(d, t, nr, size): return (d << 30) | (size << 16) | (t << 8) | nr
+UI = ord('U')
+UI_DEV_CREATE  = _IOC(0, UI, 1, 0)
+UI_DEV_DESTROY = _IOC(0, UI, 2, 0)
+UI_SET_EVBIT   = _IOC(1, UI, 100, 4)
+UI_SET_KEYBIT  = _IOC(1, UI, 101, 4)
+UI_SET_ABSBIT  = _IOC(1, UI, 103, 4)
+
+def find_touch():
+    want = os.environ.get('OMG_DEVICE')
+    if want: return want
+    for e in sorted(glob.glob('/sys/class/input/event*')):
+        try:
+            name = open(os.path.join(e, 'device', 'name')).read().strip().lower()
+        except OSError:
+            continue
+        if any(k in name for k in ('synaptics', 'touchcomm', 'touchscreen')):
+            return '/dev/input/' + os.path.basename(e)
+    return '/dev/input/event1'
+
+def abs_range(fd, code):
+    buf = bytearray(24)
+    fcntl.ioctl(fd, _IOC(2, ord('E'), 0x40 + code, 24), buf)
+    _, mn, mx, _, _, _ = struct.unpack('6i', buf[:24])
+    return mn, mx
+
+class UPointer:
+    def __init__(self, xmax, ymax):
+        self.fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_SYN)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_ABS)
+        for b in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA):
+            fcntl.ioctl(self.fd, UI_SET_KEYBIT, b)
+        for a in (ABS_X, ABS_Y):
+            fcntl.ioctl(self.fd, UI_SET_ABSBIT, a)
+        absmin = [0]*64; absmax = [0]*64; z = [0]*64
+        absmax[ABS_X] = xmax; absmax[ABS_Y] = ymax
+        name = b'omamobile-edge-gestures'.ljust(80, b'\0')
+        uidev = name + struct.pack('HHHH', 0x06, 0x1234, 0x567a, 1) + struct.pack('I', 0)
+        uidev += struct.pack('64i', *absmax) + struct.pack('64i', *absmin)
+        uidev += struct.pack('64i', *z) + struct.pack('64i', *z)
+        os.write(self.fd, uidev)
+        fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        time.sleep(0.3)
+        log('uinput pointer created', xmax, ymax)
+
+    def _ev(self, t, c, v):
+        os.write(self.fd, struct.pack(EVFMT, 0, 0, t, c, v))
+
+    def click_button(self, btn, x, y):
+        # Move the pointer onto the app at the finger, then press/release, so the
+        # compositor routes the button to the surface under the finger.
+        self._ev(EV_ABS, ABS_X, x); self._ev(EV_ABS, ABS_Y, y); self._ev(EV_SYN, SYN_REPORT, 0)
+        self._ev(EV_KEY, btn, 1); self._ev(EV_SYN, SYN_REPORT, 0)
+        self._ev(EV_KEY, btn, 0); self._ev(EV_SYN, SYN_REPORT, 0)
+
+    def close(self):
+        try: fcntl.ioctl(self.fd, UI_DEV_DESTROY)
+        except OSError: pass
+        os.close(self.fd)
+
+def main():
+    dev = find_touch()
+    tfd = os.open(dev, os.O_RDONLY)
+    xmax = abs_range(tfd, ABS_MT_POSITION_X)[1] or 1439
+    ymax = abs_range(tfd, ABS_MT_POSITION_Y)[1] or 3119
+    ptr = UPointer(xmax, ymax)
+    cfg = Config()
+    log('touch', dev, 'range', xmax, ymax, 'edge', EDGE_PX, 'travel', TRAVEL)
+
+    slot = 0
+    active = False; x0 = y0 = None; x = y = 0; pos_seen = False
+    edge = None; fired = False
+    buf = b''
+    try:
+        while True:
+            select.select([tfd], [], [], None)
+            buf += os.read(tfd, EVSZ * 256)
+            while len(buf) >= EVSZ:
+                rec, buf = buf[:EVSZ], buf[EVSZ:]
+                _, _, etype, code, val = struct.unpack(EVFMT, rec)
+                if etype == EV_ABS:
+                    if code == ABS_MT_SLOT:
+                        slot = val
+                    elif code == ABS_MT_TRACKING_ID and slot == 0:
+                        if val != -1:
+                            active = True; x0 = y0 = None; pos_seen = False
+                            edge = None; fired = False
+                        else:
+                            active = False; edge = None; fired = False
+                    elif code == ABS_MT_POSITION_X and slot == 0:
+                        x = val; pos_seen = True
+                    elif code == ABS_MT_POSITION_Y and slot == 0:
+                        y = val; pos_seen = True
+                elif etype == EV_SYN and code == SYN_REPORT:
+                    if active and x0 is None and pos_seen:
+                        x0, y0 = x, y
+                        if x0 <= EDGE_PX:
+                            edge = 'left'
+                        elif x0 >= xmax - EDGE_PX:
+                            edge = 'right'
+                        else:
+                            edge = None
+                        if edge:
+                            cfg.refresh()   # pick up a menu change at gesture start
+                    if active and edge and not fired and x0 is not None:
+                        dx = x - x0; dy = y - y0
+                        inward = dx if edge == 'left' else -dx
+                        if inward >= TRAVEL and abs(dx) > abs(dy):
+                            action = cfg.map.get(edge, 'none')
+                            btn = ACTIONS.get(action)
+                            if btn is not None:
+                                ptr.click_button(btn, x, y)
+                                log('edge', edge, '->', action, 'at', x, y)
+                            fired = True
+    except KeyboardInterrupt:
+        pass
+    finally:
+        ptr.close(); os.close(tfd)
+
+if __name__ == '__main__':
+    main()
