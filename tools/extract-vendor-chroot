@@ -241,7 +241,7 @@ case $DEVICE in
   husky) [[ $PROFILE == gnss ]] || die "husky: the gnss profile only so far" ;;
   tegu) [[ $PROFILE == gnss-slsi || $PROFILE == modem ]] || die "tegu: gnss-slsi and modem profiles only so far" ;;
   stallion) [[ $PROFILE == modem || $PROFILE == modem-svc || $PROFILE == gnss-slsi ]] || die "stallion: the modem, modem-svc and gnss-slsi profiles only so far" ;;
-  *) die "unknown device $DEVICE (cheetah, raven, husky, tegu or stallion)" ;;
+  *) die "unknown device $DEVICE (cheetah, raven, lynx, husky, tegu or stallion)" ;;
 esac
 profile_lists "$PROFILE"
 [[ -n $OUT ]] || OUT="./out/vendor-chroot-$PROFILE"
