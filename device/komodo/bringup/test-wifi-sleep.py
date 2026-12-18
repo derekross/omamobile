@@ -64,7 +64,7 @@ class WifiSleep(unittest.TestCase):
         with patch.dict(hook['handle'].__globals__, set_binding=self.transition):
             self.invoke('pre', 'suspend')
             self.assertFalse(self.bound.exists())
-            self.assertEqual(self.invoke('pre', 'suspend'), '')
+            self.assertIn('skipped: a restore is pending', self.invoke('pre', 'suspend'))
             # PCI children disappear when the host is detached.
             self.card.rename(self.root / 'gone')
             self.invoke('post', 'suspend')
@@ -73,15 +73,20 @@ class WifiSleep(unittest.TestCase):
         self.assertFalse(self.marker.exists())
 
     def test_no_writes_on_wrong_hardware_or_radio_block(self):
-        for path, bad in [(self.dt / 'compatible', 'google,zumapro-komodo-test'),
-                          (self.port / 'of_node/compatible', 'google,zuma-pcie'),
-                          (self.radio / 'type', 'bluetooth'), (self.radio / 'soft', '1'),
-                          (self.radio / 'hard', '1'), (self.card / 'vendor', '0x0000'),
-                          (self.card / 'device', '0x4431'), (self.card / 'class', '0x000000')]:
+        for path, bad, reason in [
+                (self.dt / 'compatible', 'google,zumapro-komodo-test', 'not a Komodo'),
+                (self.port / 'of_node/compatible', 'google,zuma-pcie', 'not zumapro-pcie'),
+                (self.radio / 'type', 'bluetooth', 'bluetooth'), (self.radio / 'soft', '1', 'soft 1'),
+                (self.radio / 'hard', '1', 'hard 1'), (self.card / 'vendor', '0x0000', 'unexpected radio'),
+                (self.card / 'device', '0x4431', 'unexpected radio'),
+                (self.card / 'class', '0x000000', 'unexpected radio')]:
             with self.subTest(path=path):
                 original = path.read_bytes()
                 path.write_text(bad)
-                self.assertEqual(self.invoke('pre', 'suspend'), '')
+                for args in (['check'], ['pre', 'suspend']):
+                    output = self.invoke(*args)
+                    self.assertIn('Komodo Wi-Fi host skipped: ', output)
+                    self.assertIn(reason, output)
                 self.assertFalse(self.marker.exists())
                 path.write_bytes(original)
         self.assertEqual(list(self.driver.iterdir()), [])
@@ -90,18 +95,18 @@ class WifiSleep(unittest.TestCase):
         other = self.card.parent / '0000:01:01.0'
         other.mkdir()
         (other / 'vendor').touch()
-        self.assertEqual(self.invoke('pre', 'suspend'), '')
+        self.assertIn('2 PCI endpoints', self.invoke('pre', 'suspend'))
         (other / 'vendor').unlink()
         (self.card / 'driver').unlink()
-        self.assertEqual(self.invoke('pre', 'suspend'), '')
+        self.assertIn('not bound to brcmfmac', self.invoke('pre', 'suspend'))
         self.assertEqual(list(self.driver.iterdir()), [])
 
     def test_no_unowned_rebind_or_other_sleep(self):
         self.invoke('pre', 'hibernate')
         self.invoke('pre', 'suspend-then-hibernate')
         self.bound.unlink()
-        self.invoke('pre', 'suspend')
-        self.invoke('post', 'suspend')
+        self.assertIn('not bound to gs201-pcie', self.invoke('pre', 'suspend'))
+        self.assertEqual(self.invoke('post', 'suspend'), '')
         self.assertEqual(list(self.driver.iterdir()), [])
         self.assertFalse(self.marker.exists())
 
