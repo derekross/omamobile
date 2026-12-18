@@ -485,7 +485,7 @@ if [[ $device == lynx ]]; then
   fi
   say "Done (lynx)"
   for d in "${DID[@]}"; do note "$d"; done
-  note "next: omamobile-modem and omamobile-modem-sit on the phone (until omamobile-device-lynx provides omamobile-modem-policy, pacman needs --assume-installed omamobile-modem-policy), and the modem's device-tree overlays: see device/lynx/NOTES.md"
+  note "next (bring-up only on a 7a; the stages are in device/lynx/NOTES.md): omamobile-modem and omamobile-modem-sit on the phone, and the modem's device-tree overlays"
   exit 0
 fi
 
