@@ -9,11 +9,11 @@ license=(MIT)
 depends=(bash python systemd util-linux omamobile-keyring)
 optdepends=(
   'bluez-utils: btmgmt tool for bootloader Bluetooth address provisioning'
-  'chromium: default Wayland web browser using /etc/chromium-flags.conf'
+  'chromium: default Wayland web browser using CHROMIUM_USER_FLAGS'
 )
 provides=(omamobile-device)
 conflicts=(omamobile-device)
-backup=(etc/pacman.d/omamobile-mirrorlist etc/chromium-flags.conf)
+backup=(etc/pacman.d/omamobile-mirrorlist)
 install=omamobile-device-mustang.install
 makedepends=(gcc)
 
