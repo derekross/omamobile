@@ -150,3 +150,8 @@ Evidence labels: `[V]` = measured on the phone, `[C]` = compiled or tested offli
 - `[V]` **RTC:** `da9188-rtc` (`#363`) is `rtc0`, reached through the CPM mailbox (`#397`); `wakealarm` works for `s2idle` wake (see [`SUSPEND-PLAN.md`](SUSPEND-PLAN.md)).
 - `[V]` **Watchdog:** `google-malibu-wdt` (`200c5000.watchdog`, `#392`) is `nowayout` with a `105 s` suspend reload (details in [`SUSPEND-PLAN.md`](SUSPEND-PLAN.md)); `max77779sp-reboot-mode` (`#364`) exposes `rsbm_raw` for bootloader recovery. `CONFIG_WATCHDOG_SYSFS` is off in the tested kernel, so the timeout files do not appear in sysfs.
 - `[U]` `cpufreq` and `devfreq` are absent on mainline (`0` policies, versus `3` policies and `15` devfreq clamps on stock), so the CPUs run at the boot frequency; battery life depends on that.
+
+### Mainline 7.3 follow-up (2026-12-15)
+
+- `[V]` **`upower`, thermals, and settled idle (M/):** under a normal desktop session on USB power, `upower` reported `tcpm-source-psy` and `max77779-charger` online (`battery`: `fully-charged`, `86%`, `4.332 V`, `24.4 C`, `charge_control_end_threshold=100`), `16` active / `4` `-ENODATA` thermal zones, and settled `DPMS=On` idle at `1.09%` CPU (`46/4236` jiffies).
+- `[U]` Unplugged multi-hour battery drain and mainline `cpufreq`/`devfreq` remain `[U]`.

@@ -3,6 +3,25 @@
 
 Findings from real hardware, newest first. Tracking issue: #36.
 
+## 2026-12-16: `reboot bootloader` writes the MAXQ cell
+
+With linux-omamobile#434 and device-lynx 0.2.14, `reboot bootloader` writes
+`0x800000fc` to the reboot-reason cell in the MAX77759's MAXQ user memory, as on
+the Pixel 7 Pro (#176, #534), and the phone stops in fastboot with no buttons.
+
+Tested on a third Pixel 7a (stock `CP4A.261205.008.B2` on slot A, bootloader
+`lynx-17.0-16466937`), on one local test kernel with #434's nodes, with
+`systemctl reboot --reboot-argument=bootloader` each time:
+
+| `nvmem_max77759` | `nvmem-reboot-mode` bound | Result |
+| --- | --- | --- |
+| loaded at boot | yes | fastboot |
+| blacklisted | no | Linux again |
+| loaded by hand in that next boot | yes | fastboot |
+
+Only `bootloader` is mapped. The syscon reboot reason alone does not reach
+fastboot on this phone, so a kernel without #434 still needs the buttons.
+
 ## 2026-12-11 to 12-13: a second lynx, from a release-style install to keys, power, torch, haptics and sleep
 
 A second Pixel 7a, used for bring-up: stock CP2A.260705.006 on slot A, bootloader
@@ -318,7 +337,7 @@ a Wi-Fi run's kernel had the Bluetooth node.
 - **simpledrm drives the panel through ABL's pipeline.** The board file reserves `0xfac00000` (`splash@fac00000`, no-map, 1080 x 2400 x 4 bytes) and adds a 1080x2400 a8r8g8b8 simple-framebuffer on it. simpledrm binds it, fbcon switches to it at 67x75 (Terminus 16x32), and the boot log and a shell prompt show on the panel. No panel driver: the framebuffer node has no panel phandle.
 - **DECON0 TRIG_CON (`0x1c240030`) reads `0x3070` after ABL,** the same masked value as the Pixel 7 Pro. The initramfs writes cheetah's `0x3061` (`SIMPLEFB_TRIG_CON`), and it reads back `0x3061`. Without it the panel, a command-mode panel, keeps ABL's last frame. `BRINGUP_PROBE=1` logs `dpp0 cfg 0x40000004 base 0xfac00000`.
 - **ABL rewrites the console arguments.** It drops our `console=tty0` from `bootargs` and appends `console=null`. fbcon still takes the framebuffer and the init's messages reach it.
-- **Getting into fastboot without buttons works:** `omamobile fastboot` (reboot-to is ignored, so it crashes our Linux, ABL falls back to slot A, then `adb reboot bootloader`). Holding Volume Down during `reboot-to omamobile` was missed once: by the orange warning it is too late.
+- **Getting into fastboot without buttons works** (the old way; since 2026-12-16 `reboot bootloader` does it, see above)**:** `omamobile fastboot` (reboot-to is ignored, so it crashes our Linux, ABL falls back to slot A, then `adb reboot bootloader`). Holding Volume Down during `reboot-to omamobile` was missed once: by the orange warning it is too late.
 
 ## 2026-10-23: first light
 

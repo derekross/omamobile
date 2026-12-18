@@ -61,7 +61,14 @@ When it needs you, or something isn't right yet, it stops and says why, and the 
 
 To reinstall, run the same command. If the phone runs from slot B it asks "Is this phone already running Omamobile?", and if this computer installed the phone before it asks "Install again from the start? This erases the phone." `bash install --guided --dry-run` goes as far as the plan without writing anything.
 
-**Not yet on a first install:** the Pixel 7 Pro's bootloader tells only the version of the system copy it runs, and Omamobile needs both copies' bootloaders to match. Until the installer can read the other copy itself, a first install (Android running from slot A) stops there and says what you can do; [open an issue](https://github.com/derekross/omamobile/issues) and we'll help. A reinstall over Omamobile doesn't stop there.
+**On a first install, both slots need the same build first.** The Pixel 7 Pro's bootloader tells only the version of the system copy it runs, and Omamobile needs both copies' bootloaders to match. Until the installer can read the other copy itself, a first install (Android running from slot A) stops there. To get past it safely, put the same Android build in both slots while the phone is still stock, ideally before you unlock it:
+
+1. Download Google's full OTA image (not the factory image) for a build the installer knows, from [developers.google.com/android/ota](https://developers.google.com/android/ota), and check its SHA-256 against that page. It must be the build on your phone or a newer one: an OTA never goes back to an older build.
+2. Sideload it twice. Each time: `adb reboot sideload`, then `adb sideload <ota-file>.zip`, choose "Reboot system now" and let Android start. Each sideload writes the slot not in use and starts from it, so after the second both slots carry the same build and Android runs from slot A again. Your Android data stays.
+3. Read the bootloader version in each slot while Android runs from it: `adb shell getprop ro.bootloader` after each start. The two must be the same.
+4. Give that version to the installer: `bash install --guided --bootloader-slots-match <version>`.
+
+Never flash a bootloader partition to make the slots match. If the two versions differ, stop and [open an issue](https://github.com/derekross/omamobile/issues). A reinstall over Omamobile doesn't stop there.
 
 The rest of this guide is the install by hand.
 
@@ -137,7 +144,7 @@ Stock Android must be running from slot A, because Omamobile goes on slot B and 
 
    Then it shows the plan: five `fastboot flash` lines, each for a partition ending in `_b`, one `fastboot flash userdata`, then `fastboot --set-active=b` and `fastboot reboot`. Nothing else. Type `cheetah` when it asks, and it prints the commands instead of running them.
 
-   **If it stops about the bootloader slots** (both slots must carry the same bootloader version, and on some phones the bootloader only reports one of them), don't work around it: [open an issue](https://github.com/derekross/omamobile/issues) and we'll help.
+   **If it stops about the bootloader slots** (both slots must carry the same bootloader version, and on some phones the bootloader only reports one of them), don't work around it: put the same build in both slots as described under [The guided install](#the-guided-install), then run it again with `--bootloader-slots-match <version>`. If the versions differ, [open an issue](https://github.com/derekross/omamobile/issues) and we'll help.
 4. Install for real:
 
    ```sh

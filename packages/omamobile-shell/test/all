@@ -700,7 +700,11 @@ keeper=0
 # (the fake passwd now also waits for the test, so the scan can't outlast it)
 for p in $(pgrep -u "$(id -u)" -x cat); do
   d=/proc/$p
-  if [[ $(readlink "$d/cwd" 2>/dev/null) == "$fake/run" && $(readlink "$d/fd/0" 2>/dev/null) == */ptmx && $(tr '\0' ' ' <"$d/cmdline" 2>/dev/null) == "cat " ]]; then keeper=1; fi
+  # under qemu-user (arm64 builds on x86) the cmdline is
+  # "/usr/bin/qemu-aarch64-static /usr/sbin/cat cat ": allow that prefix, still only cat
+  cl=$(tr '\0' ' ' 2>/dev/null <"$d/cmdline") || continue
+  if [[ $(readlink "$d/cwd" 2>/dev/null) == "$fake/run" && $(readlink "$d/fd/0" 2>/dev/null) == */ptmx ]] &&
+     [[ $cl == "cat " || $cl =~ ^/[^\ ]*/qemu-aarch64(-static)?\ /[^\ ]*/cat\ cat\ $ ]]; then keeper=1; fi
 done
 (( keeper )) || fail "the keeper is a plain cat on the pty, not the python that held the PINs"
 touch "$fake/release"

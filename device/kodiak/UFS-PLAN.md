@@ -130,3 +130,8 @@ Evidence labels: `[V]` = measured on the phone, `[C]` = compiled or tested offli
 - `[V]` **`s2idle` and shutdown teardown:** `ufs-malibu` link quiesce/`HsioSUfsPrep` across `s2idle` and hardware-only `shutdown` teardown (avoiding `free_percpu()` oopses on `reboot-to bootloader`) hold across repeated sleep/reboot cycles. During `suspend_noirq`, the driver still logs a `-110` refclk warning that does not stop the rail from collapsing.
 - `[C]` **Draft PRs:** `derekross/linux-omamobile#398` (`ufs-malibu` host/PHY, HSIO-S pinctrl, RO guards, PWM-G1/no-AH8, `s2idle` quiesce, and shutdown fix), paired with `#397` (`malibu-cpm`) and `#358` (`ufshcd_parse_dev_ref_clk_freq` export); unmerged, human DCO pending.
 - `[U]` The link stays at `PWM-G1` with auto-hibern8 disabled (`UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8`), and persistent `UFS_RW` `userdata` boot on Slot B remains `[U]`.
+
+### Mainline 7.3 follow-up (2026-12-15)
+
+- `[V]` **`HsioSUfsPrep` RO cold-probe & `s2idle` preflight (M/):** `ufs-malibu` (`read_only=Y`, `UFSHCD_QUIRK_READ_ONLY`, `gate_deep_h8` absent) settled `HsioSUfsPrep` in `934`–`944 us` on cold fastboot boots, `638 us` on `rmmod`/`insmod`, and `631`/`625 us` across `unbind`/`bind`, holding `107` `sd*/ro=1` nodes and `0` write IOs across `4` `s2idle` cycles (`3/0` + `1/0`, `0` `0x8c23` CPM panics, `0` `0xa0000000` errors, `deep_h8` CCF `[enable, prepare]=[1, 1]` preserved).
+- `[U]` Human-attended true power-off (`0xc00c`) cold boots (`>=3` cycles with CPM reboot-reason readback) and persistent `userdata` RW remain `[U]`.
