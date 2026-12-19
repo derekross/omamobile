@@ -148,6 +148,21 @@ done
 grep -qx 'OnBootSec=10s' "$d/omamobile-late-devices.timer" || fail "late-devices runs 10 s after boot"
 [[ $(readlink "$d/timers.target.wants/omamobile-late-devices.timer") == ../omamobile-late-devices.timer ]] || fail "late-devices timer is enabled"
 pass "staged boot: sensor-proxy after speaker-cal, cal capped at 50 s, NFC and torch loaded 10 s after boot"
+# schedutil rate_limit_us
+s=$tmp/su; mkdir -p "$s/policy0/schedutil" "$s/policy4/schedutil" "$s/policy8"
+echo 1000 > "$s/policy0/schedutil/rate_limit_us"; echo 1000 > "$s/policy4/schedutil/rate_limit_us"
+out=$(OMAMOBILE_CPUFREQ=$s bin/omamobile-husky-schedutil) || fail "schedutil runs"
+[[ $(<"$s/policy0/schedutil/rate_limit_us") == 10000 && $(<"$s/policy4/schedutil/rate_limit_us") == 10000 ]] || fail "schedutil sets 10000"
+[[ $out == *"on 2 file(s)" ]] || fail "schedutil counts files: $out"
+OMAMOBILE_CPUFREQ=$s OMAMOBILE_SCHEDUTIL_RATE_LIMIT_US=x bin/omamobile-husky-schedutil 2>/dev/null && fail "schedutil refuses a non-number"
+OMAMOBILE_CPUFREQ=$tmp/none bin/omamobile-husky-schedutil >/dev/null || fail "no policies is not an error"
+[[ -x $tmp/root/usr/bin/omamobile-husky-schedutil ]] || fail "install stages the schedutil script"
+[[ $(readlink "$tmp/root/usr/lib/systemd/system/timers.target.wants/omamobile-husky-schedutil.timer") == ../omamobile-husky-schedutil.timer ]] \
+  || fail "the schedutil timer is enabled"
+d=$tmp/root/usr/lib/systemd/system
+grep -qx 'ExecStart=/usr/bin/omamobile-husky-schedutil' "$d/omamobile-husky-schedutil.service" || fail "the schedutil unit runs the script"
+[[ $(grep -cE '^OnBootSec=(30|120)s$' "$d/omamobile-husky-schedutil.timer") == 2 ]] || fail "the schedutil timer has both passes"
+pass "schedutil: rate_limit_us 10000 on every schedutil policy, timer enabled"
 # modprobe.d only sets options, except the display file (gs_decon), the
 # MAX77759 file, which keeps the charger and the Type-C driver from loading
 # before their bring-up steps (as on the Pixel 7 Pro), and the AoC file, which
