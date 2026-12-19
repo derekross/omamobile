@@ -465,7 +465,7 @@ for line in SuspendState=freeze MemorySleepMode=s2idle AllowHibernation=no Allow
 done
 grep -q 'omamobile-keyring' "$pkg_dir/PKGBUILD"
 grep -q '^install=omamobile-device-mustang.install$' "$pkg_dir/PKGBUILD"
-! grep -q 'etc/chromium-flags.conf' "$pkg_dir/PKGBUILD"
+! grep -q 'etc/chromium-flags.conf' "$pkg_dir/PKGBUILD" || exit 1
 if [[ -f $pkg_dir/../../device/mustang/device.conf ]]; then
   cmp -s "$pkg_dir/device.conf" "$pkg_dir/../../device/mustang/device.conf"
 fi
