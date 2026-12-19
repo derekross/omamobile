@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# omamobile-touch-rightclick: long-press -> right-click (context menu) for touch.
+#
+# Chromium/Brave (and other apps) on Wayland (Ozone) do not turn a touch
+# long-press into a context menu the way the X11/Android builds do, so there is
+# no "open link in new tab" on a phone. This watches the touchscreen passively
+# (no EVIOCGRAB, so normal taps/scrolls/gestures are untouched) and, when one
+# finger is held still past a threshold, injects a right mouse click at that
+# point through a uinput absolute pointer whose axes match the panel 1:1. The
+# compositor delivers it as a real right button press, so the app shows its
+# context menu at the fingertip. Works in every app, not just the browser.
+#
+# Env: OMT_HOLD_MS (default 500), OMT_SLOP (default 45, device units),
+#      OMT_DEVICE (default auto-detect synaptics/touchscreen), OMT_DEBUG=1.
+import os, sys, struct, select, time, glob, fcntl
+
+HOLD_MS = int(os.environ.get('OMT_HOLD_MS', '500'))
+SLOP    = int(os.environ.get('OMT_SLOP', '45'))
+DEBUG   = os.environ.get('OMT_DEBUG') == '1'
+
+EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
+SYN_REPORT = 0
+BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
+ABS_X, ABS_Y = 0x00, 0x01
+ABS_MT_SLOT, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID = 0x2f, 0x35, 0x36, 0x39
+EVFMT = 'qqHHi'; EVSZ = struct.calcsize(EVFMT)
+
+def log(*a):
+    if DEBUG: print('[omt]', *a, file=sys.stderr, flush=True)
+
+def _IOC(d, t, nr, size): return (d << 30) | (size << 16) | (t << 8) | nr
+UI = ord('U')
+UI_DEV_CREATE  = _IOC(0, UI, 1, 0)
+UI_DEV_DESTROY = _IOC(0, UI, 2, 0)
+UI_SET_EVBIT   = _IOC(1, UI, 100, 4)
+UI_SET_KEYBIT  = _IOC(1, UI, 101, 4)
+UI_SET_ABSBIT  = _IOC(1, UI, 103, 4)
+
+def find_touch():
+    want = os.environ.get('OMT_DEVICE')
+    if want: return want
+    for e in sorted(glob.glob('/sys/class/input/event*')):
+        try:
+            name = open(os.path.join(e, 'device', 'name')).read().strip().lower()
+        except OSError:
+            continue
+        if any(k in name for k in ('synaptics', 'touchcomm', 'touchscreen')):
+            return '/dev/input/' + os.path.basename(e)
+    return '/dev/input/event1'
+
+def abs_range(fd, code):
+    buf = bytearray(24)
+    EVIOCGABS = _IOC(2, ord('E'), 0x40 + code, 24)
+    fcntl.ioctl(fd, EVIOCGABS, buf)
+    v, mn, mx, fz, fl, res = struct.unpack('6i', buf[:24])
+    return mn, mx
+
+class UPointer:
+    """A uinput absolute pointer (QEMU-tablet style) with BTN_LEFT/RIGHT."""
+    def __init__(self, xmax, ymax):
+        self.fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_SYN)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_ABS)
+        for b in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
+            fcntl.ioctl(self.fd, UI_SET_KEYBIT, b)
+        for a in (ABS_X, ABS_Y):
+            fcntl.ioctl(self.fd, UI_SET_ABSBIT, a)
+        absmin = [0] * 64; absmax = [0] * 64; absfuzz = [0] * 64; absflat = [0] * 64
+        absmax[ABS_X] = xmax; absmax[ABS_Y] = ymax
+        name = b'omamobile-touch-rightclick'.ljust(80, b'\0')
+        uidev = name + struct.pack('HHHH', 0x06, 0x1234, 0x5679, 1) + struct.pack('I', 0)
+        uidev += struct.pack('64i', *absmax) + struct.pack('64i', *absmin)
+        uidev += struct.pack('64i', *absfuzz) + struct.pack('64i', *absflat)
+        os.write(self.fd, uidev)
+        fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        time.sleep(0.3)
+        log('uinput pointer created', xmax, ymax)
+
+    def _ev(self, etype, code, val):
+        os.write(self.fd, struct.pack(EVFMT, 0, 0, etype, code, val))
+
+    def right_click(self, x, y):
+        self._ev(EV_ABS, ABS_X, x); self._ev(EV_ABS, ABS_Y, y); self._ev(EV_SYN, SYN_REPORT, 0)
+        self._ev(EV_KEY, BTN_RIGHT, 1); self._ev(EV_SYN, SYN_REPORT, 0)
+        self._ev(EV_KEY, BTN_RIGHT, 0); self._ev(EV_SYN, SYN_REPORT, 0)
+        log('right-click at', x, y)
+
+    def close(self):
+        try: fcntl.ioctl(self.fd, UI_DEV_DESTROY)
+        except OSError: pass
+        os.close(self.fd)
+
+class Gesture:
+    """Tracks the primary (slot 0) contact for a stationary long-press."""
+    def __init__(self):
+        self.reset()
+    def reset(self):
+        self.active = False; self.multi = False; self.fingers = 0
+        self.t0 = 0.0; self.x0 = self.y0 = None
+        self.x = self.y = 0; self.pos_seen = False; self.fired = False
+
+def main():
+    dev = find_touch()
+    tfd = os.open(dev, os.O_RDONLY)
+    xmax = abs_range(tfd, ABS_MT_POSITION_X)[1] or 1439
+    ymax = abs_range(tfd, ABS_MT_POSITION_Y)[1] or 3119
+    log('touch', dev, 'range', xmax, ymax, 'HOLD_MS', HOLD_MS, 'SLOP', SLOP)
+    ptr = UPointer(xmax, ymax)
+    g = Gesture()
+    slot = 0
+    buf = b''
+
+    def maybe_fire():
+        if g.active and not g.fired and not g.multi and g.x0 is not None:
+            if time.monotonic() >= g.t0 + HOLD_MS / 1000.0:
+                if max(abs(g.x - g.x0), abs(g.y - g.y0)) <= SLOP:
+                    ptr.right_click(g.x, g.y)
+                g.fired = True   # one shot per contact, even if it moved (don't retry)
+
+    try:
+        while True:
+            timeout = None
+            if g.active and not g.fired and not g.multi:
+                timeout = max(0.0, (g.t0 + HOLD_MS / 1000.0) - time.monotonic())
+            r, _, _ = select.select([tfd], [], [], timeout)
+            maybe_fire()
+            if not r:
+                continue
+            buf += os.read(tfd, EVSZ * 256)
+            while len(buf) >= EVSZ:
+                rec, buf = buf[:EVSZ], buf[EVSZ:]
+                _, _, etype, code, val = struct.unpack(EVFMT, rec)
+                if etype == EV_ABS:
+                    if code == ABS_MT_SLOT:
+                        slot = val
+                    elif code == ABS_MT_TRACKING_ID:
+                        if val != -1:
+                            g.fingers += 1
+                            if g.fingers > 1:
+                                g.multi = True
+                            if slot == 0 and not g.active:
+                                g.active = True; g.fired = False
+                                g.t0 = time.monotonic()
+                                g.x0 = g.y0 = None; g.pos_seen = False
+                        else:
+                            g.fingers = max(0, g.fingers - 1)
+                            if slot == 0:
+                                g.active = False; g.x0 = g.y0 = None; g.pos_seen = False
+                            if g.fingers == 0:
+                                g.multi = False
+                    elif code == ABS_MT_POSITION_X:
+                        g.x = val
+                        if slot == 0: g.pos_seen = True
+                    elif code == ABS_MT_POSITION_Y:
+                        g.y = val
+                        if slot == 0: g.pos_seen = True
+                elif etype == EV_SYN and code == SYN_REPORT:
+                    # Latch the start position only once a real coordinate has
+                    # been reported for this contact, so the hold anchor is never
+                    # a stale/zero value from before the finger landed.
+                    if g.active and g.x0 is None and g.pos_seen:
+                        g.x0, g.y0 = g.x, g.y
+                    maybe_fire()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        ptr.close(); os.close(tfd)
+
+if __name__ == '__main__':
+    main()

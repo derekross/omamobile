@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Recover a wedged Synaptics TouchComm touch controller
+After=multi-user.target
+ConditionPathExists=/sys/bus/spi/drivers/synaptics-tcm
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/omamobile-touch-watchdog
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
