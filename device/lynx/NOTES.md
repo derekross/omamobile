@@ -27,6 +27,7 @@ firmware, after the radio backup (`tools/nv-backup`). Stages as in
   **cp2ap-wakeup read 1** (the modem answered), the other cp2ap lines stayed 0, no
   faults, the phone stayed up for 10 s. `cp_off` and `pda_off` put every line back
   to 0.
+- **Since linux-omamobile#440** the lynx board file has this `modem` node (the 7 Pro's, with its `memory-region` by path), off with `pcie_0`, so `modem-link-test` alone gives the link driver its lines and `modem-lines` was removed.
 - **Not run:** M2.2 and later (the link itself).
 
 ## 2026-12-16: `reboot bootloader` writes the MAXQ cell
