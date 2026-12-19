@@ -135,6 +135,11 @@ grep -qx 'After=omamobile-husky-display.service' "$tmp/root/usr/lib/systemd/syst
   || fail "the display manager can start before the display driver"
 grep -qx 'ConditionPathExists=/sys/bus/platform/devices/19470000.display-controller' "$tmp/root/usr/lib/systemd/system/omamobile-husky-display.service" \
   || fail "the display start runs (and fails) on a kernel without DECON0"
+# bt-addr retry
+c=$tmp/root/usr/lib/systemd/system/omamobile-bt-addr@.service.d/10-retry.conf
+for l in Restart=on-failure RestartSec=5 StartLimitIntervalSec=300 StartLimitBurst=5; do grep -qx "$l" "$c" || fail "bt-addr retry: $l"; done
+grep -qx 'Type=oneshot' vendor/systemd/system/omamobile-bt-addr@.service || fail "bt-addr@ is no longer a oneshot (the retry assumes it)"
+pass "bt-addr@ retries on failure, 5 s apart, at most 5 in 5 minutes"
 # staged boot
 d=$tmp/root/usr/lib/systemd/system
 grep -qx 'After=omamobile-husky-speaker-cal.service' "$d/omamobile-sensor-proxy.service.d/10-after-speaker-cal.conf" \
