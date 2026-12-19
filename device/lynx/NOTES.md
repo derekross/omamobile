@@ -258,7 +258,7 @@ The retry byte (`0x34`) is 1 in both reads, and `0x35` is `0x0c`.
 
 The WCN6855 BT core works on the APM USI1 UART (`serial@181b0000`, ttySAC18
 in Google's kernel), the shape of cheetah's BCM4389. Kernel side, merged as
-[linux-omamobile#98](https://github.com/derekross/linux-omamobile/pull/98):
+[linux-omamobile#98](https://github.com/omamobile/linux-omamobile/pull/98):
 `cmu_apm`, `usi_apm1`, `serial_apm1`, `pinctrl_peric0`, `pinctrl_hsi2`, and a
 `qcom,wcn6855-bt` node fed by a `qcom,wcn6855-pmu` node (`pwrseq-qcom-wcn`):
 the 0.95 V buck on `gph2-5` as a fixed regulator with a 7 ms ramp, then BT_EN

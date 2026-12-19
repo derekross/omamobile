@@ -4,9 +4,9 @@
 About page shows under Credits: GitHub logins only, no names, no emails.
 
 Sources, all public on GitHub and nothing typed by hand:
-  - GitHub's contributors list of derekross/omamobile (most commits first),
+  - GitHub's contributors list of omamobile/omamobile (most commits first),
     then of the family's other repositories (FAMILY_REPOS);
-  - the authors of merged pull requests to derekross/linux-omamobile. Its
+  - the authors of merged pull requests to omamobile/linux-omamobile. Its
     contributors list is not used: it counts upstream Linux authors.
 Bots are left out. Nothing joins a login to a commit name.
 
@@ -15,9 +15,9 @@ authenticated `gh`.
 """
 import argparse, json, os, re, subprocess, sys
 
-FAMILY_REPOS = ["derekross/omacam", "derekross/omamobile-installer", "derekross/omatel",
-                "derekross/omaphone", "derekross/omamessages", "derekross/omamobile-website"]
-KERNEL_PR_REPO = "derekross/linux-omamobile"
+FAMILY_REPOS = ["omamobile/omacam", "omamobile/omamobile-installer", "omamobile/omatel",
+                "omamobile/omaphone", "omamobile/omamessages", "omamobile/omamobile-website"]
+KERNEL_PR_REPO = "omamobile/linux-omamobile"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "packages", "omamobile-settings", "app", "credits.json")
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 
@@ -47,7 +47,7 @@ def run(*cmd, cwd=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--repo", default="derekross/omamobile")
+    ap.add_argument("--repo", default="omamobile/omamobile")
     ap.add_argument("--out", default=OUT)
     args = ap.parse_args()
     for repo in FAMILY_REPOS:  # a fork's contributors are its upstream's people

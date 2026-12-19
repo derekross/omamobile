@@ -38,7 +38,7 @@ by its own script) is not declared, so Settings leaves it alone. On husky the
 row stays hidden today: omamobile-device-husky blacklists `max77759_charger`
 (`omamobile-max77759.conf`), so there is no `max77759-charger` power supply
 until that blacklist is lifted on a kernel with
-derekross/linux-omamobile#266. omamobile-device-cheetah declares
+omamobile/linux-omamobile#266. omamobile-device-cheetah declares
 `max77759-charger` too (0.1.63): the Pixel 7 Pro loads the charger at boot,
 so its row appears on the first kernel release with #266.
 
@@ -64,9 +64,9 @@ licence's no-warranty line; each part restates LICENSE, README.md,
 docs/INSTALL.md or docs/DEVICES.md, so change it there first. Credits opens a
 page listing the people who work on Omamobile by GitHub login only (no names,
 no emails), read from `app/credits.json`, which `tools/gen-credits.py` writes
-from GitHub's contributor lists of derekross/omamobile and the family's other
+from GitHub's contributor lists of omamobile/omamobile and the family's other
 repositories (`FAMILY_REPOS` in the script) and the authors of merged pull
-requests to derekross/linux-omamobile. To refresh it, run `tools/gen-credits.py`
+requests to omamobile/linux-omamobile. To refresh it, run `tools/gen-credits.py`
 (needs an authenticated `gh`) and commit the file;
 `test/credits.py` checks its format. Credits and Disclaimer are also found by search.
 
