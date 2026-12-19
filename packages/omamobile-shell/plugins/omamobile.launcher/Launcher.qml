@@ -207,7 +207,7 @@ Item {
     try { payload = JSON.parse(payloadJson || "{}") } catch (e) { payload = ({}) }
     var gesture = payload.gesture === true
     query = typeof payload.query === "string" ? payload.query : ""
-    refreshApps()
+    if (!gesture || query !== "" || apps.length === 0) refreshApps()
     opened = true
     focusInputOnShow = payload.focus === true
     focusDrawer()
@@ -941,6 +941,7 @@ Item {
       GridView {
         id: grid
         objectName: "drawerGrid"
+        cacheBuffer: 4000
         anchors.top: header.bottom
         anchors.left: parent.left
         anchors.right: parent.right
@@ -1259,9 +1260,11 @@ Item {
       property bool recents: false
       onActiveTranslationChanged: {
         swipeY = activeTranslation.y
-        // Over the open drawer a swipe only closes it: recent apps from
-        // there left the drawer half open over the next app.
+        // Over the open drawer or Quick Settings shade a swipe only closes it:
+        // recent apps from there left the overlay open over the next app.
         if (recents || root.opened) return
+        if (root.shell && typeof root.shell.isPluginOpen === "function"
+            && root.shell.isPluginOpen("omamobile.quicksettings")) return
         if (swipeY < -120) {
           recents = true
           hold.stop()
@@ -1274,7 +1277,11 @@ Item {
         if (active) { swipeY = 0; recents = false; return }
         hold.stop()
         console.log("omamobile-home-indicator: swipe", Math.round(swipeY), recents ? "recents" : "", "(" + swipeArea.strip + ")")
-        if (!recents && swipeY < -24 && root.opened) {
+        var qsOpen = root.shell && typeof root.shell.isPluginOpen === "function"
+          && root.shell.isPluginOpen("omamobile.quicksettings")
+        if (!recents && swipeY < -20 && qsOpen) {
+          root.shell.hide("omamobile.quicksettings")
+        } else if (!recents && swipeY < -24 && root.opened) {
           // Over the drawer (searching): the keyboard goes and the drawer
           // closes, back to the home screen.
           root.keyboardCall("hideKeyboard")
