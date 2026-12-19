@@ -1052,13 +1052,17 @@ if ((fmt == 1)); then
   elif [[ -n $slots_match ]]; then
     [[ $slots_match == "$current_bl" ]] || die "--bootloader-slots-match $slots_match, but slot $current_slot has $current_bl"
     note "bootloader $current_bl on slot $current_slot; the other slot confirmed by you (--bootloader-slots-match)"
-  elif [[ $current_slot == b && $reinstall == 1 ]]; then
-    # The reinstall rule (decided 2026-11-13): the version reported is slot
-    # B's own, the one this phone already starts from, and --set-active=b
-    # below switches no slot, so no other bootloader comes into play
+  elif [[ $current_slot == b && $reinstall == 1 && $(slot_flag successful b) == yes ]]; then
+    # The reinstall rule (decided 2026-11-13, narrowed for #1319): the version
+    # reported is slot B's own only when slot B has actually started a system
+    # (slot-successful:b == yes); --set-active=b below switches no slot, so no
+    # other bootloader comes into play
     note "bootloader $current_bl: slot B's bootloader, which the phone already runs; the install switches no slot (--reinstall)"
   else
     unmeasured="the phone only reports slot ${current_slot}'s bootloader ($current_bl). Setting slot B active runs slot B's bootloader, so both must match. Check the other slot (fastboot getvar version-bootloader while it is current), then rerun with --bootloader-slots-match $current_bl"
+    if ((reinstall)) && [[ $current_slot == b ]]; then
+      die "the phone only reports slot b's bootloader ($current_bl), and slot b reads successful '$(slot_flag successful b)', so it has not been marked as having started a system. The installer cannot tell whether slot b's own bootloader is running and matches slot a's, and with --reinstall it does not switch slots to measure it. If Android is on slot a, switch back (fastboot --set-active=a && fastboot reboot bootloader); if slot b already holds Omamobile, check both slots (fastboot getvar version-bootloader while each is current) and rerun with --bootloader-slots-match $current_bl"
+    fi
     # Today's stop, unless this device's descriptor turns the round trip on
     [[ $SLOT_PROBE == yes ]] || die "$unmeasured"
     if ((reinstall)); then

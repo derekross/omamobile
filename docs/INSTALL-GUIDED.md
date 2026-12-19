@@ -158,12 +158,16 @@ Details that matter:
   with the phone's `version-bootloader` at step 3, as `install-phone`
   compares it at the write: one that differs stops a locked phone before
   the unlock steps, naming both, and not after the unlock has erased it.
-- **A reinstall's bootloader** (decided 2026-11-13, the installer reinstall
-  rule). On slot B with the reinstall confirmed, the version the phone
-  reports is slot B's own: the bootloader the phone already starts from.
-  `--set-active=b` switches no slot, so no other bootloader comes into
-  play, and it passes without `--bootloader-slots-match`, said as "slot B's
-  bootloader, which the phone already runs; the install switches no slot".
+- **A reinstall's bootloader** (decided 2026-11-13, narrowed for #1319). On
+  slot B with the reinstall confirmed and `slot-successful:b` equal to `yes`,
+  slot B has already started a system from its own bootloader, so the version
+  the phone reports is slot B's own. `--set-active=b` switches no slot, so no
+  other bootloader comes into play, and it passes without
+  `--bootloader-slots-match`, said as "slot B's bootloader, which the phone
+  already runs; the install switches no slot". When `slot-successful:b` is not
+  `yes` (for example after a manual `fastboot --set-active=b`), the bootloaders
+  are treated as unmeasured and the installer explains how to switch back to
+  slot A or verify both slots and pass `--bootloader-slots-match`.
   `tools/install-phone` applies the same rule at the write. Two per-slot
   versions that differ still stop, and a `--bootloader-slots-match` given
   anyway is still compared.
