@@ -18,6 +18,13 @@
         "requires": "charge"
       },
       {
+        "id": "notifications",
+        "title": "Notifications",
+        "detail": "Hide text on the lock screen, clear notification history",
+        "icon": "notifications",
+        "page": "notifications"
+      },
+      {
         "id": "accessibility",
         "title": "Accessibility",
         "detail": "Text size and animations",
@@ -43,6 +50,10 @@
   },
   "battery": {
     "title": "Battery",
+    "rows": []
+  },
+  "notifications": {
+    "title": "Notifications",
     "rows": []
   },
   "accessibility": {
