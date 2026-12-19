@@ -195,7 +195,7 @@ Usage: extract-vendor-chroot -p PROFILE [-d DEVICE] [-o OUTDIR] [-w WORKDIR] [-f
   -o DIR   output directory (default: ./out/vendor-chroot-PROFILE)
   -w DIR   scratch directory for vendor.img and system.img, about 2.5 GB
            (default: a temp dir in \$TMPDIR)
-  -d DEV   cheetah (default), raven (gnss and modem so far), lynx (modem
+  -d DEV   cheetah (default), raven (gnss and modem so far), lynx (gnss and modem
            so far), husky
            (gnss so far; device/husky/GNSS-PLAN.md), tegu
            (gnss-slsi and modem so far) or stallion (modem, modem-svc and
@@ -233,8 +233,8 @@ shift $((OPTIND - 1))
 case $DEVICE in
   cheetah) ;;
   raven) [[ $PROFILE == gnss || $PROFILE == modem ]] || die "raven: gnss and modem profiles only so far" ;;
-  # The 7a (lynx): the modem profile only so far (device/lynx/NOTES.md).
-  lynx) [[ $PROFILE == modem ]] || die "lynx: the modem profile only so far" ;;
+  # The 7a (lynx): the gnss and modem profiles only so far (device/lynx/NOTES.md).
+  lynx) [[ $PROFILE == modem || $PROFILE == gnss ]] || die "lynx: the modem and gnss profiles only so far" ;;
   # The 8 Pro's vendor image (CP4A.261105.040.A1) has the lhd, gpsd,
   # SensorHub.patch and etc/gnss files the gnss profile copies (no
   # extraction run yet); its modem is not packaged yet.
