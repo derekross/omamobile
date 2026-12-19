@@ -1,6 +1,6 @@
 # omamobile-shell
 
-Omamobile's phone profile for Omarchy's own shell. It isn't a fork: these are ordinary Omarchy shell plugins plus a phone `shell.json`, linked into the user's config by `omamobile-setup-user`.
+Omamobile's phone profile for Omarchy's own shell. It isn't a fork: these are ordinary Omarchy shell plugins plus a phone `shell.json`, linked into the user's config by `omamobile-setup-user`. A plugin folder there that is a real directory is the user's own copy of that plugin, and stays as it is.
 
 | Path | What it is |
 | --- | --- |

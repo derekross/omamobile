@@ -209,13 +209,14 @@ grep -qx 'options max77759_charger default_ilim_ua=500000 temp_guard=1' "$mod/om
   || fail "the charger charges without a Type-C source, under the temperature guard"
 grep -qx 'softdep max77759_charger pre: max17042_battery' "$mod/omamobile-charger.conf" \
   || fail "the gauge loads before the charger, for the guard's first reading"
-for m in tcpci_maxim gpio_max77759 nvmem_max77759; do
+for m in tcpci_maxim gpio_max77759; do
   grep -qx "blacklist $m" "$mod/omamobile-max77759.conf" || fail "$m stays blacklisted"
 done
 grep -qx 'blacklist max77759_charger' "$mod/omamobile-max77759.conf" && fail "the charger is not blacklisted"
+grep -qx 'blacklist nvmem_max77759' "$mod/omamobile-max77759.conf" && fail "nvmem_max77759 loads, for the reboot reason"
 [[ $(grep -h '^options max77759_charger' "$mod/omamobile-charger.conf") == "$(grep -h '^options max77759_charger' ../omamobile-device-panther/vendor/modprobe.d/omamobile-charger.conf)" ]] \
   || fail "the charger options are the Pixel 7's"
-pass "the charger loads with its input limit and the temperature guard, after the gauge; tcpci_maxim and the GPIO and NVMEM cells stay out"
+pass "the charger loads with its input limit and the temperature guard, after the gauge; tcpci_maxim and the GPIO cell stay out, and the reboot-reason cell loads"
 [[ -x $tmp/root/usr/bin/omamobile-lynx-display-start ]] \
   || fail "install stages the display start script"
 [[ -f $tmp/root/usr/lib/systemd/system/omamobile-lynx-display.service ]] \
@@ -295,3 +296,11 @@ net=vendor/systemd/network/20-usb-gadget.network
 metric=$(sed -n '/^\[Route\]/,/^\[/{s/^Metric=//p}' "$net")
 [[ ${metric:-0} -gt 700 ]] || fail "usb0's gateway goes after Wi-Fi (600) and mobile data (700)"
 pass "USB is the last gateway"
+
+# The address unit is for a controller (DEVTYPE host) only: a connection to a
+# device is hciN:HANDLE in the same subsystem (DEVTYPE link), and its unit
+# failed ("not a controller") at every connect.
+r=vendor/udev/rules.d/80-omamobile-bt-addr.rules
+grep -c '^ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci\[0-9\]\*", ENV{DEVTYPE}=="host", .*omamobile-bt-addr@%k\.service"$' "$r" >/dev/null ||
+  fail "the Bluetooth address rule matches controllers only (DEVTYPE host), not their connections"
+pass "the Bluetooth address rule matches controllers only, not their connections"

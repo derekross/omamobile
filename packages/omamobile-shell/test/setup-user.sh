@@ -843,3 +843,26 @@ RUN_HOME=$hp run
 grep -q 'is a symlink or not writable' "$t/out" || fail "a read-only portals file left alone says so"
 chmod u+w "$up"
 pass "the user's portals file (Omarchy's Secret migration) gets the phone's file chooser and permission sheet, once, and a symlinked, read-only or other-group file is left alone"
+
+# A plugin folder that is the user's own copy (a real directory, which the
+# shell loads in place of the package's) stays as it is. `ln -sfn` onto a
+# directory puts the link inside it: none is put there, the one an earlier
+# login left is taken back, a file of the user's by that name is not, and the
+# plugins without a copy are still linked.
+hc=$t/home-copy; pc=$hc/.config/omarchy/plugins
+mkdir -p "$hc/.config/hypr" "$pc/omamobile.bar" "$pc/omamobile.call" "$pc/omamobile.back"
+cp "$H"/.config/hypr/*.lua "$hc/.config/hypr/"
+for p in bar call back; do echo mine >"$pc/omamobile.$p/manifest.json"; done
+ln -s "$pkg/plugins/omamobile.bar" "$pc/omamobile.bar/omamobile.bar"      # an earlier login's
+echo mine >"$pc/omamobile.call/omamobile.call"                             # the user's own file
+ln -s "$t/elsewhere" "$pc/omamobile.back/omamobile.back"                   # the user's own link
+copy_state() { (cd "$pc" && find omamobile.bar omamobile.call omamobile.back -printf '%p %y %l\n' | sort; cat omamobile.bar/manifest.json omamobile.call/manifest.json omamobile.back/manifest.json omamobile.call/omamobile.call); }
+RUN_HOME=$hc run
+want=$(printf '%s\n' 'omamobile.back d ' "omamobile.back/manifest.json f " "omamobile.back/omamobile.back l $t/elsewhere" \
+  'omamobile.bar d ' 'omamobile.bar/manifest.json f ' 'omamobile.call d ' 'omamobile.call/manifest.json f ' \
+  'omamobile.call/omamobile.call f ' mine mine mine mine)
+[[ $(copy_state) == "$want" ]] || { copy_state; fail "a user's own copy of a plugin is left as it is, but for an earlier login's link inside it"; }
+[[ -L $pc/omamobile.home && $(readlink "$pc/omamobile.home") == "$pkg/plugins/omamobile.home" ]] || fail "a plugin without a copy is linked"
+RUN_HOME=$hc run
+[[ $(copy_state) == "$want" ]] || { copy_state; fail "a second login leaves a user's own copy of a plugin as it is"; }
+pass "a user's own copy of a plugin stays as it is: no link inside it, an earlier login's taken back, the other plugins linked"
