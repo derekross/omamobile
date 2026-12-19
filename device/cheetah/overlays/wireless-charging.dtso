@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT
+// Wireless charging (WIRELESS-CHARGING-PLAN.md): add the P9412 Qi receiver on
+// hsi2c_15 (already live as the camera-flash bus). Receive-only. The receiver's
+// output reaches the MAX77759's WCIN input directly, and the charger selects
+// WCIN. WLC_RX_SW_EN (main-PMIC GPIO0) is the switch for the wireless
+// direct-charge (HPP) path: the driver holds it low (open). Closed with a pad
+// present it back-fed the receiver from the battery side and locked out the
+// pad (2026-12-18). The enable line QI_EN_L is gpp0-0 (active low) and the
+// interrupt QI_INT_R is gpa9-5.
+//
+// Needs the kernel's pmic_1_gpio node (gs201-cheetah.dts) and the S2MPG12 PMIC
+// enabled, which suspend-pmic-test does; without them the receiver's probe
+// defers.
+//
+// wcin_inlim_en (max77759_gpio 0) is intentionally left out here: that line is
+// already the USB-C boost enable (bst-on-gpios) in the base, and the WCIN
+// input limit is not needed to charge. Revisit if the input current needs
+// gating (WIRELESS-CHARGING-PLAN.md open questions).
+//
+// dtc runs on this file without the C preprocessor (bin/omamobile images), so
+// the cell flags are raw: GPIO_ACTIVE_HIGH=0, GPIO_ACTIVE_LOW=1,
+// IRQ_TYPE_LEVEL_LOW=8.
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/usi@10da00c0/i2c@10da0000} {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	wireless-charger@3c {
+		compatible = "idt,p9412";
+		reg = <0x3c>;
+		interrupt-parent = <&gpa9>;
+		interrupts = <5 8>;			/* gpa9-5, IRQ_TYPE_LEVEL_LOW */
+		enable-gpios = <&gpp0 0 1>;		/* QI_EN_L, GPIO_ACTIVE_LOW */
+		dc-switch-gpios = <&pmic_1_gpio 0 0>;	/* WLC_RX_SW_EN, held low (HPP only) */
+	};
+};
