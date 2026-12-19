@@ -126,6 +126,10 @@ for f in usr/bin/reboot-to \
          usr/bin/omamobile-sleep \
          usr/bin/omamobile-aoc-start usr/lib/systemd/system/omamobile-aoc.service \
          usr/lib/modprobe.d/omamobile-aoc.conf \
+         usr/bin/omamobile-bt-addr \
+         usr/lib/systemd/system/omamobile-bt-addr@.service \
+         usr/lib/udev/rules.d/80-omamobile-bt-addr.rules \
+         usr/lib/modprobe.d/omamobile-bluetooth.conf \
          etc/pacman.d/omamobile-mirrorlist; do
   [[ -f $tmp/root/$f ]] || fail "install stages $f"
 done
@@ -133,6 +137,17 @@ done
   || fail "the AoC starts at boot through a vendor wants link"
 grep -qx 'blacklist aoc_core' "$tmp/root/usr/lib/modprobe.d/omamobile-aoc.conf" \
   || fail "the AoC modules never autoload"
+# Bluetooth: the firmware download needs the option, and the address unit is
+# started by udev for the controller that appears, never by a wants link.
+grep -qx 'options btbcm patchram_nowait=1' \
+  "$tmp/root/usr/lib/modprobe.d/omamobile-bluetooth.conf" \
+  || fail "the BCM4389 streams its firmware patch"
+grep -q 'ENV{DEVTYPE}=="host", DRIVERS=="hci_uart_bcm".*omamobile-bt-addr@%k.service' \
+  "$tmp/root/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules" \
+  || fail "udev gives the BCM4389 controller, and only the controller, its address"
+[[ ! -e $tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-bt-addr@.service ]] \
+  || fail "the address unit is not enabled at boot"
+[[ -x $tmp/root/usr/bin/omamobile-bt-addr ]] || fail "omamobile-bt-addr is executable"
 grep -q 'KERNEL=="sda", MODE="0000"' "$tmp/root/usr/lib/udev/rules.d/10-omamobile-storage.rules" \
   || fail "the whole-disk node is made inaccessible"
 grep -q 'ID_PART_ENTRY_NAME}!="userdata"' "$tmp/root/usr/lib/udev/rules.d/10-omamobile-storage.rules" \
