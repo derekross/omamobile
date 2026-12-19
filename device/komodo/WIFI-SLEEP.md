@@ -100,8 +100,9 @@ and repeated cycles are unverified.
 ## Results on 2026-12-17
 
 Step 3 passed on `7.3.0-rc6-omamobile-komodo+` (local build), attended,
-on the charger, with the modem not started. The installed hook matched
-the one in this directory and `check` printed eligible. Three 60 s s2idle
+on the charger, with the modem not started. The installed hook was the
+one at 0f03f433, before the skip messages, whose eligible path is the
+same, and `check` printed eligible. Three 60 s s2idle
 sleeps woke on the RTC alarm, and `suspend_stats` counted three more
 successes and no failures. Each sleep logged one detach and one restore
 and left no pending directory. NetworkManager reconnected about 1 s after
