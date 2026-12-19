@@ -10,7 +10,7 @@ The Pixel 10a is the closest phone to one we already run: its stock base device 
 - `F/`: Google's factory image `stallion-cp4a.261105.040.a1-factory-45cdadb1.zip` (CP4A.261105.040.A1, Android 17, November 2026), SHA-256 `45cdadb1e34b4dd4462069a36c131ebe3a05d9d4be5f567f9cd61b7c69d5dbe8`, checked against Google's page. Read on the laptop; kept outside the repository.
 - `T/`: the Pixel 9a's factory image of the same build, `tegu-cp4a.261105.040.a1-factory-c2c4d4f6.zip`, SHA-256 `c2c4d4f64f0c33a1a1737af17517a4eacb9910e42c579327bcc484707fcf7bb9`, for the comparison.
 - `G/`: Google's GPL FocalTech driver, `kernel/google-modules/touch/focaltech_touch` on android.googlesource.com, branch `android-gs-tegu-6.1-android16` (`ft3683u/`), and Google's GPL tegu board tree, `kernel/devices/google/tegu`, same branch. Google hasn't published a stallion kernel tree.
-- `L/`: our kernel, [linux-omamobile](https://github.com/derekross/linux-omamobile) `omamobile` at `cf22a9090`.
+- `L/`: our kernel, [linux-omamobile](https://github.com/omamobile/linux-omamobile) `omamobile` at `cf22a9090`.
 
 ## How this was produced
 
